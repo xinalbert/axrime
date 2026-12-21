@@ -32,10 +32,13 @@ axrime/
     ├── axrime-config/                # YAML 配置、JSON Schema、校验与保存
     ├── axrime-bench/                  # 通过公开 Rust API 回放与评测
     ├── axrime-egui/                   # 候选页、点击区域、Fluent 文案和字体回退
+    ├── axrime-linux/                  # IBus、Fcitx 5 接入以及 X11 候选窗
     └── axrime-macos/                  # InputMethodKit 会话、AppKit 候选窗和 Metal 渲染
 ```
 
 CLI 负责把文本命令转换为按键事件、显示候选和打印上屏文本。`axrime-bench` 通过与 CLI 相同的公开 Rust API 回放固定用例。`axrime-egui` 接收只读候选页，计算可点击区域。macOS 适配层把点击转换为同一套选词或翻页事件，并用私有 C ABI 在 AppKit 和 Rust 之间传递会话数据。组件、词典和拼写算法先放在核心 crate 内，按实际用到的功能加入文件。
+
+Linux 的 IBus 引擎与 Fcitx 5 插件共用 Rust 会话。GNOME Shell 和 Fcitx 5 Wayland 从各自框架接收候选。Linux X11 使用 egui 软件渲染。
 
 设置应用通过 Tauri IPC 调用 `axrime-config`。原生输入法和 CLI 在新的预编辑开始时从同一配置取得页大小。`axrime-core` 接受适配器提供的值，因此评测回放可以使用固定的页大小。配置文件位置、保存规则和验证命令见[设置中心](settings.md)。
 

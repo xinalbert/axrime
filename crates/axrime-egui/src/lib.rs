@@ -8,19 +8,36 @@ use fluent_bundle::FluentArgs;
 
 mod fonts;
 mod locale;
+#[cfg(feature = "software")]
+mod software;
 pub use fonts::set_system_fonts;
 pub use locale::Locale;
+#[cfg(feature = "software")]
+pub use software::SoftwarePanel;
 
 pub const WIDTH: f32 = 280.0;
 const INSET: f32 = 6.0;
 const ROW_HEIGHT: f32 = 30.0;
 const ROW_GAP: f32 = 2.0;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelAction {
     Select(usize),
     PreviousPage,
     NextPage,
+}
+
+impl PanelAction {
+    pub fn key(self) -> Option<axrime_core::KeyEvent> {
+        use axrime_core::KeyEvent;
+        match self {
+            Self::Select(index) => b"123456789"
+                .get(index)
+                .map(|&digit| KeyEvent::Char(digit.into())),
+            Self::PreviousPage => Some(KeyEvent::PageUp),
+            Self::NextPage => Some(KeyEvent::PageDown),
+        }
+    }
 }
 
 fn show_navigation(page: CandidatePage<'_>) -> bool {

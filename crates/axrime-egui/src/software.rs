@@ -1,0 +1,105 @@
+use axrime_core::CandidatePage;
+use egui::{Context, Pos2, RawInput, Rect, Vec2, ViewportId};
+use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
+
+use crate::{Locale, PanelAction};
+
+pub struct SoftwarePanel {
+    context: Context,
+    locale: Locale,
+    renderer: EguiSoftwareRender,
+    pixels: Vec<[u8; 4]>,
+    regions: Vec<(Rect, PanelAction)>,
+    scale: f32,
+    size: [u32; 2],
+}
+
+impl SoftwarePanel {
+    pub fn new(languages: &[&str]) -> Self {
+        let context = Context::default();
+        crate::set_system_fonts(&context, languages.iter().copied());
+        Self {
+            context,
+            locale: Locale::new(languages.iter().copied()),
+            renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra),
+            pixels: Vec::new(),
+            regions: Vec::new(),
+            scale: 1.0,
+            size: [0; 2],
+        }
+    }
+
+    /// Render into a tightly packed, top-down BGRA buffer.
+    pub fn draw(&mut self, page: CandidatePage<'_>, scale: f32, dark: bool) {
+        self.scale = scale.clamp(1.0, 4.0);
+        let points = Vec2::new(crate::WIDTH, crate::height(page));
+        let pixels = (points * self.scale).ceil();
+        let [width, height] = [pixels.x as u32, pixels.y as u32];
+        self.size = [width, height];
+        self.pixels.resize(width as usize * height as usize, [0; 4]);
+        self.pixels.fill([0; 4]);
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, points)),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .entry(ViewportId::ROOT)
+            .or_default()
+            .native_pixels_per_point = Some(self.scale);
+        self.context.set_visuals(if dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        });
+        let output = self.context.run(input, |context| {
+            self.regions = crate::candidates(context, page, &self.locale, dark);
+        });
+        let primitives = self
+            .context
+            .tessellate(output.shapes, output.pixels_per_point);
+        self.renderer.render(
+            &mut BufferMutRef::new(&mut self.pixels, width as usize, height as usize),
+            &primitives,
+            &output.textures_delta,
+            output.pixels_per_point,
+        );
+    }
+
+    pub fn frame(&self) -> ([u32; 2], &[u8]) {
+        (self.size, self.pixels.as_flattened())
+    }
+
+    pub fn click(&self, x: f32, y: f32) -> Option<PanelAction> {
+        crate::action_at(&self.regions, Pos2::new(x, y) / self.scale)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axrime_core::{Engine, KeyEvent, KeyOutcome, TableDictionary};
+
+    use super::*;
+
+    #[test]
+    fn a_scaled_click_selects_the_rendered_candidate() {
+        let dictionary = TableDictionary::parse(include_str!(
+            "../../axrime-core/tests/fixtures/mini_table.dict.yaml"
+        ))
+        .unwrap();
+        let mut session = Engine::new(dictionary, 2).unwrap().new_session();
+        session.process_key(KeyEvent::Char('a'));
+        let mut panel = SoftwarePanel::new(&["zh-CN"]);
+        panel.draw(session.view().page.unwrap(), 2.0, false);
+
+        let ([width, height], bytes) = panel.frame();
+        assert_eq!(width, 2 * crate::WIDTH as u32);
+        assert_eq!(bytes.len(), (width * height * 4) as usize);
+        assert!(bytes.chunks_exact(4).any(|pixel| pixel[3] == 255));
+        let second_row = panel.click(80.0, 100.0).and_then(PanelAction::key).unwrap();
+        assert_eq!(
+            session.process_key(second_row),
+            KeyOutcome::Commit("乙".into())
+        );
+    }
+}

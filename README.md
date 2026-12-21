@@ -51,9 +51,12 @@ printf 'shijibianhua 1\n' | cargo run -q -p axrime-cli -- --pinyin \
 sh scripts/check.sh
 ```
 
-## macOS 系统输入法原型
+## 系统输入法原型
 
-候选窗由独立的 `axrime-egui` crate 绘制，分页文案使用 Fluent。候选中文字和符号使用[本机字体回退](docs/fonts.md)。用 `sh scripts/check-macos.sh` 构建并检查预编辑、选词、快捷键和焦点切换。安装和系统输入源验收见 [macOS 指南](docs/macos.md)。
+- [macOS](docs/macos.md) 使用 InputMethodKit，运行 `sh scripts/check-macos.sh` 验证。
+- [Linux](docs/linux.md) 支持 GNOME 的 IBus 和 KDE Plasma 的 Fcitx 5 Wayland / Qt 接入。
+
+AxRime 绘制的候选窗使用独立的 `axrime-egui` crate、Fluent 分页文案和[本机字体回退](docs/fonts.md)。
 
 ## 设置中心
 

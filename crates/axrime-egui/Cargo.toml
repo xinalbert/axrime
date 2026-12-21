@@ -4,10 +4,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+software = ["dep:egui_software_backend"]
+
 [dependencies]
 ab_glyph = "0.2"
 axrime-core = { path = "../axrime-core" }
 egui = "0.33.3"
+egui_software_backend = { version = "0.0.2", default-features = false, features = ["std"], optional = true }
 fluent-bundle = "0.16"
 fontdb = "0.24"
 unic-langid = "0.9"

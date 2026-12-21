@@ -1,0 +1,13 @@
+[package]
+name = "axrime-linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+axrime-config = { path = "../axrime-config" }
+axrime-core = { path = "../axrime-core" }
+axrime-egui = { path = "../axrime-egui", features = ["software"] }

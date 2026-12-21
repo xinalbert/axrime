@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component>
+  <name>org.freedesktop.IBus.AxRime</name>
+  <description>AxRime input method</description>
+  <exec>@CMAKE_INSTALL_FULL_LIBEXECDIR@/axrime-ibus</exec>
+  <version>0.1.0</version>
+  <author>AxRime contributors</author>
+  <textdomain>axrime</textdomain>
+  <engines>
+    <engine>
+      <name>axrime</name>
+      <longname>AxRime Pinyin</longname>
+      <description>AxRime Pinyin</description>
+      <language>zh_CN</language>
+      <layout>us</layout>
+      <rank>80</rank>
+      <symbol>拼</symbol>
+    </engine>
+  </engines>
+</component>

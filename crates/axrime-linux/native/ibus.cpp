@@ -1,0 +1,147 @@
+#include "bridge.h"
+#include <ibus.h>
+
+struct AxRimeIBus {
+    IBusEngine parent;
+    Input *input;
+    bool sensitive;
+};
+using AxRimeIBusClass = IBusEngineClass;
+G_DEFINE_TYPE(AxRimeIBus, axrime_ibus, IBUS_TYPE_ENGINE)
+
+namespace {
+constexpr auto engineName = "axrime";
+constexpr auto serviceName = "org.freedesktop.IBus.AxRime";
+
+AxRimeIBus *instance(IBusEngine *engine) {
+    return reinterpret_cast<AxRimeIBus *>(engine);
+}
+
+IBusText *text(Text value) {
+    if (!value.len) {
+        return ibus_text_new_from_static_string("");
+    }
+    auto *copy = g_strndup(reinterpret_cast<const char *>(value.bytes), value.len);
+    auto *result = ibus_text_new_from_string(copy);
+    g_free(copy);
+    return result;
+}
+
+void hide(IBusEngine *engine) {
+    ibus_engine_hide_preedit_text(engine);
+    ibus_engine_hide_lookup_table(engine);
+}
+
+void reset(IBusEngine *engine) {
+    if (auto *input = instance(engine)->input) {
+        axrime_linux_key(input, IBUS_KEY_Escape);
+    }
+    hide(engine);
+}
+
+bool key(IBusEngine *engine, guint keyval) {
+    const auto *self = instance(engine);
+    auto *input = self->input;
+    if (!input || self->sensitive || !axrime_linux_key(input, keyval)) {
+        return false;
+    }
+
+    const auto commit = axrime_linux_commit(input);
+    if (commit.len) {
+        ibus_engine_commit_text(engine, text(commit));
+    }
+    const auto preedit = axrime_linux_preedit(input);
+    if (!preedit.len) {
+        hide(engine);
+        return true;
+    }
+
+    auto *preeditText = text(preedit);
+    const auto cursor = g_utf8_strlen(reinterpret_cast<const char *>(preedit.bytes), preedit.len);
+    ibus_engine_update_preedit_text_with_mode(
+        engine, preeditText, cursor, TRUE, IBUS_ENGINE_PREEDIT_CLEAR);
+
+    if (!axrime_linux_candidate(input, 0).len) {
+        ibus_engine_hide_lookup_table(engine);
+        return true;
+    }
+    auto *table = ibus_lookup_table_new(axrime_linux_page_size(input),
+                                       axrime_linux_selected(input), TRUE, FALSE);
+    for (size_t index = 0; ; ++index) {
+        const auto candidate = axrime_linux_candidate(input, index);
+        if (!candidate.len) {
+            break;
+        }
+        ibus_lookup_table_append_candidate(table, text(candidate));
+    }
+    ibus_engine_update_lookup_table(engine, table, TRUE);
+    return true;
+}
+
+gboolean processKey(IBusEngine *engine, guint keyval, guint, guint modifiers) {
+    constexpr guint shortcuts = IBUS_RELEASE_MASK | IBUS_CONTROL_MASK | IBUS_MOD1_MASK |
+                                IBUS_SUPER_MASK | IBUS_META_MASK | IBUS_HYPER_MASK |
+                                IBUS_SHIFT_MASK;
+    return !(modifiers & shortcuts) && key(engine, keyval);
+}
+
+void click(IBusEngine *engine, guint index, guint button, guint) {
+    auto *input = instance(engine)->input;
+    if (input && button == 1 && index < axrime_linux_page_size(input)) {
+        key(engine, IBUS_KEY_1 + index);
+    }
+}
+
+void contentType(IBusEngine *engine, guint purpose, guint hints) {
+    auto *self = instance(engine);
+    self->sensitive = purpose == IBUS_INPUT_PURPOSE_PASSWORD ||
+                      purpose == IBUS_INPUT_PURPOSE_PIN || (hints & IBUS_INPUT_HINT_PRIVATE);
+    if (self->sensitive) {
+        reset(engine);
+    }
+}
+
+void finalize(GObject *object) {
+    axrime_linux_session_free(reinterpret_cast<AxRimeIBus *>(object)->input);
+    G_OBJECT_CLASS(axrime_ibus_parent_class)->finalize(object);
+}
+}
+
+static void axrime_ibus_init(AxRimeIBus *self) {
+    self->input = axrime_linux_session_new();
+}
+
+static void axrime_ibus_class_init(AxRimeIBusClass *klass) {
+    G_OBJECT_CLASS(klass)->finalize = finalize;
+    klass->process_key_event = processKey;
+    klass->focus_out = reset;
+    klass->reset = reset;
+    klass->disable = reset;
+    klass->set_content_type = contentType;
+    klass->candidate_clicked = click;
+    klass->page_up = [](IBusEngine *engine) { key(engine, IBUS_KEY_Page_Up); };
+    klass->page_down = [](IBusEngine *engine) { key(engine, IBUS_KEY_Page_Down); };
+    klass->cursor_up = [](IBusEngine *engine) { key(engine, IBUS_KEY_Up); };
+    klass->cursor_down = [](IBusEngine *engine) { key(engine, IBUS_KEY_Down); };
+}
+
+int main() {
+    ibus_init();
+    auto *bus = ibus_bus_new();
+    if (!ibus_bus_is_connected(bus)) {
+        g_object_unref(bus);
+        return 1;
+    }
+    g_signal_connect(bus, "disconnected", G_CALLBACK(+[](IBusBus *, gpointer) { ibus_quit(); }), nullptr);
+    auto *factory = ibus_factory_new(ibus_bus_get_connection(bus));
+    ibus_factory_add_engine(factory, engineName, axrime_ibus_get_type());
+    const auto ownership = ibus_bus_request_name(bus, serviceName, 0);
+    const bool ownsName = ownership == IBUS_BUS_REQUEST_NAME_REPLY_PRIMARY_OWNER ||
+                          ownership == IBUS_BUS_REQUEST_NAME_REPLY_ALREADY_OWNER;
+    if (ownsName) {
+        ibus_main();
+    }
+    g_object_unref(factory);
+    g_object_unref(bus);
+    return ownsName ? 0 : 1;
+}

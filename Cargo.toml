@@ -5,6 +5,7 @@ members = [
     "crates/axrime-cli",
     "crates/axrime-bench",
     "crates/axrime-egui",
+    "crates/axrime-linux",
     "crates/axrime-macos",
 ]
 exclude = ["apps/settings/src-tauri"]
