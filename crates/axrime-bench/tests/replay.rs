@@ -24,18 +24,15 @@ fn reports_each_case_once_and_samples_every_keystroke() {
         9,
         "{stdout}"
     );
-    assert!(
-        stdout
-            .lines()
-            .any(|line| line.starts_with("quality\toverall\tcases=9\t")),
-        "{stdout}"
-    );
-    assert!(
-        stdout
-            .lines()
-            .any(|line| line.starts_with("quality\tgroup:correction\tcases=2\t")),
-        "{stdout}"
-    );
+    for expected in [
+        "quality\toverall\tcases=9\ttop1=6\ttop5=8\tmrr_at_5=0.7593",
+        "case\ttyped-zhong\tclean\t1",
+        "case\ttranspose-zhong\tcorrection\t1",
+        "case\textra-final-key\tcorrection\t1",
+        "quality\tgroup:correction\tcases=2\ttop1=2\ttop5=2\tmrr_at_5=1.0000",
+    ] {
+        assert!(stdout.lines().any(|line| line == expected), "{stdout}");
+    }
     assert!(
         stdout
             .lines()
