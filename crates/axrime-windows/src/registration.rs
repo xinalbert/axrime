@@ -1,4 +1,5 @@
 use std::ffi::c_void;
+use std::path::PathBuf;
 use std::ptr;
 
 use windows::Win32::Foundation::{
@@ -11,7 +12,7 @@ use windows::Win32::System::Registry::*;
 use windows::Win32::UI::TextServices::*;
 use windows_core::{BOOL, GUID, HRESULT, IUnknown, Interface, PCWSTR, Ref, Result, implement, w};
 
-const SERVICE: GUID = GUID::from_u128(0x3ec77242_1da9_4819_80c5_24b587459dd3);
+pub(crate) const SERVICE: GUID = GUID::from_u128(0x3ec77242_1da9_4819_80c5_24b587459dd3);
 const PROFILE: GUID = GUID::from_u128(0x72418f8d_bbf7_426f_a510_0a1280488ef9);
 const LANGUAGE: u16 = 0x0804;
 
@@ -101,6 +102,7 @@ fn com(operation: impl FnOnce() -> Result<()>) -> Result<()> {
 }
 
 fn registration(install: bool) -> Result<()> {
+    const TIP_CATEGORIES: [GUID; 2] = [GUID_TFCAT_TIP_KEYBOARD, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT];
     unsafe {
         let profiles: ITfInputProcessorProfiles =
             CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
@@ -112,16 +114,23 @@ fn registration(install: bool) -> Result<()> {
                 let description: Vec<_> = "AxRime Pinyin".encode_utf16().collect();
                 profiles.Register(&SERVICE)?;
                 profiles.AddLanguageProfile(&SERVICE, LANGUAGE, &PROFILE, &description, &[], 0)?;
-                categories.RegisterCategory(&SERVICE, &GUID_TFCAT_TIP_KEYBOARD, &SERVICE)
+                for category in &TIP_CATEGORIES {
+                    categories.RegisterCategory(&SERVICE, category, &SERVICE)?;
+                }
+                Ok(())
             };
             if let Err(error) = register() {
-                let _ = categories.UnregisterCategory(&SERVICE, &GUID_TFCAT_TIP_KEYBOARD, &SERVICE);
+                for category in &TIP_CATEGORIES {
+                    let _ = categories.UnregisterCategory(&SERVICE, category, &SERVICE);
+                }
                 let _ = profiles.Unregister(&SERVICE);
                 let _ = delete_registry();
                 return Err(error);
             }
         } else {
-            let _ = categories.UnregisterCategory(&SERVICE, &GUID_TFCAT_TIP_KEYBOARD, &SERVICE);
+            for category in &TIP_CATEGORIES {
+                let _ = categories.UnregisterCategory(&SERVICE, category, &SERVICE);
+            }
             let _ = profiles.RemoveLanguageProfile(&SERVICE, LANGUAGE, &PROFILE);
             let _ = profiles.Unregister(&SERVICE);
             delete_registry()?;
@@ -147,13 +156,26 @@ fn delete_registry() -> Result<()> {
     }
 }
 
-fn write_registry() -> Result<()> {
+fn module_file_name() -> Result<Vec<u16>> {
     let module = module()?;
     let mut file = vec![0_u16; 32768];
     let len = unsafe { GetModuleFileNameW(Some(module), &mut file) } as usize;
     if len == 0 || len == file.len() {
         return Err(windows_core::Error::from_win32());
     }
+    file.truncate(len);
+    Ok(file)
+}
+
+pub(crate) fn module_path() -> Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+
+    Ok(std::ffi::OsString::from_wide(&module_file_name()?).into())
+}
+
+fn write_registry() -> Result<()> {
+    let mut file = module_file_name()?;
+    file.push(0);
     let mut path = registry_path();
     path.pop();
     path.extend("\\InprocServer32\0".encode_utf16());
@@ -176,8 +198,7 @@ fn write_registry() -> Result<()> {
             let bytes = std::slice::from_raw_parts(value.as_ptr().cast::<u8>(), size_of_val(value));
             RegSetValueExW(key, name, None, REG_SZ, Some(bytes)).ok()
         };
-        let result =
-            set(PCWSTR::null(), &file[..=len]).and_then(|()| set(w!("ThreadingModel"), &model));
+        let result = set(PCWSTR::null(), &file).and_then(|()| set(w!("ThreadingModel"), &model));
         let _ = RegCloseKey(key);
         if result.is_err() {
             let _ = delete_registry();

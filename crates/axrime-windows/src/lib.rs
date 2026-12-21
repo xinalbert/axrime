@@ -3,3 +3,4 @@
 mod panel;
 mod registration;
 mod service;
+mod settings;

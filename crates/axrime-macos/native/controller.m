@@ -233,6 +233,28 @@ static AxrimeCandidatePanel *candidatePanel;
     [_composition cancel];
 }
 
+- (NSMenu *)menu {
+    NSString *title = NSLocalizedString(@"AxRime Settings…", nil);
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:title];
+    [menu addItemWithTitle:title action:@selector(showPreferences:) keyEquivalent:@""];
+    return menu;
+}
+
+- (void)showPreferences:(__unused id)sender {
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSURL *helper = [bundle URLForAuxiliaryExecutable:@"axrime-settings"];
+    NSURL *assets = [bundle.resourceURL URLByAppendingPathComponent:@"settings" isDirectory:YES];
+    if (!helper || !assets) {
+        NSLog(@"AxRime settings resources are missing from the input method bundle");
+        return;
+    }
+    NSError *error = nil;
+    if (![NSTask launchedTaskWithExecutableURL:helper arguments:@[@"--assets", assets.path]
+                                        error:&error terminationHandler:nil]) {
+        NSLog(@"Could not open AxRime Settings: %@", error);
+    }
+}
+
 - (BOOL)handleEvent:(NSEvent *)event client:(id)sender {
     [_composition activate:sender];
     return [_composition handleEvent:event];

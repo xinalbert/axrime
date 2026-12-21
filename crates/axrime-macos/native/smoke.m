@@ -51,6 +51,9 @@ int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         NSCAssert(NSScreen.mainScreen, @"the test needs a macOS window server");
+        AxrimeInputController *controller = [AxrimeInputController alloc];
+        NSCAssert([controller.menu itemWithTag:0].action == @selector(showPreferences:),
+                  @"the input source menu exposes AxRime settings");
         TestClient *first = [TestClient new];
         TestClient *second = [TestClient new];
         AxrimeClientSession *one = [AxrimeClientSession new];

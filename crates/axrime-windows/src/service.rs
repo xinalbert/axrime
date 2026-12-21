@@ -6,13 +6,17 @@ use std::sync::OnceLock;
 
 use axrime_config::{DEFAULT_CANDIDATE_COUNT, SettingsStore};
 use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session};
-use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{E_NOINTERFACE, E_POINTER, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::TextServices::*;
-use windows_core::{BOOL, IUnknown, IUnknownImpl, Interface, Ref, Result, implement};
+use windows_core::{
+    BOOL, BSTR, Error, GUID, IUnknown, IUnknownImpl, Interface, Ref, Result, implement,
+};
 
 use crate::panel::{Anchor, Panel};
+use crate::registration::SERVICE;
+use crate::settings::{self, LanguageBar};
 
 type StateRef = Rc<RefCell<State>>;
 
@@ -21,6 +25,7 @@ struct Activation {
     source: ITfSource,
     client: u32,
     cookie: u32,
+    _language_bar: Option<LanguageBar>,
 }
 
 #[derive(Clone)]
@@ -38,9 +43,48 @@ struct State {
     busy: bool,
 }
 
-#[implement(ITfTextInputProcessorEx, ITfKeyEventSink, ITfThreadMgrEventSink)]
+#[implement(
+    ITfTextInputProcessorEx,
+    ITfKeyEventSink,
+    ITfThreadMgrEventSink,
+    ITfFunctionProvider,
+    ITfFnConfigure
+)]
 struct TextService {
     state: StateRef,
+}
+
+impl ITfFunctionProvider_Impl for TextService_Impl {
+    fn GetType(&self) -> Result<GUID> {
+        Ok(SERVICE)
+    }
+
+    fn GetDescription(&self) -> Result<BSTR> {
+        Ok(settings::label().into())
+    }
+
+    fn GetFunction(&self, id: *const GUID, interface: *const GUID) -> Result<IUnknown> {
+        let interface =
+            unsafe { interface.as_ref() }.ok_or_else(|| Error::from_hresult(E_POINTER))?;
+        let id = unsafe { id.as_ref() };
+        if *interface == ITfFnConfigure::IID && id.is_none_or(|id| *id == GUID::zeroed()) {
+            Ok(self.to_interface::<ITfFnConfigure>().into())
+        } else {
+            Err(Error::from_hresult(E_NOINTERFACE))
+        }
+    }
+}
+
+impl ITfFunction_Impl for TextService_Impl {
+    fn GetDisplayName(&self) -> Result<BSTR> {
+        Ok(settings::label().into())
+    }
+}
+
+impl ITfFnConfigure_Impl for TextService_Impl {
+    fn Show(&self, _: HWND, _: u16, _: *const GUID) -> Result<()> {
+        settings::launch()
+    }
 }
 
 pub(crate) fn text_service() -> ITfTextInputProcessorEx {
@@ -117,12 +161,14 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 }
             }
         });
+        let language_bar = LanguageBar::register(manager).ok();
         let mut state = self.state.borrow_mut();
         state.activation = Some(Activation {
             keys,
             source,
             client,
             cookie,
+            _language_bar: language_bar,
         });
         state.panel = panel.map(Rc::new);
         Ok(())

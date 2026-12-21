@@ -15,6 +15,7 @@
       <layout>us</layout>
       <rank>80</rank>
       <symbol>拼</symbol>
+      <setup>@AXRIME_SETTINGS_COMMAND@</setup>
     </engine>
   </engines>
 </component>

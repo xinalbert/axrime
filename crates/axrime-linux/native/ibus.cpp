@@ -12,6 +12,7 @@ G_DEFINE_TYPE(AxRimeIBus, axrime_ibus, IBUS_TYPE_ENGINE)
 namespace {
 constexpr auto engineName = "axrime";
 constexpr auto serviceName = "org.freedesktop.IBus.AxRime";
+constexpr auto settingsProperty = "axrime-settings";
 
 AxRimeIBus *instance(IBusEngine *engine) {
     return reinterpret_cast<AxRimeIBus *>(engine);
@@ -101,6 +102,25 @@ void contentType(IBusEngine *engine, guint purpose, guint hints) {
     }
 }
 
+void focusIn(IBusEngine *engine) {
+    auto *properties = ibus_prop_list_new();
+    ibus_prop_list_append(properties, ibus_property_new(
+        settingsProperty, PROP_TYPE_NORMAL, ibus_text_new_from_static_string("AxRime Settings…"),
+        "preferences-system", nullptr, TRUE, TRUE, PROP_STATE_UNCHECKED, nullptr));
+    ibus_engine_register_properties(engine, properties);
+}
+
+void activateProperty(IBusEngine *, const gchar *name, guint) {
+    if (g_strcmp0(name, settingsProperty) != 0) return;
+    gchar executable[] = AXRIME_SETTINGS_COMMAND;
+    gchar *argv[] = {executable, nullptr};
+    GError *error = nullptr;
+    if (!g_spawn_async(nullptr, argv, nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error)) {
+        g_warning("Could not open AxRime Settings: %s", error->message);
+        g_error_free(error);
+    }
+}
+
 void finalize(GObject *object) {
     axrime_linux_session_free(reinterpret_cast<AxRimeIBus *>(object)->input);
     G_OBJECT_CLASS(axrime_ibus_parent_class)->finalize(object);
@@ -114,7 +134,9 @@ static void axrime_ibus_init(AxRimeIBus *self) {
 static void axrime_ibus_class_init(AxRimeIBusClass *klass) {
     G_OBJECT_CLASS(klass)->finalize = finalize;
     klass->process_key_event = processKey;
+    klass->focus_in = focusIn;
     klass->focus_out = reset;
+    klass->property_activate = activateProperty;
     klass->reset = reset;
     klass->disable = reset;
     klass->set_content_type = contentType;

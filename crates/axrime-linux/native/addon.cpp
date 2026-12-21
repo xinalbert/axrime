@@ -2,6 +2,8 @@
 #include "x11_panel.h"
 #include <cstdlib>
 
+#include <fcitx-config/configuration.h>
+#include <fcitx-config/option.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/candidatelist.h>
@@ -13,6 +15,11 @@
 #include <fcitx/instance.h>
 
 namespace {
+FCITX_CONFIGURATION(AxRimeConfig,
+    fcitx::ExternalOption settings{this, "Settings", "Open AxRime Settings in browser",
+                                   "\"" AXRIME_SETTINGS_COMMAND "\""};
+);
+
 bool disabled(fcitx::InputContext *context) {
     using fcitx::CapabilityFlag;
     return context->capabilityFlags().testAny(
@@ -118,6 +125,8 @@ public:
         clear(event.inputContext());
     }
 
+    const fcitx::Configuration *getConfig() const override { return &config_; }
+
 private:
     void clear(fcitx::InputContext *context) {
         auto &state = *context->propertyFor(&factory_);
@@ -187,6 +196,7 @@ private:
     }
 
     fcitx::Instance *instance_;
+    AxRimeConfig config_;
     fcitx::FactoryFor<State> factory_{[](fcitx::InputContext &) { return new State; }};
     using Watcher = std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>;
     Watcher cursorWatcher_;

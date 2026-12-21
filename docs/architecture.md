@@ -42,7 +42,7 @@ CLI 负责把文本命令转换为按键事件、显示候选和打印上屏文�
 
 Linux 的 IBus 引擎与 Fcitx 5 插件共用 Rust 会话。GNOME Shell 和 Fcitx 5 Wayland 从各自框架接收候选。Windows 在 TSF 写锁内更新应用文本，Windows 和 Linux X11 共用 egui 软件渲染。
 
-`axrime settings open` 按需启动设置服务。它在回环地址提供网页及同源 HTTP API，用系统默认浏览器打开页面，完成或闲置超时后退出。网页通过 API 调用 `axrime-config`。原生输入法和 CLI 在新的预编辑开始时从同一配置取得页大小。`axrime-core` 接受适配器提供的值，因此评测回放可以使用固定的页大小。配置文件位置、保存规则和验证命令见[设置中心](settings.md)。
+原生配置菜单按需启动独立的 `axrime-settings` 程序。它在回环地址提供网页及同源 HTTP API，用系统默认浏览器打开页面，完成或闲置超时后退出。网页通过 API 调用 `axrime-config`。原生输入法和 CLI 在新的预编辑开始时从同一配置取得页大小。`axrime-core` 接受适配器提供的值，因此评测回放可以使用固定的页大小。配置文件位置、保存规则和验证命令见[设置中心](settings.md)。
 
 ## Rust API 和数据流
 

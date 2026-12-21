@@ -1,8 +1,17 @@
 # AxRime 设置中心
 
-`apps/settings` 是 Vue、TypeScript 和 Fluent 网页。`crates/axrime-settings` 提供本地 HTTP 服务。网页、CLI 和原生输入法共同使用 `crates/axrime-config`。设置服务按需启动，原生输入法独立运行。
+`apps/settings` 是 Vue、TypeScript 和 Fluent 网页。`crates/axrime-settings` 提供本地 HTTP 服务。网页、CLI 和原生输入法共同使用 `crates/axrime-config`。设置服务随菜单操作启动，原生输入法独立运行。
 
 ## 启动
+
+安装 AxRime 后，从输入法配置菜单打开页面。各平台的安装文档列出了入口。
+
+| 平台 | 菜单 |
+| --- | --- |
+| [macOS](macos.md) | 切换到 AxRime 后，从菜单栏的输入菜单选择 **AxRime 设置…** |
+| [Windows](windows.md) | 切换到 AxRime 后，从 TSF 语言栏菜单选择 **AxRime 设置…** |
+| [GNOME / IBus](linux.md#gnome--ibus) | 从 GNOME 键盘设置的 AxRime 输入源菜单打开 **首选项**，也可使用当前输入法的 **AxRime Settings…** |
+| [KDE Plasma / Fcitx 5](linux.md#kde-plasma--fcitx-5) | 在 Fcitx 5 的输入法列表选择 **AxRime Pinyin**，点击配置，在里面打开 **Open AxRime Settings in browser** |
 
 点击网页里的 **完成** 会结束服务。有待保存的有效更改时，按钮显示 **保存并完成**。如果关闭标签页或停止操作，服务在最后一次交互后约 10 分钟退出。每个会话仅绑定 `127.0.0.1` 上的临时端口，配置 API 使用会话令牌，写入和结束操作还需要来自页面的同源地址。
 

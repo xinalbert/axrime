@@ -8,6 +8,8 @@
 
 IBus 和 Fcitx 5 共用 `axrime-linux` 的 Rust 会话桥接。系统协议接入使用两个窄 C++ 入口。Fcitx 5 在 Wayland 上接管候选窗的定位。X11 上符合条件的 Fcitx 5 输入上下文使用 `axrime-egui`，分页文案由 Fluent 提供，候选字形使用[系统字体回退](fonts.md)。IBus 使用系统候选窗。
 
+构建脚本需要 Node.js 22.12 或以上，用于编译安装包里的网页设置。
+
 ## GNOME / IBus
 
 在 Linux 上安装 Rust 1.88 或以上、C++ 编译器、CMake、pkg-config、IBus 和 IBus 开发包。Debian / Ubuntu 的 IBus 开发包为 `libibus-1.0-dev`。
@@ -19,6 +21,8 @@ sudo cmake --install target/linux-ON-OFF
 
 重新登录，让 IBus 重新读取组件清单。运行 `ibus list-engine`，确认列表包含 `axrime`。在 GNOME「设置 → 键盘 → 输入源」添加「中文」下的 **AxRime Pinyin**，切换至该输入源后在普通文本框中回放。
 
+点击 AxRime 输入源菜单里的 **首选项**，或在切换到 AxRime 后从输入法状态菜单打开 **AxRime Settings…**。IBus Preferences 也可通过 AxRime 的设置入口打开同一网页。
+
 ## KDE Plasma / Fcitx 5
 
 在 Linux 上安装 Rust 1.88 或以上、C++ 编译器、CMake、Fcitx 5 Core 的开发包和 Xlib 开发包。Debian / Ubuntu 的开发包为 `libfcitx5core-dev` 和 `libx11-dev`。系统还需要 Fcitx 5 的 Wayland 模块和设置工具，两者依发行版拆分。交由 Qt 输入上下文模块接入的应用需安装对应 Qt 主版本的 Fcitx 5 插件。
@@ -29,6 +33,8 @@ sudo cmake --install target/linux-OFF-ON
 ```
 
 在 Plasma Wayland「系统设置 → 虚拟键盘」选择 **Fcitx 5**，让 KWin 启动输入法。打开 Fcitx 5 设置，添加 **AxRime Pinyin**，然后切换输入法。允许 Qt 应用优先走 Wayland 文本输入接口。需要 Qt 模块接入时，可对单个应用设置 `QT_IM_MODULE=fcitx`，例如 XWayland 应用或缺少可用 Wayland 文本输入协议的 Qt 应用。X11 会话可按发行版说明启动 Fcitx 5，Qt 应用使用 `QT_IM_MODULE=fcitx`。
+
+在 Fcitx 5 输入法列表选中 **AxRime Pinyin**，点配置，再点 **Open AxRime Settings in browser** 旁边的配置按钮。
 
 同时构建两种适配器可以运行 `sh scripts/build-linux.sh all`，对应安装目录为 `target/linux-ON-ON`。脚本默认安装前缀是 `/usr`。发行版使用特定 Fcitx 5 插件目录时，可以用 `-DCMAKE_INSTALL_LIBDIR=...` 指定，配置文件安装到前缀内的 `share`。打包时可以设置 `DESTDIR` 暂存，组件会按配置时的最终安装前缀查找可执行文件。
 
