@@ -1,0 +1,5 @@
+id	group	keys	previous_word	expected
+shiji-without-context	fallback	shiji		实际
+shiji-lab	context	shiji	实验	试剂
+shiji-history	context	shiji	历史	世纪
+shiji-unknown-context	fallback	shiji	无关	实际

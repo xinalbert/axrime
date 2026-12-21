@@ -1,5 +1,9 @@
 [workspace]
-members = ["crates/axrime-core", "crates/axrime-cli"]
+members = [
+    "crates/axrime-core",
+    "crates/axrime-cli",
+    "crates/axrime-bench",
+]
 resolver = "3"
 
 [workspace.package]

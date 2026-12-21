@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "axrime-bench"
+version = "0.1.0"
+dependencies = [
+ "axrime-core",
+]
+
+[[package]]
 name = "axrime-cli"
 version = "0.1.0"
 dependencies = [

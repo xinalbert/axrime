@@ -1,0 +1,106 @@
+use std::path::Path;
+use std::process::Command;
+
+#[test]
+fn reports_each_case_once_and_samples_every_keystroke() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/fixtures");
+    let output = Command::new(env!("CARGO_BIN_EXE_axrime-bench"))
+        .arg(fixtures.join("pinyin-smoke-v1.dict.yaml"))
+        .arg(fixtures.join("pinyin-smoke-v1.tsv"))
+        .arg("1")
+        .output()
+        .expect("run the benchmark");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("case\t"))
+            .count(),
+        9,
+        "{stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.starts_with("quality\toverall\tcases=9\t")),
+        "{stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.starts_with("quality\tgroup:correction\tcases=2\t")),
+        "{stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.starts_with("key_latency_us\tsamples=51\t")),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn compares_the_same_context_cases_with_and_without_the_bigram_model() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/fixtures");
+    for (use_model, lab_rank, history_rank) in [(false, 4, 2), (true, 1, 1)] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_axrime-bench"));
+        if use_model {
+            command
+                .arg("--bigram")
+                .arg(fixtures.join("pinyin-context-v1.bigram.tsv"));
+        }
+        let result = command
+            .arg(fixtures.join("pinyin-smoke-v1.dict.yaml"))
+            .arg(fixtures.join("pinyin-context-v1.tsv"))
+            .arg("1")
+            .output()
+            .expect("run contextual benchmark");
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        for expected in [
+            format!("case\tshiji-lab\tcontext\t{lab_rank}"),
+            format!("case\tshiji-history\tcontext\t{history_rank}"),
+            "case\tshiji-without-context\tfallback\t1".into(),
+            "case\tshiji-unknown-context\tfallback\t1".into(),
+        ] {
+            assert!(stdout.lines().any(|line| line == expected), "{stdout}");
+        }
+    }
+}
+
+#[test]
+fn compares_sentence_quality_with_and_without_word_transitions() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/fixtures");
+    for (use_model, top1, mrr) in [(false, 0, "0.0000"), (true, 4, "1.0000")] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_axrime-bench"));
+        if use_model {
+            command
+                .arg("--bigram")
+                .arg(fixtures.join("pinyin-sentence-v1.bigram.tsv"));
+        }
+        let output = command
+            .arg(fixtures.join("pinyin-sentence-v1.dict.yaml"))
+            .arg(fixtures.join("pinyin-sentence-v1.tsv"))
+            .arg("1")
+            .output()
+            .expect("run sentence benchmark");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let expected =
+            format!("quality\toverall\tcases=4\ttop1={top1}\ttop5={top1}\tmrr_at_5={mrr}");
+        assert!(stdout.lines().any(|line| line == expected), "{stdout}");
+    }
+}

@@ -1,0 +1,9 @@
+[package]
+name = "axrime-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+axrime-core = { path = "../axrime-core" }

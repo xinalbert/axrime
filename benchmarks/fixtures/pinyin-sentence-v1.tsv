@@ -1,0 +1,5 @@
+id	group	keys	previous_word	expected
+sentence-without-context	internal	shijibianhua		试剂变化
+sentence-unknown-context	internal	shijibianhua	无关	试剂变化
+sentence-lab	context	shijibianhua	实验	试剂变化
+sentence-history	context	shijibianhua	历史	世纪变花
