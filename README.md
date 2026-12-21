@@ -1,6 +1,6 @@
 # AxRime
 
-AxRime 是用 Rust 实现的 Rime 风格输入法引擎。当前版本提供码表输入核心和 CLI，设计以 `librime` 提交 `6ad1df9b` 为参考。全拼、双拼、用户词频学习和常用 Rime 方案支持属于后续阶段。
+AxRime 是用 Rust 实现的 Rime 风格输入法引擎。当前 CLI 支持码表输入、全拼分段选词和基础整句组合，设计以 `librime` 提交 `6ad1df9b` 为参考。
 
 ## 运行码表示例
 
@@ -13,6 +13,36 @@ printf 'a <PageDown> 1\n' | cargo run -q -p axrime-cli -- --page-size 2 \
 
 词典采用 UTF-8，YAML 头包含 `name` 和 `version`，由独占一行的 `...` 结尾。后续每行按 Tab 分隔，默认列为 `text`、`code`、`weight`，也可通过 `columns` 调整顺序。编码为 `a–z`，缺省权重为零。数字权重按降序排列，同权按词条顺序排列。设置 `sort: original` 可改为按词条顺序排列。两种模式都把精确匹配排在补全之前。导入表、预置词汇和自动编词属于后续兼容范围，遇到这些配置时加载会报错。
 
+## 运行全拼示例
+
+```sh
+printf '%s\n' 'xian 2' "xi'an 1" 'nihao 2 1' | cargo run -q -p axrime-cli -- --pinyin \
+  crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml
+```
+
+- `xian` 的完整候选包括 `先 [xian]` 和 `西安 [xi an]`。`xi'an` 的完整候选是 `西安 [xi an]`。两种输入都可以单独选中前半段的 `西`。
+- `nihao` 的首选是由词典中的 `你` 和 `好` 组合出来的 `你好`。按 `2` 先确认 `你`，预编辑变成 `你hao`。再按 `1` 选择 `好`，输出 `commit=你好` 并清空预编辑。
+
+拼音词典的 `code` 列以单个空格分隔小写音节。完整词条排在部分候选前。缺少完整词条时，引擎根据词条权重尝试生成一条覆盖全部编码的整句候选。部分候选按覆盖长度和词典的排序设置排列。选中部分候选后，`<Backspace>` 先编辑剩余编码，删完后再按一次可以重新选择最后确认的词。
+
+## 运行上下文选词示例
+
+```sh
+printf 'shiji 1\n' | cargo run -q -p axrime-cli -- --pinyin \
+  --bigram benchmarks/fixtures/pinyin-context-v1.bigram.tsv \
+  --previous-word 实验 benchmarks/fixtures/pinyin-smoke-v1.dict.yaml
+```
+
+前词为 `实验` 时输出 `commit=试剂`，改为 `历史` 时输出 `commit=世纪`。省略 `--previous-word` 后，直接输入 `shiji` 的首选是 `实际`。`--previous-word` 接受已经切分的一个前词，由调用方提供。[评测文档](docs/benchmark.md)记录了对照命令和结果。
+
+```sh
+printf 'shijibianhua 1\n' | cargo run -q -p axrime-cli -- --pinyin \
+  --bigram benchmarks/fixtures/pinyin-sentence-v1.bigram.tsv \
+  --previous-word 历史 benchmarks/fixtures/pinyin-sentence-v1.dict.yaml
+```
+
+整句回放输出 `commit=世纪变花`。省略 `--previous-word` 时，词间转移仍会参与整句搜索，首选变为 `试剂变化`。
+
 ## 开发
 
 项目支持 Rust 1.88 及以上。安装工具链的 `rustfmt` 和 `clippy` 组件后，在仓库根目录运行：
@@ -21,8 +51,13 @@ printf 'a <PageDown> 1\n' | cargo run -q -p axrime-cli -- --page-size 2 \
 sh scripts/check.sh
 ```
 
+## macOS 系统输入法原型
+
+候选窗由独立的 `axrime-egui` crate 绘制，分页文案使用 Fluent。候选中文字和符号使用[本机字体回退](docs/fonts.md)。用 `sh scripts/check-macos.sh` 构建并检查预编辑、选词、快捷键和焦点切换。安装和系统输入源验收见 [macOS 指南](docs/macos.md)。
+
 - [架构和 workspace 布局](docs/architecture.md)
 - [后续阶段与验收](docs/roadmap.md)
+- [输入法评测与运行命令](docs/benchmark.md)
 - [librime 源码与样例索引](docs/librime-reference.md)
 - [项目约束与 skills 入口](AGENTS.md)
 - [实现经验索引](docs/lessons/README.md)

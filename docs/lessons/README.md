@@ -6,6 +6,11 @@
 | --- | --- |
 | `.dict.yaml`、`...`、Tab、`columns`、行号、预置词汇 | [词典源文件的解析边界](dict-source.md) |
 | 精确匹配、补全、同权、去重、翻页、数字选词 | [候选排序与分页](candidate-order.md) |
+| 二元词频、前词、数字键稳定性、`shiji` | [上下文排序与菜单更新](contextual-ranking.md) |
+| 全拼、歧义、撇号、音节图、`xian`、`changan` | [保留完整音节路径](pinyin-segmentation.md) |
+| 部分选词、覆盖范围、预编辑光标、同字异码 | [部分选词的字节位置](partial-selection.md) |
+| macOS、InputMethodKit、Metal、输入源注册 | [macOS 输入源与原生回放](macos-ime.md) |
+| egui、字体、TTC、缺字、生僻字、符号 | [候选窗的字体集合和缺字回退](font-fallback.md) |
 | `rg --files`、`git ls-files`、`data/minimal`、`data/test` | [查找上游测试数据](librime-fixtures.md) |
 
 新增条目前先搜索 `rg -n '<关键词>' docs/lessons`。保留有测试、源码或命令结果可复查的结论，临时进度和逐步尝试留在当次任务记录。
