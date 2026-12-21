@@ -1,0 +1,23 @@
+# librime 上游对照
+
+参考提交为 `6ad1df9ba881d73a145a8ceeec89858d927febc5`。在本机通过 `/Volumes/albert_xin/2026/soft/github/librime` 读取。其他机器可将 `LIBRIME_SOURCE` 指向自己的 librime checkout。构建和测试 AxRime 只使用仓库内的自建 fixture。
+
+## 源码入口
+
+下表路径以 librime 仓库为根目录。
+
+| librime 入口 | AxRime 中的职责 |
+| --- | --- |
+| `src/rime/engine.cc`、`src/rime/context.h`、`src/rime/service.h` | 整理按键分发、输入状态、会话与提交之间的边界。Rust 用一次 `process_key` 调用显式更新状态。 |
+| `src/rime/segmentation.h`、`src/rime/gear/abc_segmentor.cc` | 识别输入区间并给区间打标签。首版只有一个正在编辑的码表区间，之后扩展混合输入。 |
+| `src/rime/dict/dict_settings.cc`、`src/rime/dict/entry_collector.cc`、`src/rime/dict/dict_compiler.cc` | 读取词典头和词条，构建可查询的索引。源码解析和运行时查询使用独立模块。 |
+| `src/rime/gear/table_translator.cc`、`src/rime/dict/dictionary.cc` 中的 `LookupWords` | 码表的精确查询、前缀补全。五笔和仓颉共用查询入口，具体编码和参数由方案提供。 |
+| `src/rime/gear/script_translator.cc`、`src/rime/algo/syllabifier.cc`、`src/rime/gear/poet.cc` | 对一个拼音区间构建音节图，用音节路径产生词条边，再在词图上找整句。 |
+| `src/rime/translation.h`、`src/rime/menu.cc` | 候选供给与候选菜单各自管理。上游菜单通过 `Prepare` 按需消费候选。 |
+| `src/rime/config/config_compiler.cc`、`src/rime/gear/memory.cc`、`src/rime_api.h` | 分别作为方案补丁、提交后词频学习和客户端 ABI 的实现参考。 |
+
+## 对照数据
+
+- **自建小码表**用来明确验收行为。举例设 `a → 甲、乙`，`ab → 丙`，每页两项。输入 `a` 时第一页显示甲和乙，下一页显示丙。选中后提交丙并清空预编辑。用不同权重验证组内排序，用两个会话验证输入隔离。
+- **`data/minimal/cangjie5.*`** 可对照上游真实码表。词典声明了 `text/code/stem`、`use_preset_vocabulary` 和组词编码规则。该词典文件头标注 GPL，留在本地参考仓库，首版验收使用自建数据。
+- **`data/minimal/luna_pinyin.*`** 可用来选取真实拼音词条与规则，并核对 `speller.algebra`、带命名空间的组件和方案依赖。上游精确行为的差分测试可固定参考提交与输入文件，回放同一组按键并比较预编辑、候选页和上屏文本。

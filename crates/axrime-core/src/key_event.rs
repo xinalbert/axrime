@@ -1,0 +1,20 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyEvent {
+    Char(char),
+    Backspace,
+    Escape,
+    Space,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyOutcome {
+    /// The front end can pass the key through to the application.
+    Unhandled,
+    Handled,
+    /// The engine consumed the key and produced text for the application.
+    Commit(String),
+}

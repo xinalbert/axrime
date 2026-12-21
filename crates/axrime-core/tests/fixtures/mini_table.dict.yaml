@@ -1,0 +1,11 @@
+# Small table dictionary for candidate and paging tests.
+---
+name: mini_table
+version: "0.1"
+sort: by_weight
+...
+乙	a	10
+甲	a	20
+丙	ab	100
+甲	ac	200
+丁	z

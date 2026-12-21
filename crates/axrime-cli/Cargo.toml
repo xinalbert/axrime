@@ -1,0 +1,12 @@
+[package]
+name = "axrime-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "axrime"
+path = "src/main.rs"
+
+[dependencies]
+axrime-core = { path = "../axrime-core" }
