@@ -1,0 +1,12 @@
+#import <InputMethodKit/InputMethodKit.h>
+
+@interface AxrimeInputController : IMKInputController
+@end
+
+@interface AxrimeClientSession : NSObject
+- (void)activate:(id<IMKTextInput>)client;
+- (void)deactivate;
+- (void)cancel;
+- (BOOL)handleEvent:(NSEvent *)event;
+- (void)selectAtPoint:(NSPoint)point;
+@end

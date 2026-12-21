@@ -1,0 +1,240 @@
+#import <QuartzCore/CAMetalLayer.h>
+
+#include "bridge.h"
+#import "controller.h"
+
+static NSString *stringFromText(AxrimeText text) {
+    if (text.len == 0) {
+        return @"";
+    }
+    return [[NSString alloc] initWithBytes:text.bytes length:text.len encoding:NSUTF8StringEncoding];
+}
+
+@interface AxrimePanelView : NSView
+@property(nonatomic, weak) AxrimeClientSession *owner;
+@end
+
+@implementation AxrimePanelView
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)mouseDown:(NSEvent *)event {
+    [self.owner selectAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+}
+@end
+
+@interface AxrimeCandidatePanel : NSPanel
+@property(nonatomic, readonly) AxrimePanelView *candidateView;
+@property(nonatomic, readonly) AxrimePanel *renderer;
+- (BOOL)showFor:(AxrimeClientSession *)owner
+        session:(const AxrimeSession *)session
+         anchor:(NSRect)anchor;
+- (void)hideFor:(AxrimeClientSession *)owner;
+@end
+
+@implementation AxrimeCandidatePanel {
+    CAMetalLayer *_metalLayer;
+    BOOL _rendererAttempted;
+}
+
+- (instancetype)init {
+    self = [super initWithContentRect:NSMakeRect(0, 0, axrime_panel_width(), 1)
+                          styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+    if (self) {
+        self.level = NSFloatingWindowLevel;
+        self.hidesOnDeactivate = NO;
+        self.hasShadow = YES;
+        self.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
+                                  NSWindowCollectionBehaviorFullScreenAuxiliary;
+        _candidateView = [[AxrimePanelView alloc] initWithFrame:self.contentView.bounds];
+        _metalLayer = [CAMetalLayer layer];
+        _candidateView.layer = _metalLayer;
+        _candidateView.wantsLayer = YES;
+        self.contentView = _candidateView;
+    }
+    return self;
+}
+
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)canBecomeMainWindow { return NO; }
+
+- (BOOL)showFor:(AxrimeClientSession *)owner
+        session:(const AxrimeSession *)session
+         anchor:(NSRect)anchor {
+    const CGFloat height = axrime_session_panel_height(session);
+    if (height == 0 || anchor.size.height <= 0) {
+        [self hideFor:owner];
+        return NO;
+    }
+    NSScreen *screen = NSScreen.mainScreen;
+    for (NSScreen *candidate in NSScreen.screens) {
+        if (NSPointInRect(anchor.origin, candidate.frame)) {
+            screen = candidate;
+            break;
+        }
+    }
+    if (!screen) {
+        [self hideFor:owner];
+        return NO;
+    }
+
+    const CGFloat width = axrime_panel_width();
+    const NSRect visible = screen.visibleFrame;
+    const CGFloat x = MAX(NSMinX(visible), MIN(NSMinX(anchor), NSMaxX(visible) - width));
+    CGFloat y = NSMinY(anchor) - height - 4;
+    if (y < NSMinY(visible)) {
+        y = MIN(NSMaxY(anchor) + 4, NSMaxY(visible) - height);
+    }
+    [self setFrame:NSMakeRect(x, MAX(NSMinY(visible), y), width, height) display:NO];
+    _metalLayer.contentsScale = screen.backingScaleFactor;
+
+    if (!_rendererAttempted) {
+        _rendererAttempted = YES;
+        NSString *languages = [NSLocale.preferredLanguages componentsJoinedByString:@"\n"];
+        NSData *data = [languages dataUsingEncoding:NSUTF8StringEncoding];
+        const uint8_t *bytes = data.length ? data.bytes : (const uint8_t *)"";
+        _renderer = axrime_panel_new((__bridge void *)_metalLayer, (AxrimeText){bytes, data.length});
+    }
+    NSString *appearance = [self.effectiveAppearance bestMatchFromAppearancesWithNames:
+        @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    BOOL dark = [appearance isEqualToString:NSAppearanceNameDarkAqua];
+    if (!_renderer || !axrime_panel_draw(_renderer, session, (float)_metalLayer.contentsScale, dark)) {
+        _candidateView.owner = nil;
+        [self orderOut:nil];
+        return NO;
+    }
+    _candidateView.owner = owner;
+    [self orderFrontRegardless];
+    return YES;
+}
+
+- (void)hideFor:(AxrimeClientSession *)owner {
+    if (_candidateView.owner == owner) {
+        _candidateView.owner = nil;
+        [self orderOut:nil];
+    }
+}
+
+- (void)dealloc { axrime_panel_free(_renderer); }
+@end
+
+static AxrimeCandidatePanel *candidatePanel;
+
+@implementation AxrimeClientSession {
+    AxrimeSession *_session;
+    BOOL _hasMarkedText;
+    id<IMKTextInput> _client;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _session = axrime_session_new();
+    }
+    return self;
+}
+
+- (void)dealloc { axrime_session_free(_session); }
+
+- (void)activate:(id<IMKTextInput>)client {
+    if (_client && _client != client) {
+        [self cancel];
+    }
+    _client = client;
+}
+
+- (void)deactivate {
+    [self cancel];
+    _client = nil;
+}
+
+- (void)cancel {
+    if (_session) {
+        axrime_session_key(_session, 0x1b);
+    }
+    [candidatePanel hideFor:self];
+    if (_hasMarkedText) {
+        _hasMarkedText = NO;
+        [_client setMarkedText:@"" selectionRange:NSMakeRange(0, 0)
+              replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
+    }
+}
+
+- (BOOL)handleEvent:(NSEvent *)event {
+    if (!_client || !_session || event.type != NSEventTypeKeyDown) {
+        return NO;
+    }
+    NSEventModifierFlags shortcuts = NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                                     NSEventModifierFlagOption;
+    if (event.modifierFlags & shortcuts) {
+        return NO;
+    }
+    NSString *characters = event.characters;
+    if (characters.length != 1 || !axrime_session_key(_session, [characters characterAtIndex:0])) {
+        return NO;
+    }
+    [self updateClient];
+    return YES;
+}
+
+- (void)selectAtPoint:(NSPoint)point {
+    if (_client && _session && candidatePanel.candidateView.owner == self &&
+        axrime_panel_click(candidatePanel.renderer, _session, (float)point.x, (float)point.y)) {
+        [self updateClient];
+    }
+}
+
+- (void)updateClient {
+    id<IMKTextInput> client = _client;
+    const NSRange replace = NSMakeRange(NSNotFound, NSNotFound);
+    NSString *commit = stringFromText(axrime_session_commit(_session));
+    if (commit.length) {
+        _hasMarkedText = NO;
+        [candidatePanel hideFor:self];
+        [client insertText:commit replacementRange:replace];
+        return;
+    }
+
+    NSString *preedit = stringFromText(axrime_session_preedit(_session));
+    _hasMarkedText = preedit.length != 0;
+    [client setMarkedText:preedit selectionRange:NSMakeRange(preedit.length, 0) replacementRange:replace];
+    if (axrime_session_panel_height(_session) == 0) {
+        [candidatePanel hideFor:self];
+        return;
+    }
+    NSRect anchor = NSZeroRect;
+    [client attributesForCharacterIndex:0 lineHeightRectangle:&anchor];
+    if (!candidatePanel) {
+        candidatePanel = [[AxrimeCandidatePanel alloc] init];
+    }
+    [candidatePanel showFor:self session:_session anchor:anchor];
+}
+@end
+
+@implementation AxrimeInputController {
+    AxrimeClientSession *_composition;
+}
+
+- (instancetype)initWithServer:(IMKServer *)server delegate:(id)delegate client:(id)client {
+    self = [super initWithServer:server delegate:delegate client:client];
+    if (self) {
+        _composition = [AxrimeClientSession new];
+    }
+    return self;
+}
+
+- (void)deactivateServer:(id)sender {
+    [_composition deactivate];
+    [super deactivateServer:sender];
+}
+
+- (void)commitComposition:(id)sender {
+    [_composition cancel];
+}
+
+- (BOOL)handleEvent:(NSEvent *)event client:(id)sender {
+    [_composition activate:sender];
+    return [_composition handleEvent:event];
+}
+@end

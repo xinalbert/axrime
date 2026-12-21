@@ -1,0 +1,13 @@
+[package]
+name = "axrime-egui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ab_glyph = "0.2"
+axrime-core = { path = "../axrime-core" }
+egui = "0.33.3"
+fluent-bundle = "0.16"
+fontdb = "0.24"
+unic-langid = "0.9"

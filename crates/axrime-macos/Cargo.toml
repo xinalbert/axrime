@@ -1,0 +1,16 @@
+[package]
+name = "axrime-macos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+axrime-core = { path = "../axrime-core" }
+axrime-egui = { path = "../axrime-egui" }
+egui = "0.33.3"
+egui-wgpu = { version = "0.33.3", default-features = false }
+pollster = "0.4"
+wgpu = { version = "27.0.1", default-features = false, features = ["metal", "std", "wgsl"] }
