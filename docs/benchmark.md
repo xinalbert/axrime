@@ -38,6 +38,26 @@ cargo run --release --locked -p axrime-bench -- \
 
 整体 Top-1 从 4/9 变为 6/9，Top-5 从 6/9 变为 8/9，MRR@5 从 0.5370 变为 0.7593。其余七条用例的位次相同。Apple M4、macOS 15.7.7、Rust 1.99.0 的 release 构建交替回放三次，每次采样 510,000 个按键，P95 从 0.709～1.042 µs 变为 0.750～1.083 µs。真实语料上的误纠率和按键延迟仍待测量。
 
+## 对照多音节拼写纠错
+
+`pinyin-correction-v1` 用项目自建的词典和 11 条合成用例对照 `53e5723` 与 `102a255`。两次使用默认全拼、每页 5 项，无前文或二元词频模型。
+
+```sh
+cargo run --release --locked -p axrime-bench -- \
+  benchmarks/fixtures/pinyin-smoke-v1.dict.yaml \
+  benchmarks/fixtures/pinyin-correction-v1.tsv 10000
+```
+
+| 组别 | 用例数 | 原 Top-1 / Top-5 | 新 Top-1 / Top-5 |
+| --- | --- | --- | --- |
+| 正常词、整句、撇号和歧义切分 | 4 | 4 / 4 | 4 / 4 |
+| 词内或句内单处错拼 | 5 | 0 / 0 | 5 / 5 |
+| 双错或撇号切开目标音节 | 2 | 0 / 0 | 0 / 0 |
+
+`hsijie`、`shijei`、`shi'jiee` 的首选为「世界」。`nihaoshijei` 和 `ni'haoshijiee` 的首选为「你好世界」。整体 MRR@5 从 0.3636 变为 0.8182。全拼会话测试另行验证了原始按键覆盖、分段选词、翻页和上屏。
+
+Apple M4、macOS 15.7.7、Rust 1.99.0 的 release 构建交替回放三次，每次采样 920,000 个按键。P95 从 1.083～1.792 µs 变为 1.792～2.584 µs。代表性语料上的误纠率和延迟待测。
+
 ## 对照二元词频排序
 
 两次运行使用同一份词典和相同的按键。模型使用 UTF-8 TSV，首行为 `previous`、`next`、`count`。词对唯一，计数为正整数。

@@ -42,6 +42,30 @@ fn reports_each_case_once_and_samples_every_keystroke() {
 }
 
 #[test]
+fn compares_clean_and_corrected_multi_syllable_inputs() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/fixtures");
+    let output = Command::new(env!("CARGO_BIN_EXE_axrime-bench"))
+        .arg(fixtures.join("pinyin-smoke-v1.dict.yaml"))
+        .arg(fixtures.join("pinyin-correction-v1.tsv"))
+        .arg("1")
+        .output()
+        .expect("run multi-syllable correction benchmark");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    for expected in [
+        "quality\tgroup:clean\tcases=4\ttop1=4\ttop5=4\tmrr_at_5=1.0000",
+        "quality\tgroup:correction\tcases=5\ttop1=5\ttop5=5\tmrr_at_5=1.0000",
+        "quality\tgroup:out-of-scope\tcases=2\ttop1=0\ttop5=0\tmrr_at_5=0.0000",
+    ] {
+        assert!(stdout.lines().any(|line| line == expected), "{stdout}");
+    }
+}
+
+#[test]
 fn compares_the_same_context_cases_with_and_without_the_bigram_model() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/fixtures");
     for (use_model, lab_rank, history_rank) in [(false, 4, 2), (true, 1, 1)] {
