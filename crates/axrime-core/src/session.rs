@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::engine::EngineDictionary;
+use crate::engine::{EngineDictionary, validate_page_size};
 use crate::menu::Menu;
 use crate::translator::{script, table};
 use crate::{Candidate, CandidatePage, KeyEvent, KeyOutcome};
@@ -51,6 +51,26 @@ impl Session {
     /// Pass `None` to clear it. Candidates already visible retain their order.
     pub fn set_previous_word(&mut self, word: Option<&str>) {
         self.previous_word = word.map(Into::into);
+    }
+
+    pub fn page_size(&self) -> usize {
+        self.menu.page_size()
+    }
+
+    /// Query the adapter's settings on the first letter of a new composition.
+    /// If a valid size is unavailable, retain the current size.
+    pub fn process_key_with_page_size(
+        &mut self,
+        key: KeyEvent,
+        page_size: impl FnOnce() -> Option<usize>,
+    ) -> KeyOutcome {
+        if self.input.is_empty()
+            && matches!(key, KeyEvent::Char('a'..='z'))
+            && let Some(size) = page_size().filter(|size| validate_page_size(*size).is_ok())
+        {
+            self.menu.set_page_size(size);
+        }
+        self.process_key(key)
     }
 
     pub fn process_key(&mut self, key: KeyEvent) -> KeyOutcome {

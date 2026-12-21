@@ -30,6 +30,15 @@ impl Menu {
         self.selected = 0;
     }
 
+    pub(crate) fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    pub(crate) fn set_page_size(&mut self, page_size: usize) {
+        debug_assert!(self.candidates.is_empty());
+        self.page_size = page_size;
+    }
+
     pub(crate) fn page(&self) -> Option<CandidatePage<'_>> {
         if self.candidates.is_empty() {
             return None;

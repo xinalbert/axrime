@@ -6,6 +6,31 @@ fn engine(page_size: usize) -> Engine {
     Engine::new(TableDictionary::parse(MINI_TABLE).unwrap(), page_size).unwrap()
 }
 
+#[test]
+fn config_refresh_waits_until_the_next_composition() {
+    let mut session = engine(5).new_session();
+    session.process_key_with_page_size(KeyEvent::Char('a'), || Some(2));
+    assert_eq!(session.page_size(), 2);
+    assert_eq!(session.view().page.unwrap().candidates.len(), 2);
+
+    session.process_key_with_page_size(KeyEvent::PageDown, || panic!("already composing"));
+    assert_eq!(
+        session.view().page.unwrap().candidates[0].text.as_ref(),
+        "丙"
+    );
+    assert_eq!(
+        session.process_key_with_page_size(KeyEvent::Char('1'), || Some(1)),
+        KeyOutcome::Commit("丙".to_owned())
+    );
+    assert!(session.view().preedit.is_empty());
+
+    session.process_key_with_page_size(KeyEvent::Char('a'), || Some(1));
+    assert_eq!(session.view().page.unwrap().candidates.len(), 1);
+    session.process_key(KeyEvent::Escape);
+    session.process_key_with_page_size(KeyEvent::Char('a'), || None);
+    assert_eq!(session.page_size(), 1);
+}
+
 fn page_text(session: &Session) -> Vec<&str> {
     session
         .view()

@@ -70,9 +70,7 @@ impl Engine {
         dictionary: EngineDictionary,
         page_size: usize,
     ) -> Result<Self, InvalidPageSize> {
-        if !(1..=9).contains(&page_size) {
-            return Err(InvalidPageSize(page_size));
-        }
+        validate_page_size(page_size)?;
         Ok(Self {
             dictionary: Arc::new(dictionary),
             page_size,
@@ -81,5 +79,13 @@ impl Engine {
 
     pub fn new_session(&self) -> Session {
         Session::new(Arc::clone(&self.dictionary), self.page_size)
+    }
+}
+
+pub(crate) fn validate_page_size(page_size: usize) -> Result<(), InvalidPageSize> {
+    if (1..=9).contains(&page_size) {
+        Ok(())
+    } else {
+        Err(InvalidPageSize(page_size))
     }
 }
