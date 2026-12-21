@@ -258,10 +258,64 @@ fn preserves_clean_words_and_sentences_and_bounds_correction() {
 }
 
 #[test]
+fn corrects_single_typos_in_phrases_and_sentences() {
+    let mut session = new_session(PINYIN);
+    for (keys, text, code) in [
+        ("hsijie", "世界", "shi jie"),
+        ("shijei", "世界", "shi jie"),
+        ("shii'jie", "世界", "shi jie"),
+        ("shi'jiee", "世界", "shi jie"),
+        ("nihaoshijei", "你好世界", "ni hao shi jie"),
+        ("ni'haoshijiee", "你好世界", "ni hao shi jie"),
+    ] {
+        type_code(&mut session, keys);
+        let view = session.view();
+        assert_eq!(view.preedit, keys);
+        assert_eq!(view.caret_byte, keys.len());
+        let candidates = view.page.expect(keys).candidates;
+        assert_eq!(candidates[0].text.as_ref(), text, "{keys}");
+        assert_eq!(candidates[0].code.as_ref(), code, "{keys}");
+        assert_eq!(candidates[0].match_kind, MatchKind::Correction, "{keys}");
+        assert_eq!(candidates[0].input_range, 0..keys.len(), "{keys}");
+        assert_eq!(
+            session.process_key(KeyEvent::Char('1')),
+            KeyOutcome::Commit(text.into())
+        );
+        assert_eq!(session.view().preedit, "");
+        assert!(session.view().page.is_none());
+    }
+}
+
+#[test]
+fn keeps_correction_within_one_syllable_per_input() {
+    let mut session = new_session(PINYIN);
+    type_code(&mut session, "in'haoshijei");
+    assert!(session.view().page.is_none());
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("in'haoshijei".into())
+    );
+
+    let split_syllable = "shi'ji'e";
+    type_code(&mut session, split_syllable);
+    let candidates = session.view().page.unwrap().candidates;
+    assert!(candidates.iter().all(|candidate| {
+        candidate.input_range.end < split_syllable.len()
+            && candidate.match_kind == MatchKind::Partial
+    }));
+}
+
+#[test]
 fn pages_corrected_candidates_after_confirming_a_prefix() {
     let dictionary = PinyinDictionary::parse(CORRECTION).unwrap();
     let mut session = Engine::new_pinyin(dictionary, 1).unwrap().new_session();
     type_code(&mut session, "ni'zhongg");
+    let page = session.view().page.unwrap();
+    assert_eq!(page.candidates[0].text.as_ref(), "你中");
+    assert_eq!(page.candidates[0].input_range, 0..9);
+    assert_eq!(page.candidates[0].match_kind, MatchKind::Correction);
+    assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    assert_eq!(session.view().page.unwrap().candidates[0].input_range, 0..3);
     assert_eq!(
         session.process_key(KeyEvent::Char('1')),
         KeyOutcome::Handled

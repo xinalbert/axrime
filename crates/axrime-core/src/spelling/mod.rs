@@ -29,37 +29,89 @@ impl SyllableIndex {
 
     /// Keep every syllable edge reachable from the beginning of the input.
     pub(crate) fn graph(&self, input: &str) -> Vec<Vec<Edge>> {
-        let bytes = input.as_bytes();
-        let mut edges = vec![Vec::new(); bytes.len() + 1];
+        let mut edges = vec![Vec::new(); input.len() + 1];
         let mut reachable = vec![false; edges.len()];
         reachable[0] = true;
 
-        for start in 0..bytes.len() {
+        for start in 0..input.len() {
             if !reachable[start] {
                 continue;
             }
-            for (offset, byte) in bytes[start..].iter().take(self.max_len).enumerate() {
-                if !byte.is_ascii_lowercase() {
-                    break;
-                }
-                let syllable_end = start + offset + 1;
-                if let Some(&syllable) = self.ids.get(&input[start..syllable_end]) {
-                    let end = syllable_end + usize::from(bytes.get(syllable_end) == Some(&b'\''));
-                    edges[start].push(Edge { end, syllable });
-                    reachable[end] = true;
-                }
+            for edge in self.exact_edges(input, start) {
+                reachable[edge.end] = true;
+                edges[start].push(edge);
             }
         }
 
         edges
     }
 
-    pub(crate) fn corrections(&self, input: &str) -> Vec<SyllableId> {
+    /// Each byte offset has two positions, before and after spending the edit.
+    /// Complete corrected paths start at position 0 and end at the last position.
+    pub(crate) fn correction_graph(
+        &self,
+        input: &str,
+        exact: &[Vec<Edge>],
+    ) -> Option<Vec<Vec<Edge>>> {
+        let mut graph = vec![Vec::new(); exact.len() * 2];
+        let mut clean_suffix = vec![false; exact.len()];
+        clean_suffix[input.len()] = true;
+        for start in (0..input.len()).rev() {
+            for edge in self.exact_edges(input, start) {
+                if clean_suffix[edge.end] {
+                    clean_suffix[start] = true;
+                    graph[2 * start + 1].push(Edge {
+                        end: 2 * edge.end + 1,
+                        syllable: edge.syllable,
+                    });
+                }
+            }
+        }
+
+        let mut clean_prefix = vec![false; exact.len()];
+        clean_prefix[0] = true;
+        let mut has_correction = false;
+        for start in 0..input.len() {
+            if !clean_prefix[start] {
+                continue;
+            }
+            let outgoing = &mut graph[2 * start];
+            for edge in &exact[start] {
+                clean_prefix[edge.end] = true;
+                outgoing.push(Edge {
+                    end: 2 * edge.end,
+                    syllable: edge.syllable,
+                });
+            }
+            let max_raw_len = self.max_len.min(MAX_CORRECTED_SYLLABLE_LEN) + 1;
+            for syllable_end in letter_ends(input, start, max_raw_len).skip(1) {
+                let end = skip_separator(input, syllable_end);
+                if !clean_suffix[end] {
+                    continue;
+                }
+                for syllable in self.corrections(&input[start..syllable_end]) {
+                    has_correction = true;
+                    outgoing.push(Edge {
+                        end: 2 * end + 1,
+                        syllable,
+                    });
+                }
+            }
+        }
+        has_correction.then_some(graph)
+    }
+
+    fn exact_edges<'a>(&'a self, input: &'a str, start: usize) -> impl Iterator<Item = Edge> + 'a {
+        letter_ends(input, start, self.max_len).filter_map(move |syllable_end| {
+            let &syllable = self.ids.get(&input[start..syllable_end])?;
+            let end = skip_separator(input, syllable_end);
+            Some(Edge { end, syllable })
+        })
+    }
+
+    fn corrections(&self, input: &str) -> Vec<SyllableId> {
         let raw = input.as_bytes();
         let max_len = self.max_len.min(MAX_CORRECTED_SYLLABLE_LEN);
-        if raw.len() < 2 || raw.len() > max_len + 1 || !raw.iter().all(u8::is_ascii_lowercase) {
-            return Vec::new();
-        }
 
         let find = |spelling: &[u8]| {
             let spelling = str::from_utf8(spelling).expect("edited spelling is ASCII");
@@ -86,6 +138,19 @@ impl SyllableIndex {
         }
         syllables
     }
+}
+
+fn letter_ends(input: &str, start: usize, limit: usize) -> impl Iterator<Item = usize> + '_ {
+    input.as_bytes()[start..]
+        .iter()
+        .take(limit)
+        .take_while(|byte| byte.is_ascii_lowercase())
+        .enumerate()
+        .map(move |(offset, _)| start + offset + 1)
+}
+
+fn skip_separator(input: &str, end: usize) -> usize {
+    end + usize::from(input.as_bytes().get(end) == Some(&b'\''))
 }
 
 #[cfg(test)]

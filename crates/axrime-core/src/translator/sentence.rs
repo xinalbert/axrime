@@ -69,6 +69,8 @@ pub(super) fn compose(
     first_matches: &[(usize, &Entry)],
     model: Option<&BigramModel>,
     initial_continuations: Option<&Continuations>,
+    raw_len: usize,
+    match_kind: MatchKind,
 ) -> Option<Candidate> {
     let input_end = graph.len() - 1;
     let mut best = vec![Frontier::default(); graph.len()];
@@ -148,8 +150,8 @@ pub(super) fn compose(
     Some(Candidate {
         text: text.into(),
         code: code.into(),
-        input_range: 0..input_end,
-        match_kind: MatchKind::Sentence,
+        input_range: 0..raw_len,
+        match_kind,
     })
 }
 

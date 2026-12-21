@@ -37,18 +37,44 @@ pub(crate) fn translate(
         }
         return candidates;
     }
-    if let Some(sentence) = sentence::compose(dictionary, &graph, &entries, model, continuations) {
+    if let Some(sentence) = sentence::compose(
+        dictionary,
+        &graph,
+        &entries,
+        model,
+        continuations,
+        input.len(),
+        MatchKind::Sentence,
+    ) {
         candidates.insert(0, sentence);
         return candidates;
     }
 
-    let mut matches = dictionary.corrected_entries(input).peekable();
-    if matches.peek().is_none() {
+    // A trailing separator starts the next syllable. Keep the clean prefix choices while it is empty.
+    if input.ends_with('\'') {
         return candidates;
     }
-    let matches = matches.map(|entry| (MatchKind::Correction, input.len(), entry));
+    let Some(graph) = dictionary.correction_graph(input, &graph) else {
+        return candidates;
+    };
+    let target = graph.len() - 1;
+    let entries = dictionary.lookup(&graph, 0);
+    let matches = entries
+        .iter()
+        .filter(|&&(end, _)| end == target)
+        .map(|&(_, entry)| (MatchKind::Correction, input.len(), entry));
     let mut corrected = ordered_candidates(matches, dictionary.sort_order());
-    if let Some(continuations) = continuations {
+    if corrected.is_empty() {
+        corrected.extend(sentence::compose(
+            dictionary,
+            &graph,
+            &entries,
+            model,
+            continuations,
+            input.len(),
+            MatchKind::Correction,
+        ));
+    } else if let Some(continuations) = continuations {
         rank_by_context(&mut corrected, continuations);
     }
     corrected.append(&mut candidates);

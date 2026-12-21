@@ -68,13 +68,12 @@ impl PinyinDictionary {
         self.syllables.graph(input)
     }
 
-    pub(crate) fn corrected_entries(&self, input: &str) -> impl Iterator<Item = &Entry> {
-        self.syllables
-            .corrections(input)
-            .into_iter()
-            .filter_map(|syllable| self.phrases[0].next.get(&syllable))
-            .flat_map(|&node| &self.phrases[node].entries)
-            .map(|&index| &self.source.entries[index])
+    pub(crate) fn correction_graph(
+        &self,
+        input: &str,
+        exact: &[Vec<Edge>],
+    ) -> Option<Vec<Vec<Edge>>> {
+        self.syllables.correction_graph(input, exact)
     }
 
     pub(crate) fn lookup(&self, edges: &[Vec<Edge>], start: usize) -> Vec<(usize, &Entry)> {
