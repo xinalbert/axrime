@@ -1,0 +1,16 @@
+title = AxRime 设置
+language = 界面语言
+input-heading = 候选菜单
+candidate-count = 每页候选数
+candidate-range = 请输入 { $min } 至 { $max } 之间的整数。修改在下一次开始输入时生效。
+file-heading = 配置文件
+reload = 重新读取
+restore-default = 恢复默认值
+save = 保存更改
+saving = 正在保存…
+loading = 正在读取设置…
+saved = 设置已保存。
+reloaded = 已重新读取设置。
+load-error = 无法读取设置。
+save-error = 无法保存设置。
+conflict = 文件中的候选数已更改。请重新读取后再保存。

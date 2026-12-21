@@ -1,11 +1,13 @@
 [workspace]
 members = [
     "crates/axrime-core",
+    "crates/axrime-config",
     "crates/axrime-cli",
     "crates/axrime-bench",
     "crates/axrime-egui",
     "crates/axrime-macos",
 ]
+exclude = ["apps/settings/src-tauri"]
 resolver = "3"
 
 [workspace.package]

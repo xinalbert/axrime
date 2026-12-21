@@ -8,6 +8,7 @@ rust-version.workspace = true
 crate-type = ["staticlib"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
+axrime-config = { path = "../axrime-config" }
 axrime-core = { path = "../axrime-core" }
 axrime-egui = { path = "../axrime-egui" }
 egui = "0.33.3"

@@ -6,11 +6,13 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use axrime_config::{DEFAULT_CANDIDATE_COUNT, Settings, SettingsStore};
 use axrime_core::{
     BigramModel, Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session, TableDictionary,
 };
 
 const USAGE: &str = "Usage: axrime [--pinyin [--bigram MODEL.tsv [--previous-word WORD]]] [--page-size 1-9] DICTIONARY
+       axrime config <get|path|schema|validate|set input.candidate_count COUNT>
 
 Enter lowercase codes or digits, and use <Space>, <Backspace>, <Esc>,
 <Up>, <Down>, <PageUp> and <PageDown> for special keys. Separate tokens
@@ -18,7 +20,7 @@ with whitespace. In pinyin mode, ' separates syllables. End input to exit.";
 
 struct Arguments {
     path: PathBuf,
-    page_size: usize,
+    page_size: Option<usize>,
     pinyin: bool,
     bigram: Option<PathBuf>,
     previous_word: Option<String>,
@@ -26,7 +28,7 @@ struct Arguments {
 
 fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Arguments>, String> {
     let mut args = args.into_iter();
-    let mut page_size = 5;
+    let mut page_size = None;
     let mut path = None;
     let mut pinyin = false;
     let mut bigram = None;
@@ -47,10 +49,11 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
                 );
             }
             Some("--page-size") => {
-                page_size = args
-                    .next()
-                    .and_then(|arg| arg.to_str()?.parse().ok())
-                    .ok_or("--page-size requires a number between 1 and 9")?;
+                page_size = Some(
+                    args.next()
+                        .and_then(|arg| arg.to_str()?.parse().ok())
+                        .ok_or("--page-size requires a number between 1 and 9")?,
+                );
             }
             Some(option) if option.starts_with('-') => {
                 return Err(format!("unknown option {option}"));
@@ -75,8 +78,15 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
     }))
 }
 
-fn render_key(session: &mut Session, key: KeyEvent, output: &mut impl Write) -> io::Result<()> {
-    match session.process_key(key) {
+fn render_key(
+    session: &mut Session,
+    settings: Option<&SettingsStore>,
+    key: KeyEvent,
+    output: &mut impl Write,
+) -> io::Result<()> {
+    match session
+        .process_key_with_page_size(key, || settings.and_then(SettingsStore::candidate_count))
+    {
         KeyOutcome::Commit(text) => writeln!(output, "commit={text}")?,
         KeyOutcome::Unhandled => writeln!(output, "unhandled={key:?}")?,
         KeyOutcome::Handled => {}
@@ -109,6 +119,7 @@ fn render_key(session: &mut Session, key: KeyEvent, output: &mut impl Write) -> 
 
 fn run_session(
     session: &mut Session,
+    settings: Option<&SettingsStore>,
     input: impl BufRead,
     mut output: impl Write,
 ) -> io::Result<()> {
@@ -128,30 +139,67 @@ fn run_session(
                 }
                 _ => {
                     for ch in token.chars() {
-                        render_key(session, KeyEvent::Char(ch), &mut output)?;
+                        render_key(session, settings, KeyEvent::Char(ch), &mut output)?;
                     }
                     continue;
                 }
             };
-            render_key(session, special, &mut output)?;
+            render_key(session, settings, special, &mut output)?;
         }
         output.flush()?;
     }
     Ok(())
 }
 
+fn config_command(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
+    let args = args
+        .iter()
+        .map(|arg| arg.to_str().ok_or("config arguments must be UTF-8"))
+        .collect::<Result<Vec<_>, _>>()?;
+    match args.as_slice() {
+        ["get"] => print!("{}", SettingsStore::for_user()?.read()?.to_yaml()?),
+        ["path"] => println!("{}", SettingsStore::for_user()?.path().display()),
+        ["schema"] => println!("{}", serde_json::to_string_pretty(&Settings::schema())?),
+        ["validate"] => {
+            SettingsStore::for_user()?.read()?;
+            println!("ok");
+        }
+        ["set", "input.candidate_count", count] => {
+            let settings = SettingsStore::for_user()?.set_candidate_count(count.parse()?, None)?;
+            print!("{}", settings.to_yaml()?);
+        }
+        _ => {
+            return Err(
+                "usage: axrime config <get|path|schema|validate|set input.candidate_count COUNT>"
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
+    let mut args = env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "config") {
+        return config_command(args.skip(1).collect());
+    }
     let Some(Arguments {
         path,
         page_size,
         pinyin,
         bigram,
         previous_word,
-    }) = arguments(env::args_os().skip(1))?
+    }) = arguments(args)?
     else {
         println!("{USAGE}");
         return Ok(());
     };
+    let settings = if page_size.is_none() {
+        SettingsStore::for_user().ok()
+    } else {
+        None
+    };
+    let page_size = page_size.unwrap_or(DEFAULT_CANDIDATE_COUNT);
     let source =
         fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let invalid_dictionary = |error| format!("{}: {error}", path.display());
@@ -176,7 +224,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     let mut session = engine.new_session();
     session.set_previous_word(previous_word.as_deref());
-    run_session(&mut session, stdin.lock(), io::stdout().lock())?;
+    run_session(
+        &mut session,
+        settings.as_ref(),
+        stdin.lock(),
+        io::stdout().lock(),
+    )?;
     Ok(())
 }
 

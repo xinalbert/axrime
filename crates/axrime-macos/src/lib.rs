@@ -6,12 +6,14 @@ mod panel;
 
 use std::sync::OnceLock;
 
+use axrime_config::{DEFAULT_CANDIDATE_COUNT, SettingsStore};
 use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session};
 
 static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
 
 struct InputSession {
     session: Session,
+    settings: Option<SettingsStore>,
     commit: String,
 }
 
@@ -37,11 +39,12 @@ extern "C" fn axrime_session_new() -> *mut InputSession {
             "../../axrime-core/tests/fixtures/mini_pinyin.dict.yaml"
         ))
         .map_err(|error| error.to_string())?;
-        Engine::new_pinyin(dictionary, 5).map_err(|error| error.to_string())
+        Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).map_err(|error| error.to_string())
     });
     match engine {
         Ok(engine) => Box::into_raw(Box::new(InputSession {
             session: engine.new_session(),
+            settings: SettingsStore::for_user().ok(),
             commit: String::new(),
         })),
         Err(error) => {
@@ -75,7 +78,12 @@ extern "C" fn axrime_session_key(session: &mut InputSession, scalar: u32) -> boo
         '\u{f72d}' => KeyEvent::PageDown,
         _ => KeyEvent::Char(ch),
     };
-    match session.session.process_key(key) {
+    match session.session.process_key_with_page_size(key, || {
+        session
+            .settings
+            .as_ref()
+            .and_then(SettingsStore::candidate_count)
+    }) {
         KeyOutcome::Unhandled => false,
         KeyOutcome::Handled => true,
         KeyOutcome::Commit(text) => {

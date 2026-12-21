@@ -1,0 +1,15 @@
+[package]
+name = "axrime-config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+dirs = "6"
+fs2 = "0.4"
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
+serde_yaml_ng = "0.10"
+tempfile = "3"
+thiserror = "2"
+yaml-edit = { version = "0.3.6", default-features = false }

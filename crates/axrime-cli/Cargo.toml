@@ -9,4 +9,9 @@ name = "axrime"
 path = "src/main.rs"
 
 [dependencies]
+axrime-config = { path = "../axrime-config" }
 axrime-core = { path = "../axrime-core" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

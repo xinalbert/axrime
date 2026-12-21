@@ -3,10 +3,26 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 fn replay(dictionary: impl AsRef<Path>, options: &[&str], keys: &str) -> String {
+    let config = tempfile::tempdir().unwrap();
+    replay_with_config(
+        dictionary,
+        options,
+        keys,
+        &config.path().join("config.yaml"),
+    )
+}
+
+fn replay_with_config(
+    dictionary: impl AsRef<Path>,
+    options: &[&str],
+    keys: &str,
+    config_path: &Path,
+) -> String {
     let dictionary = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../axrime-core/tests/fixtures")
         .join(dictionary);
     let mut child = Command::new(env!("CARGO_BIN_EXE_axrime"))
+        .env("AXRIME_CONFIG_FILE", config_path)
         .args(options)
         .arg(dictionary)
         .stdin(Stdio::piped())
@@ -29,6 +45,27 @@ fn replay(dictionary: impl AsRef<Path>, options: &[&str], keys: &str) -> String 
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).expect("CLI output is UTF-8")
+}
+
+#[test]
+fn cli_setting_controls_paging_and_flag_overrides_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.yaml");
+    let output = Command::new(env!("CARGO_BIN_EXE_axrime"))
+        .env("AXRIME_CONFIG_FILE", &config)
+        .args(["config", "set", "input.candidate_count", "2"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output);
+
+    let replay =
+        |options: &[&str], keys| replay_with_config("mini_table.dict.yaml", options, keys, &config);
+    let configured = replay(&[], "a <PageDown> 1\n");
+    assert!(configured.contains("page=1 last=false\n>1. 甲 [a]\n 2. 乙 [a]\n"));
+    assert!(configured.contains("page=2 last=true\n>1. 丙 [ab]\ncommit=丙\n"));
+    let overridden = replay(&["--page-size", "3"], "a 3\n");
+    assert!(overridden.contains("page=1 last=true\n>1. 甲 [a]\n 2. 乙 [a]\n 3. 丙 [ab]"));
+    assert!(overridden.ends_with("commit=丙\npreedit=\"\" caret=0\n"));
 }
 
 #[test]

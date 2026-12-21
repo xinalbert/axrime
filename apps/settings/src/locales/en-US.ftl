@@ -1,0 +1,16 @@
+title = AxRime Settings
+language = Language
+input-heading = Candidate menu
+candidate-count = Candidates per page
+candidate-range = Choose a whole number from { $min } to { $max }. Changes apply when you start the next composition.
+file-heading = Configuration file
+reload = Reload file
+restore-default = Use default
+save = Save changes
+saving = Saving…
+loading = Loading settings…
+saved = Settings saved.
+reloaded = Settings reloaded.
+load-error = Could not load settings.
+save-error = Could not save settings.
+conflict = The candidate count changed on disk. Reload the file before saving.

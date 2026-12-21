@@ -55,6 +55,10 @@ sh scripts/check.sh
 
 候选窗由独立的 `axrime-egui` crate 绘制，分页文案使用 Fluent。候选中文字和符号使用[本机字体回退](docs/fonts.md)。用 `sh scripts/check-macos.sh` 构建并检查预编辑、选词、快捷键和焦点切换。安装和系统输入源验收见 [macOS 指南](docs/macos.md)。
 
+## 设置中心
+
+独立的 Tauri 设置应用使用 Vue、TypeScript 和 Fluent。候选页大小可通过设置应用、CLI 或 YAML 文件修改，原生输入法在下一次开始输入时读取已保存的值。启动和回放命令见[设置中心](docs/settings.md)。
+
 - [架构和 workspace 布局](docs/architecture.md)
 - [后续阶段与验收](docs/roadmap.md)
 - [输入法评测与运行命令](docs/benchmark.md)
