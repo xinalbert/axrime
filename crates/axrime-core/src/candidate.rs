@@ -9,6 +9,8 @@ pub enum MatchKind {
     Partial,
     /// A candidate composed from multiple dictionary entries.
     Sentence,
+    /// A full match after correcting one spelling error in a pinyin syllable.
+    Correction,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

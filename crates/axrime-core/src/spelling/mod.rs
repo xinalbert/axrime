@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 pub(crate) type SyllableId = usize;
 
+const MAX_CORRECTED_SYLLABLE_LEN: usize = 6;
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Edge {
     pub end: usize,
@@ -50,6 +52,39 @@ impl SyllableIndex {
         }
 
         edges
+    }
+
+    pub(crate) fn corrections(&self, input: &str) -> Vec<SyllableId> {
+        let raw = input.as_bytes();
+        let max_len = self.max_len.min(MAX_CORRECTED_SYLLABLE_LEN);
+        if raw.len() < 2 || raw.len() > max_len + 1 || !raw.iter().all(u8::is_ascii_lowercase) {
+            return Vec::new();
+        }
+
+        let find = |spelling: &[u8]| {
+            let spelling = str::from_utf8(spelling).expect("edited spelling is ASCII");
+            self.ids.get(spelling).copied()
+        };
+        let mut syllables = Vec::new();
+        let mut spelling = raw.to_vec();
+        if raw.len() <= max_len {
+            for (index, pair) in raw.windows(2).enumerate() {
+                if pair[0] != pair[1] {
+                    spelling.swap(index, index + 1);
+                    syllables.extend(find(&spelling));
+                    spelling.swap(index, index + 1);
+                }
+            }
+        }
+        for (index, &byte) in raw.iter().enumerate() {
+            // Deleting any letter in an identical run yields the same spelling.
+            if index == 0 || raw[index - 1] != byte {
+                spelling.remove(index);
+                syllables.extend(find(&spelling));
+                spelling.insert(index, byte);
+            }
+        }
+        syllables
     }
 }
 

@@ -1,6 +1,10 @@
 use axrime_core::{Engine, KeyEvent, KeyOutcome, MatchKind, PinyinDictionary, Session};
 
 const PINYIN: &str = include_str!("fixtures/mini_pinyin.dict.yaml");
+const CORRECTION: &str = concat!(
+    "name: correction\nversion: 1\n...\n",
+    "中\tzhong\t80\n重\tzhong\t30\n你\tni\t50\n好\thao\t50\n",
+);
 
 fn new_session(source: &str) -> Session {
     let dictionary = PinyinDictionary::parse(source).unwrap();
@@ -193,4 +197,91 @@ fn keeps_identical_text_when_the_choices_consume_different_codes() {
     assert_eq!(candidates[0].text, candidates[1].text);
     assert_eq!(candidates[0].input_range, 0..4);
     assert_eq!(candidates[1].input_range, 0..2);
+}
+
+#[test]
+fn corrects_one_extra_letter_or_adjacent_swap_and_consumes_the_raw_input() {
+    let mut session = new_session(CORRECTION);
+    for keys in ["zhogn", "zhongg", "zhxong"] {
+        type_code(&mut session, keys);
+        let view = session.view();
+        assert_eq!(view.preedit, keys);
+        assert_eq!(view.caret_byte, keys.len());
+        let candidates = view.page.expect("corrected candidates").candidates;
+        assert_eq!(candidates[0].text.as_ref(), "中");
+        assert_eq!(candidates[0].code.as_ref(), "zhong");
+        assert_eq!(candidates[0].match_kind, MatchKind::Correction);
+        assert_eq!(candidates[0].input_range, 0..keys.len());
+        assert_eq!(candidates[1].text.as_ref(), "重");
+        assert_eq!(candidates[1].input_range, 0..keys.len());
+        if keys == "zhongg" {
+            assert_eq!(candidates[2].match_kind, MatchKind::Partial);
+            assert_eq!(candidates[2].input_range, 0..5);
+        }
+        assert_eq!(
+            session.process_key(KeyEvent::Char('1')),
+            KeyOutcome::Commit("中".into())
+        );
+        assert_eq!(session.view().preedit, "");
+        assert!(session.view().page.is_none());
+    }
+}
+
+#[test]
+fn preserves_clean_words_and_sentences_and_bounds_correction() {
+    let source = format!("{CORRECTION}众\tzhon\t900\n甲\tniha\t999\n");
+    let mut session = new_session(&source);
+    for (keys, text, kind) in [
+        ("zhong", "中", MatchKind::Exact),
+        ("nihao", "你好", MatchKind::Sentence),
+    ] {
+        type_code(&mut session, keys);
+        let candidates = session.view().page.unwrap().candidates;
+        assert_eq!(candidates[0].text.as_ref(), text);
+        assert_eq!(candidates[0].match_kind, kind);
+        assert!(
+            candidates
+                .iter()
+                .all(|c| c.match_kind != MatchKind::Correction)
+        );
+        session.process_key(KeyEvent::Escape);
+    }
+
+    for keys in ["zhoongg", "zho'ng"] {
+        type_code(&mut session, keys);
+        assert!(session.view().page.is_none(), "{keys}");
+        assert_eq!(
+            session.process_key(KeyEvent::Space),
+            KeyOutcome::Commit(keys.into())
+        );
+    }
+}
+
+#[test]
+fn pages_corrected_candidates_after_confirming_a_prefix() {
+    let dictionary = PinyinDictionary::parse(CORRECTION).unwrap();
+    let mut session = Engine::new_pinyin(dictionary, 1).unwrap().new_session();
+    type_code(&mut session, "ni'zhongg");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Handled
+    );
+    let view = session.view();
+    assert_eq!(view.preedit, "你zhongg");
+    assert_eq!(view.caret_byte, 9);
+    let page = view.page.unwrap();
+    assert_eq!(page.number, 0);
+    assert_eq!(page.candidates[0].input_range, 3..9);
+    assert_eq!(page.candidates[0].text.as_ref(), "中");
+
+    assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    let page = session.view().page.unwrap();
+    assert_eq!(page.number, 1);
+    assert_eq!(page.candidates[0].text.as_ref(), "重");
+    assert_eq!(page.candidates[0].input_range, 3..9);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Commit("你重".into())
+    );
+    assert_eq!(session.view().preedit, "");
 }

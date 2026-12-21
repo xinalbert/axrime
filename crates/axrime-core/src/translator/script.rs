@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 
+use crate::bigram::Continuations;
 use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary};
 
 use super::{ordered_candidates, sentence};
@@ -28,23 +29,39 @@ pub(crate) fn translate(
     let has_exact = candidates
         .first()
         .is_some_and(|candidate| candidate.match_kind == MatchKind::Exact);
-    if !has_exact {
-        if let Some(sentence) =
-            sentence::compose(dictionary, &graph, &entries, model, continuations)
-        {
-            candidates.insert(0, sentence);
+    if has_exact {
+        if let Some(continuations) = continuations {
+            let exact_count =
+                candidates.partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
+            rank_by_context(&mut candidates[..exact_count], continuations);
         }
-    } else if let Some(continuations) = continuations {
-        let exact_count =
-            candidates.partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
-        candidates[..exact_count].sort_by_cached_key(|candidate| {
-            Reverse(
-                continuations
-                    .get(candidate.text.as_ref())
-                    .copied()
-                    .unwrap_or(0),
-            )
-        });
+        return candidates;
     }
-    candidates
+    if let Some(sentence) = sentence::compose(dictionary, &graph, &entries, model, continuations) {
+        candidates.insert(0, sentence);
+        return candidates;
+    }
+
+    let mut matches = dictionary.corrected_entries(input).peekable();
+    if matches.peek().is_none() {
+        return candidates;
+    }
+    let matches = matches.map(|entry| (MatchKind::Correction, input.len(), entry));
+    let mut corrected = ordered_candidates(matches, dictionary.sort_order());
+    if let Some(continuations) = continuations {
+        rank_by_context(&mut corrected, continuations);
+    }
+    corrected.append(&mut candidates);
+    corrected
+}
+
+fn rank_by_context(candidates: &mut [Candidate], continuations: &Continuations) {
+    candidates.sort_by_cached_key(|candidate| {
+        Reverse(
+            continuations
+                .get(candidate.text.as_ref())
+                .copied()
+                .unwrap_or(0),
+        )
+    });
 }
