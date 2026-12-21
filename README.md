@@ -55,6 +55,7 @@ sh scripts/check.sh
 
 - [macOS](docs/macos.md) 使用 InputMethodKit，运行 `sh scripts/check-macos.sh` 验证。
 - [Linux](docs/linux.md) 支持 GNOME 的 IBus 和 KDE Plasma 的 Fcitx 5 Wayland / Qt 接入。
+- [Windows](docs/windows.md) 使用 TSF，在桌面应用中接收按键、预编辑和上屏。
 
 AxRime 绘制的候选窗使用独立的 `axrime-egui` crate、Fluent 分页文案和[本机字体回退](docs/fonts.md)。
 

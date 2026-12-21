@@ -7,6 +7,7 @@ members = [
     "crates/axrime-egui",
     "crates/axrime-linux",
     "crates/axrime-macos",
+    "crates/axrime-windows",
 ]
 exclude = ["apps/settings/src-tauri"]
 resolver = "3"

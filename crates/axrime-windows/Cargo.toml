@@ -1,0 +1,28 @@
+[package]
+name = "axrime-windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "windows")'.dependencies]
+axrime-config = { path = "../axrime-config" }
+axrime-core = { path = "../axrime-core" }
+axrime-egui = { path = "../axrime-egui", features = ["software"] }
+windows-core = "0.61.2"
+windows = { version = "0.61.3", features = [
+    "Win32_Graphics_Gdi",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_System_Variant",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_TextServices",
+    "Win32_UI_WindowsAndMessaging",
+] }
