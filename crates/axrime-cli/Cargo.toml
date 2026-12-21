@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 axrime-config = { path = "../axrime-config" }
 axrime-core = { path = "../axrime-core" }
+axrime-settings = { path = "../axrime-settings" }
 serde_json = "1"
 
 [dev-dependencies]

@@ -4,17 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build",
-    "tauri": "tauri"
+    "build": "vue-tsc --noEmit && vite build"
   },
   "dependencies": {
     "@fluent/bundle": "^0.19.1",
-    "@tauri-apps/api": "~2.11.0",
     "vue": "^3.5.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "~2.11.0",
     "@vitejs/plugin-vue": "^6.0.0",
     "typescript": "~5.9.3",
     "vite": "^7.0.0",

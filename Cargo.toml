@@ -7,9 +7,9 @@ members = [
     "crates/axrime-egui",
     "crates/axrime-linux",
     "crates/axrime-macos",
+    "crates/axrime-settings",
     "crates/axrime-windows",
 ]
-exclude = ["apps/settings/src-tauri"]
 resolver = "3"
 
 [workspace.package]

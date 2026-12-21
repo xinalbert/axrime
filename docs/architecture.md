@@ -5,7 +5,7 @@
 ```text
 axrime/
 ├── Cargo.toml                         # workspace
-├── apps/settings/                     # Vue、Fluent 与独立的 Tauri 桌面入口
+├── apps/settings/                     # Vue、TypeScript 和 Fluent 网页设置
 ├── benchmarks/fixtures/               # 固定版本的评测词典与用例
 └── crates/
     ├── axrime-core/
@@ -34,6 +34,7 @@ axrime/
     ├── axrime-egui/                   # 候选页、点击区域、Fluent 文案和字体回退
     ├── axrime-linux/                  # IBus、Fcitx 5 接入以及 X11 候选窗
     ├── axrime-macos/                  # InputMethodKit 会话、AppKit 候选窗和 Metal 渲染
+    ├── axrime-settings/               # 按需启动的本地 HTTP 设置服务
     └── axrime-windows/                # TSF 编辑会话、Win32 候选窗
 ```
 
@@ -41,7 +42,7 @@ CLI 负责把文本命令转换为按键事件、显示候选和打印上屏文�
 
 Linux 的 IBus 引擎与 Fcitx 5 插件共用 Rust 会话。GNOME Shell 和 Fcitx 5 Wayland 从各自框架接收候选。Windows 在 TSF 写锁内更新应用文本，Windows 和 Linux X11 共用 egui 软件渲染。
 
-设置应用通过 Tauri IPC 调用 `axrime-config`。原生输入法和 CLI 在新的预编辑开始时从同一配置取得页大小。`axrime-core` 接受适配器提供的值，因此评测回放可以使用固定的页大小。配置文件位置、保存规则和验证命令见[设置中心](settings.md)。
+`axrime settings open` 按需启动设置服务。它在回环地址提供网页及同源 HTTP API，用系统默认浏览器打开页面，完成或闲置超时后退出。网页通过 API 调用 `axrime-config`。原生输入法和 CLI 在新的预编辑开始时从同一配置取得页大小。`axrime-core` 接受适配器提供的值，因此评测回放可以使用固定的页大小。配置文件位置、保存规则和验证命令见[设置中心](settings.md)。
 
 ## Rust API 和数据流
 

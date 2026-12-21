@@ -3,7 +3,7 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use axrime_config::{DEFAULT_CANDIDATE_COUNT, Settings, SettingsStore};
@@ -13,6 +13,7 @@ use axrime_core::{
 
 const USAGE: &str = "Usage: axrime [--pinyin [--bigram MODEL.tsv [--previous-word WORD]]] [--page-size 1-9] DICTIONARY
        axrime config <get|path|schema|validate|set input.candidate_count COUNT>
+       axrime settings <open|serve> [--assets DIST_DIR]
 
 Enter lowercase codes or digits, and use <Space>, <Backspace>, <Esc>,
 <Up>, <Down>, <PageUp> and <PageDown> for special keys. Separate tokens
@@ -178,10 +179,38 @@ fn config_command(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn settings_command(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
+    let (command, assets) = match args.as_slice() {
+        [command] => (command, Path::new("apps/settings/dist")),
+        [command, option, path] if option == "--assets" => (command, Path::new(path)),
+        _ => return Err("usage: axrime settings <open|serve> [--assets DIST_DIR]".into()),
+    };
+    let store = SettingsStore::for_user()?;
+    if command == "open" {
+        return Ok(axrime_settings::open_browser(store, assets)?);
+    }
+    if command != "serve" {
+        return Err("usage: axrime settings <open|serve> [--assets DIST_DIR]".into());
+    }
+    axrime_settings::serve(store, assets, |url| {
+        let mut output = io::stdout().lock();
+        writeln!(output, "{url}")?;
+        output.flush()?;
+        eprintln!(
+            "Open this URL in a browser. Choose Done or press Ctrl+C to stop the settings server."
+        );
+        Ok(())
+    })?;
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|arg| arg == "config") {
         return config_command(args.skip(1).collect());
+    }
+    if args.peek().is_some_and(|arg| arg == "settings") {
+        return settings_command(args.skip(1).collect());
     }
     let Some(Arguments {
         path,

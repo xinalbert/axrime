@@ -1,18 +1,26 @@
 # AxRime 设置中心
 
-`apps/settings` 是 Vue 3、TypeScript 和 Fluent 页面。它通过 Tauri IPC 调用独立的 `axrime-settings` 桌面 crate。CLI、桌面设置和原生输入法共同使用 `crates/axrime-config`。关闭设置中心后，输入法继续在自己的进程中读取配置。
+`apps/settings` 是 Vue、TypeScript 和 Fluent 网页。`crates/axrime-settings` 提供本地 HTTP 服务。网页、CLI 和原生输入法共同使用 `crates/axrime-config`。设置服务按需启动，原生输入法独立运行。
 
 ## 启动
 
-安装 Node.js 22.12 或相应的更新版本、Rust 和本机的 Tauri 系统依赖。以下命令从仓库根目录运行。
+点击网页里的 **完成** 会结束服务。有待保存的有效更改时，按钮显示 **保存并完成**。如果关闭标签页或停止操作，服务在最后一次交互后约 10 分钟退出。每个会话仅绑定 `127.0.0.1` 上的临时端口，配置 API 使用会话令牌，写入和结束操作还需要来自页面的同源地址。
+
+开发时可从仓库根目录构建页面。构建依赖 Node.js 22.12 或更高版本，已有 `dist` 时可跳过构建。
 
 ```sh
-cd apps/settings
-npm ci
-npm run tauri dev
+npm --prefix apps/settings ci
+npm --prefix apps/settings run build
 ```
 
-运行 `npm run tauri build -- --debug --no-bundle` 可构建调试可执行文件。前端和 Rust 桌面入口分别锁定依赖。根目录的 Cargo workspace 可以独立构建和测试。
+用 CLI 直接启动，或让服务打印地址后自行打开。
+
+```sh
+cargo run --locked -q -p axrime-cli -- settings open
+cargo run --locked -q -p axrime-cli -- settings serve
+```
+
+使用 `serve` 时，在浏览器打开终端输出的完整地址，也可按 Ctrl+C 停止服务。从其他目录运行时，用 `--assets /path/to/dist` 指定已构建的网页目录。Rust workspace 的构建和测试可独立运行。
 
 ## 配置文件和 CLI
 

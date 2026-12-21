@@ -1,6 +1,4 @@
 /target/
 /apps/settings/node_modules/
 /apps/settings/dist/
-/apps/settings/src-tauri/target/
-/apps/settings/src-tauri/gen/
 .DS_Store

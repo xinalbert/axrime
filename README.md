@@ -61,7 +61,7 @@ AxRime 绘制的候选窗使用独立的 `axrime-egui` crate、Fluent 分页文�
 
 ## 设置中心
 
-独立的 Tauri 设置应用使用 Vue、TypeScript 和 Fluent。候选页大小可通过设置应用、CLI 或 YAML 文件修改，原生输入法在下一次开始输入时读取已保存的值。启动和回放命令见[设置中心](docs/settings.md)。
+网页设置使用 Vue、TypeScript 和 Fluent。通过 `axrime settings open` 打开默认浏览器，点 **完成** 后关闭服务，闲置约 10 分钟也会自动退出。候选页大小也可通过 CLI 或 YAML 修改，原生输入法在下一次开始输入时读取已保存的值。构建和回放命令见[设置中心](docs/settings.md)。
 
 - [架构和 workspace 布局](docs/architecture.md)
 - [后续阶段与验收](docs/roadmap.md)

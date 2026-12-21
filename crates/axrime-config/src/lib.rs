@@ -1,4 +1,4 @@
-//! Shared settings service for the CLI, desktop settings app, and input adapters.
+//! Shared settings service for the CLI, browser settings page, and input adapters.
 
 #![forbid(unsafe_code)]
 
