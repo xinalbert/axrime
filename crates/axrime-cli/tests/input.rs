@@ -1,0 +1,132 @@
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+fn replay(dictionary: impl AsRef<Path>, options: &[&str], keys: &str) -> String {
+    let dictionary = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../axrime-core/tests/fixtures")
+        .join(dictionary);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_axrime"))
+        .args(options)
+        .arg(dictionary)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start the axrime CLI");
+
+    child
+        .stdin
+        .take()
+        .expect("open the CLI input pipe")
+        .write_all(keys.as_bytes())
+        .expect("send the acceptance key sequence");
+
+    let output = child.wait_with_output().expect("collect the CLI output");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("CLI output is UTF-8")
+}
+
+#[test]
+fn pinyin_selects_the_contextual_first_candidate() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/fixtures");
+    let dictionary = fixtures.join("pinyin-smoke-v1.dict.yaml");
+    let model = fixtures.join("pinyin-context-v1.bigram.tsv");
+    let stdout = replay(
+        dictionary,
+        &[
+            "--pinyin",
+            "--bigram",
+            model.to_str().unwrap(),
+            "--previous-word",
+            "历史",
+        ],
+        "shiji 1\n",
+    );
+    assert!(stdout.contains(">1. 世纪 [shi ji]\n"), "{stdout}");
+    assert!(
+        stdout.ends_with("commit=世纪\npreedit=\"\" caret=0\n"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn selects_a_completion_on_the_second_page_and_clears_preedit() {
+    let stdout = replay(
+        "mini_table.dict.yaml",
+        &["--page-size", "2"],
+        "a\n<PageDown>\n1\n",
+    );
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "preedit=\"a\" caret=1",
+            "page=1 last=false",
+            ">1. 甲 [a]",
+            " 2. 乙 [a]",
+            "preedit=\"a\" caret=1",
+            "page=2 last=true",
+            ">1. 丙 [ab]",
+            "commit=丙",
+            "preedit=\"\" caret=0",
+        ]
+    );
+}
+
+#[test]
+fn pinyin_keeps_ambiguous_paths_until_an_explicit_separator() {
+    let stdout = replay(
+        "mini_pinyin.dict.yaml",
+        &["--pinyin"],
+        "xian\n2\nxi'an\n1\n",
+    );
+    assert!(
+        stdout.contains(concat!(
+            "preedit=\"xian\" caret=4\n",
+            "page=1 last=true\n",
+            ">1. 先 [xian]\n",
+            " 2. 西安 [xi an]\n",
+            " 3. 西 [xi]\n",
+            "commit=西安\n",
+            "preedit=\"\" caret=0\n",
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with(concat!(
+            "preedit=\"xi'an\" caret=5\n",
+            "page=1 last=true\n",
+            ">1. 西安 [xi an]\n",
+            " 2. 西 [xi]\n",
+            "commit=西安\n",
+            "preedit=\"\" caret=0\n",
+        )),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn pinyin_composes_a_sentence_and_commits_confirmed_parts_together() {
+    let stdout = replay("mini_pinyin.dict.yaml", &["--pinyin"], "nihao\n2\n1\n");
+    assert!(
+        stdout.ends_with(concat!(
+            "preedit=\"nihao\" caret=5\n",
+            "page=1 last=true\n",
+            ">1. 你好 [ni hao]\n",
+            " 2. 你 [ni]\n",
+            " 3. 妮 [ni]\n",
+            "preedit=\"你hao\" caret=6\n",
+            "page=1 last=true\n",
+            ">1. 好 [hao]\n",
+            " 2. 號 [hao]\n",
+            "commit=你好\n",
+            "preedit=\"\" caret=0\n",
+        )),
+        "{stdout}"
+    );
+    assert_eq!(stdout.matches("commit=").count(), 1, "{stdout}");
+}

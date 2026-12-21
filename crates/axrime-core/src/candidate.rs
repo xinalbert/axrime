@@ -5,13 +5,17 @@ use std::sync::Arc;
 pub enum MatchKind {
     Exact,
     Completion,
+    /// A dictionary word covering the beginning of the unconfirmed input.
+    Partial,
+    /// A candidate composed from multiple dictionary entries.
+    Sentence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub text: Arc<str>,
     pub code: Arc<str>,
-    /// Byte range consumed in the raw input. For a completion it covers the typed prefix.
+    /// Byte range in the session's raw input. A completion consumes only the typed prefix.
     pub input_range: Range<usize>,
     pub match_kind: MatchKind,
 }

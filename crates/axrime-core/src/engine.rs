@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::{Session, TableDictionary};
+use crate::{BigramModel, PinyinDictionary, Session, TableDictionary};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidPageSize(usize);
@@ -19,13 +19,57 @@ impl fmt::Display for InvalidPageSize {
 impl std::error::Error for InvalidPageSize {}
 
 pub struct Engine {
-    dictionary: Arc<TableDictionary>,
+    dictionary: Arc<EngineDictionary>,
     page_size: usize,
+}
+
+pub(crate) enum EngineDictionary {
+    Table(TableDictionary),
+    Pinyin {
+        dictionary: PinyinDictionary,
+        bigram: Option<BigramModel>,
+    },
 }
 
 impl Engine {
     /// Use a page size of 1 through 9 so each candidate has a number key.
     pub fn new(dictionary: TableDictionary, page_size: usize) -> Result<Self, InvalidPageSize> {
+        Self::from_dictionary(EngineDictionary::Table(dictionary), page_size)
+    }
+
+    /// Create a full-pinyin engine with the same candidate paging as a table engine.
+    pub fn new_pinyin(
+        dictionary: PinyinDictionary,
+        page_size: usize,
+    ) -> Result<Self, InvalidPageSize> {
+        Self::from_dictionary(
+            EngineDictionary::Pinyin {
+                dictionary,
+                bigram: None,
+            },
+            page_size,
+        )
+    }
+
+    /// Share a read-only bigram model across full-pinyin sessions.
+    pub fn new_pinyin_with_bigram(
+        dictionary: PinyinDictionary,
+        page_size: usize,
+        bigram: BigramModel,
+    ) -> Result<Self, InvalidPageSize> {
+        Self::from_dictionary(
+            EngineDictionary::Pinyin {
+                dictionary,
+                bigram: Some(bigram),
+            },
+            page_size,
+        )
+    }
+
+    fn from_dictionary(
+        dictionary: EngineDictionary,
+        page_size: usize,
+    ) -> Result<Self, InvalidPageSize> {
         if !(1..=9).contains(&page_size) {
             return Err(InvalidPageSize(page_size));
         }

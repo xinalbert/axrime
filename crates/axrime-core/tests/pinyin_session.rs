@@ -1,0 +1,196 @@
+use axrime_core::{Engine, KeyEvent, KeyOutcome, MatchKind, PinyinDictionary, Session};
+
+const PINYIN: &str = include_str!("fixtures/mini_pinyin.dict.yaml");
+
+fn new_session(source: &str) -> Session {
+    let dictionary = PinyinDictionary::parse(source).unwrap();
+    Engine::new_pinyin(dictionary, 5).unwrap().new_session()
+}
+
+fn type_code(session: &mut Session, code: &str) {
+    for key in code.chars() {
+        assert_eq!(
+            session.process_key(KeyEvent::Char(key)),
+            KeyOutcome::Handled
+        );
+    }
+}
+
+fn codes(session: &Session) -> Vec<&str> {
+    session
+        .view()
+        .page
+        .expect("pinyin candidates")
+        .candidates
+        .iter()
+        .map(|candidate| candidate.code.as_ref())
+        .collect()
+}
+
+#[test]
+fn keeps_ambiguous_paths_and_honors_an_explicit_separator() {
+    let mut session = new_session(PINYIN);
+    type_code(&mut session, "xian");
+    assert_eq!(codes(&session), ["xian", "xi an", "xi"]);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Commit("西安".into())
+    );
+    assert!(session.view().page.is_none());
+
+    type_code(&mut session, "xi'an");
+    let view = session.view();
+    assert_eq!(view.preedit, "xi'an");
+    assert_eq!(view.caret_byte, 5);
+    let candidates = view.page.unwrap().candidates;
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0].code.as_ref(), "xi an");
+    assert_eq!(candidates[0].input_range, 0..5);
+    assert_eq!(candidates[0].match_kind, MatchKind::Exact);
+    assert_eq!(candidates[1].code.as_ref(), "xi");
+    assert_eq!(candidates[1].input_range, 0..3);
+    assert_eq!(candidates[1].match_kind, MatchKind::Partial);
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("西安".into())
+    );
+    assert_eq!(session.view().preedit, "");
+}
+
+#[test]
+fn keeps_both_changan_paths_and_edits_the_separator() {
+    let mut session = new_session(PINYIN);
+    type_code(&mut session, "changan");
+    assert_eq!(codes(&session), ["chang an", "chan gan", "cha"]);
+    session.process_key(KeyEvent::Escape);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('\'')),
+        KeyOutcome::Unhandled
+    );
+
+    type_code(&mut session, "chan'");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('\'')),
+        KeyOutcome::Unhandled
+    );
+    assert_eq!(codes(&session), ["cha"]);
+    type_code(&mut session, "gan");
+    assert_eq!(codes(&session), ["chan gan", "cha"]);
+    for _ in 0..4 {
+        session.process_key(KeyEvent::Backspace);
+    }
+    assert_eq!(session.view().preedit, "chan");
+    type_code(&mut session, "gan");
+    assert_eq!(codes(&session), ["chang an", "chan gan", "cha"]);
+}
+
+#[test]
+fn validates_pinyin_dictionary_codes() {
+    for code in [" xi", "xi ", "xi  an", "xi'an", "xi1"] {
+        let source = format!("name: bad\nversion: 1\n...\n西安\t{code}\n");
+        let error = PinyinDictionary::parse(&source).unwrap_err();
+        assert_eq!(error.line, Some(4));
+    }
+}
+
+#[test]
+fn keeps_a_selectable_prefix_when_the_suffix_is_unknown() {
+    let mut session = new_session(PINYIN);
+    type_code(&mut session, "xi'z");
+    let candidates = session.view().page.unwrap().candidates;
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].match_kind, MatchKind::Partial);
+    assert_eq!(candidates[0].input_range, 0..3);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(session.view().preedit, "西z");
+    assert!(session.view().page.is_none());
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("西z".into())
+    );
+}
+
+#[test]
+fn composes_a_sentence_using_the_best_complete_word_path() {
+    let mut session = new_session(PINYIN);
+    type_code(&mut session, "nihaoshijie");
+    let candidates = session.view().page.unwrap().candidates;
+    assert_eq!(candidates[0].match_kind, MatchKind::Sentence);
+    assert_eq!(candidates[0].text.as_ref(), "你好世界");
+    assert_eq!(candidates[0].code.as_ref(), "ni hao shi jie");
+    assert_eq!(candidates[0].input_range, 0..11);
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("你好世界".into())
+    );
+    assert_eq!(session.view().preedit, "");
+}
+
+#[test]
+fn confirms_multiple_prefixes_and_keeps_raw_ranges_and_preedit_caret_distinct() {
+    let mut session = new_session(PINYIN);
+    type_code(&mut session, "ni'haoshijie");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Handled
+    );
+    let view = session.view();
+    assert_eq!(view.preedit, "你haoshijie");
+    assert_eq!(view.page.unwrap().candidates[1].text.as_ref(), "好事");
+    assert_eq!(view.page.unwrap().candidates[2].input_range, 3..6);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('3')),
+        KeyOutcome::Handled
+    );
+    let view = session.view();
+    assert_eq!(view.preedit, "你好shijie");
+    assert_eq!(view.caret_byte, 12);
+    assert_eq!(view.page.unwrap().candidates[0].input_range, 6..12);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Commit("你好世界".into())
+    );
+    assert_eq!(session.view().preedit, "");
+    assert!(session.view().page.is_none());
+}
+
+#[test]
+fn backspace_reopens_a_confirmed_word_after_editing_its_suffix() {
+    let mut session = new_session(PINYIN);
+    type_code(&mut session, "niha");
+    assert_eq!(session.process_key(KeyEvent::Space), KeyOutcome::Handled);
+    assert_eq!(session.view().preedit, "你ha");
+    for _ in 0..2 {
+        assert_eq!(
+            session.process_key(KeyEvent::Backspace),
+            KeyOutcome::Handled
+        );
+    }
+    assert_eq!(session.view().preedit, "你");
+    assert!(session.view().page.is_none());
+    assert_eq!(
+        session.process_key(KeyEvent::Backspace),
+        KeyOutcome::Handled
+    );
+    assert_eq!(session.view().preedit, "ni");
+    assert_eq!(codes(&session), ["ni", "ni"]);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Commit("妮".into())
+    );
+}
+
+#[test]
+fn keeps_identical_text_when_the_choices_consume_different_codes() {
+    let source = "name: same_text\nversion: 1\n...\n西\txi\t20\n西\txi an\t10\n";
+    let mut session = new_session(source);
+    type_code(&mut session, "xian");
+    let candidates = session.view().page.unwrap().candidates;
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0].text, candidates[1].text);
+    assert_eq!(candidates[0].input_range, 0..4);
+    assert_eq!(candidates[1].input_range, 0..2);
+}

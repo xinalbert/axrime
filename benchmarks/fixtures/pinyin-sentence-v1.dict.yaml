@@ -1,0 +1,11 @@
+# Synthetic phrases with competing paths over the same input.
+---
+name: pinyin_sentence_v1
+version: "1"
+sort: by_weight
+...
+实际	shi ji	90
+试剂	shi ji	60
+世纪	shi ji	80
+变化	bian hua	80
+变花	bian hua	60

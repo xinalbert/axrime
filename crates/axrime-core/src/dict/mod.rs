@@ -1,7 +1,9 @@
+mod pinyin;
 mod source;
 
 use std::sync::Arc;
 
+pub use pinyin::PinyinDictionary;
 pub use source::DictionaryError;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -22,34 +24,40 @@ pub(crate) struct Entry {
 
 #[derive(Debug)]
 pub struct TableDictionary {
-    name: String,
-    version: String,
-    sort_order: SortOrder,
-    entries: Vec<Entry>,
+    source: source::DictionarySource,
 }
 
 impl TableDictionary {
     pub fn parse(source: &str) -> Result<Self, DictionaryError> {
-        source::parse(source)
+        let mut source = source::parse(source, |code| {
+            if code.bytes().all(|byte| byte.is_ascii_lowercase()) {
+                Ok(())
+            } else {
+                Err("code must contain only a–z")
+            }
+        })?;
+        source
+            .entries
+            .sort_unstable_by(|left, right| left.code.cmp(&right.code));
+        Ok(Self { source })
     }
 
     pub fn name(&self) -> &str {
-        &self.name
+        &self.source.name
     }
 
     pub fn version(&self) -> &str {
-        &self.version
+        &self.source.version
     }
 
     pub(crate) fn sort_order(&self) -> SortOrder {
-        self.sort_order
+        self.source.sort_order
     }
 
     pub(crate) fn prefix_matches(&self, prefix: &str) -> impl Iterator<Item = &Entry> {
-        let start = self
-            .entries
-            .partition_point(|entry| entry.code.as_ref() < prefix);
-        self.entries[start..]
+        let entries = &self.source.entries;
+        let start = entries.partition_point(|entry| entry.code.as_ref() < prefix);
+        entries[start..]
             .iter()
             .take_while(move |entry| entry.code.starts_with(prefix))
     }

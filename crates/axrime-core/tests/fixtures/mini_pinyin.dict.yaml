@@ -1,0 +1,21 @@
+# Small full-pinyin dictionary for phrase lookup tests.
+---
+name: mini_pinyin
+version: "0.1"
+sort: by_weight
+...
+先	xian	100
+西安	xi an	90
+西	xi	60
+安	an	50
+長安	chang an	80
+產柑	chan gan	30
+差	cha	20
+你	ni	80
+妮	ni	10
+好	hao	70
+號	hao	10
+世	shi	1
+界	jie	1
+世界	shi jie	140
+好事	hao shi	500

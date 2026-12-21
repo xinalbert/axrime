@@ -6,21 +6,46 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use axrime_core::{Engine, KeyEvent, KeyOutcome, Session, TableDictionary};
+use axrime_core::{
+    BigramModel, Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session, TableDictionary,
+};
 
-const USAGE: &str = "Usage: axrime [--page-size 1-9] DICTIONARY
+const USAGE: &str = "Usage: axrime [--pinyin [--bigram MODEL.tsv [--previous-word WORD]]] [--page-size 1-9] DICTIONARY
 
 Enter lowercase codes or digits, and use <Space>, <Backspace>, <Esc>,
 <Up>, <Down>, <PageUp> and <PageDown> for special keys. Separate tokens
-with whitespace. End input to exit.";
+with whitespace. In pinyin mode, ' separates syllables. End input to exit.";
 
-fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<(PathBuf, usize)>, String> {
+struct Arguments {
+    path: PathBuf,
+    page_size: usize,
+    pinyin: bool,
+    bigram: Option<PathBuf>,
+    previous_word: Option<String>,
+}
+
+fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Arguments>, String> {
     let mut args = args.into_iter();
     let mut page_size = 5;
     let mut path = None;
+    let mut pinyin = false;
+    let mut bigram = None;
+    let mut previous_word = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("-h" | "--help") => return Ok(None),
+            Some("--pinyin") => pinyin = true,
+            Some("--bigram") => {
+                bigram = Some(args.next().ok_or("--bigram requires a model path")?.into());
+            }
+            Some("--previous-word") => {
+                previous_word = Some(
+                    args.next()
+                        .and_then(|arg| arg.into_string().ok())
+                        .filter(|word| !word.trim().is_empty())
+                        .ok_or("--previous-word requires a UTF-8 word")?,
+                );
+            }
             Some("--page-size") => {
                 page_size = args
                     .next()
@@ -35,7 +60,19 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<(PathBuf
         }
     }
     let path = path.ok_or("expected a .dict.yaml path")?;
-    Ok(Some((path, page_size)))
+    if bigram.is_some() && !pinyin {
+        return Err("--bigram requires --pinyin".into());
+    }
+    if previous_word.is_some() && bigram.is_none() {
+        return Err("--previous-word requires --bigram".into());
+    }
+    Ok(Some(Arguments {
+        path,
+        page_size,
+        pinyin,
+        bigram,
+        previous_word,
+    }))
 }
 
 fn render_key(session: &mut Session, key: KeyEvent, output: &mut impl Write) -> io::Result<()> {
@@ -104,20 +141,42 @@ fn run_session(
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
-    let Some((path, page_size)) = arguments(env::args_os().skip(1))? else {
+    let Some(Arguments {
+        path,
+        page_size,
+        pinyin,
+        bigram,
+        previous_word,
+    }) = arguments(env::args_os().skip(1))?
+    else {
         println!("{USAGE}");
         return Ok(());
     };
     let source =
         fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let dictionary =
-        TableDictionary::parse(&source).map_err(|error| format!("{}: {error}", path.display()))?;
-    let engine = Engine::new(dictionary, page_size)?;
+    let invalid_dictionary = |error| format!("{}: {error}", path.display());
+    let engine = if pinyin {
+        let dictionary = PinyinDictionary::parse(&source).map_err(invalid_dictionary)?;
+        if let Some(path) = bigram {
+            let model_source = fs::read_to_string(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            let model = BigramModel::parse(&model_source)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            Engine::new_pinyin_with_bigram(dictionary, page_size, model)?
+        } else {
+            Engine::new_pinyin(dictionary, page_size)?
+        }
+    } else {
+        let dictionary = TableDictionary::parse(&source).map_err(invalid_dictionary)?;
+        Engine::new(dictionary, page_size)?
+    };
     let stdin = io::stdin();
     if stdin.is_terminal() {
         eprintln!("{USAGE}");
     }
-    run_session(&mut engine.new_session(), stdin.lock(), io::stdout().lock())?;
+    let mut session = engine.new_session();
+    session.set_previous_word(previous_word.as_deref());
+    run_session(&mut session, stdin.lock(), io::stdout().lock())?;
     Ok(())
 }
 

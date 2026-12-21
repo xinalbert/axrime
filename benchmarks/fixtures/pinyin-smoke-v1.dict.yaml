@@ -1,0 +1,24 @@
+# Synthetic dictionary paired with pinyin-smoke-v1.tsv.
+---
+name: pinyin_smoke_v1
+version: "1"
+sort: by_weight
+...
+先	xian	100
+西安	xi an	90
+西	xi	60
+安	an	50
+你	ni	80
+妮	ni	10
+好	hao	70
+世	shi	1
+界	jie	1
+世界	shi jie	140
+好事	hao shi	500
+实际	shi ji	90
+世纪	shi ji	80
+时机	shi ji	70
+试剂	shi ji	60
+事迹	shi ji	50
+石鸡	shi ji	40
+中	zhong	80

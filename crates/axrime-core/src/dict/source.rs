@@ -2,7 +2,7 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use super::{Entry, SortOrder, TableDictionary};
+use super::{Entry, SortOrder};
 
 #[derive(Debug)]
 pub struct DictionaryError {
@@ -85,7 +85,18 @@ impl Columns {
     }
 }
 
-pub(super) fn parse(source: &str) -> Result<TableDictionary, DictionaryError> {
+#[derive(Debug)]
+pub(super) struct DictionarySource {
+    pub name: String,
+    pub version: String,
+    pub sort_order: SortOrder,
+    pub entries: Vec<Entry>,
+}
+
+pub(super) fn parse(
+    source: &str,
+    validate_code: fn(&str) -> Result<(), &'static str>,
+) -> Result<DictionarySource, DictionaryError> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let (header_end, header_lines) = header_end(source)?;
     let header: Header = serde_yaml_ng::from_str(&source[..header_end]).map_err(|error| {
@@ -116,10 +127,14 @@ pub(super) fn parse(source: &str) -> Result<TableDictionary, DictionaryError> {
             comments_enabled = line.trim_end() != "# no comment";
             continue;
         }
-        entries.push(parse_entry(line, header_lines + row + 1, &columns)?);
+        entries.push(parse_entry(
+            line,
+            header_lines + row + 1,
+            &columns,
+            validate_code,
+        )?);
     }
-    entries.sort_unstable_by(|left, right| left.code.cmp(&right.code));
-    Ok(TableDictionary {
+    Ok(DictionarySource {
         name: header.name,
         version: header.version,
         sort_order: header.sort,
@@ -142,6 +157,7 @@ fn parse_entry(
     line: &str,
     line_number: usize,
     columns: &Columns,
+    validate_code: fn(&str) -> Result<(), &'static str>,
 ) -> Result<Entry, DictionaryError> {
     let mut text = "";
     let mut code = "";
@@ -161,12 +177,7 @@ fn parse_entry(
     if code.is_empty() {
         return Err(DictionaryError::row(line_number, "missing explicit code"));
     }
-    if !code.bytes().all(|byte| byte.is_ascii_lowercase()) {
-        return Err(DictionaryError::row(
-            line_number,
-            "code must contain only a–z",
-        ));
-    }
+    validate_code(code).map_err(|message| DictionaryError::row(line_number, message))?;
     let weight = if weight.is_empty() {
         0.0
     } else {
