@@ -21,6 +21,7 @@ app="$stage/AxRime.app"
 mkdir -p "$app/Contents/MacOS"
 mkdir -p "$app/Contents/Resources"
 cp "$native/Info.plist" "$app/Contents/Info.plist"
+cp "$repo_root/assets/icons/AxRime.icns" "$app/Contents/Resources/AxRime.icns"
 cp "$native/AxRimeInputSource.pdf" "$app/Contents/Resources/AxRimeInputSource.pdf"
 for localization in "$native"/*.lproj; do
     ditto "$localization" "$app/Contents/Resources/$(basename "$localization")"

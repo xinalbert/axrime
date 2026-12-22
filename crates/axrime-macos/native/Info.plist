@@ -5,6 +5,7 @@
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleDisplayName</key><string>AxRime</string>
     <key>CFBundleExecutable</key><string>AxRime</string>
+    <key>CFBundleIconFile</key><string>AxRime.icns</string>
     <key>CFBundleIdentifier</key><string>im.axrime.inputmethod.AxRime</string>
     <key>CFBundleName</key><string>AxRime</string>
     <key>CFBundlePackageType</key><string>APPL</string>

@@ -1,5 +1,7 @@
 # AxRime
 
+<img src="assets/icons/axrime.png" alt="AxRime 图标" width="112" height="112">
+
 AxRime 是用 Rust 实现的 Rime 风格输入法引擎。当前 CLI 支持码表输入、全拼分段选词和基础整句组合，设计以 `librime` 提交 `6ad1df9b` 为参考。
 
 ## 运行码表示例
