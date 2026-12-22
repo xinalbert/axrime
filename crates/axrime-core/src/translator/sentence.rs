@@ -8,6 +8,12 @@ use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary};
 
 const MAX_SENTENCES: usize = 5;
 
+pub(super) enum SentenceMode<'a> {
+    Ordinary,
+    Corrected,
+    AlongsideWords(&'a [Candidate]),
+}
+
 #[derive(Default)]
 struct Path {
     text: String,
@@ -57,8 +63,18 @@ pub(super) fn compose(
     model: Option<&BigramModel>,
     initial_continuations: Option<&Continuations>,
     raw_len: usize,
-    match_kind: MatchKind,
+    mode: SentenceMode<'_>,
 ) -> Vec<Candidate> {
+    let (match_kind, exact) = match mode {
+        SentenceMode::Ordinary => (MatchKind::Sentence, &[][..]),
+        SentenceMode::Corrected => (MatchKind::Correction, &[][..]),
+        SentenceMode::AlongsideWords(exact) => (MatchKind::Sentence, exact),
+    };
+    let exact: HashSet<_> = exact
+        .iter()
+        .map(|candidate| candidate.text.as_ref())
+        .collect();
+    let mut completed_text = String::new();
     let input_end = graph.len() - 1;
     let mut frontiers: Vec<_> = (0..=input_end).map(|_| Frontier::default()).collect();
     frontiers[0].fallback.push(Path::default());
@@ -77,6 +93,9 @@ pub(super) fn compose(
             later_matches.as_slice()
         };
         for (match_index, &(end, entry)) in matches.iter().enumerate() {
+            if start == 0 && end == input_end {
+                continue;
+            }
             let weight = entry.weight.abs().ln_1p().copysign(entry.weight) - normalizer;
             let last_word =
                 model.and_then(|model| model.after(&entry.text).map(|_| entry.text.as_ref()));
@@ -89,6 +108,15 @@ pub(super) fn compose(
                 };
                 let transition = transition_score(row, &entry.text);
                 for prefix in prefixes {
+                    // Exclude full dictionary matches before pruning the composed paths.
+                    if end == input_end && !exact.is_empty() {
+                        completed_text.clear();
+                        completed_text.push_str(&prefix.text);
+                        completed_text.push_str(&entry.text);
+                        if exact.contains(completed_text.as_str()) {
+                            continue;
+                        }
+                    }
                     let candidate = Path {
                         score: prefix.score + weight + transition,
                         words: prefix.words + 1,

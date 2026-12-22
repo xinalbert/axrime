@@ -3,6 +3,7 @@ use std::cmp::Reverse;
 use crate::bigram::Continuations;
 use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary};
 
+use super::sentence::SentenceMode;
 use super::{ordered_candidates, sentence};
 
 pub(crate) fn translate(
@@ -30,10 +31,24 @@ pub(crate) fn translate(
         .first()
         .is_some_and(|candidate| candidate.match_kind == MatchKind::Exact);
     if has_exact {
+        let exact_count =
+            candidates.partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
         if let Some(continuations) = continuations {
-            let exact_count =
-                candidates.partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
             rank_by_context(&mut candidates[..exact_count], continuations);
+        }
+        if exact_count < candidates.len() && !input.ends_with('\'') {
+            let sentences = sentence::compose(
+                dictionary,
+                &graph,
+                &entries,
+                model,
+                continuations,
+                input.len(),
+                SentenceMode::AlongsideWords(&candidates[..exact_count]),
+            );
+            // Keep the full matches and leading segmented choices in their existing slots.
+            let remaining_at = (exact_count + 2).min(candidates.len());
+            candidates.splice(remaining_at..remaining_at, sentences);
         }
         return candidates;
     }
@@ -44,7 +59,7 @@ pub(crate) fn translate(
         model,
         continuations,
         input.len(),
-        MatchKind::Sentence,
+        SentenceMode::Ordinary,
     );
     if !sentences.is_empty() {
         insert_sentences(&mut candidates, sentences);
@@ -73,7 +88,7 @@ pub(crate) fn translate(
             model,
             continuations,
             input.len(),
-            MatchKind::Correction,
+            SentenceMode::Corrected,
         );
         insert_sentences(&mut candidates, sentences);
         return candidates;

@@ -1,4 +1,6 @@
-use axrime_core::{Engine, KeyEvent, KeyOutcome, MatchKind, PinyinDictionary, Session};
+use axrime_core::{
+    BigramModel, Engine, KeyEvent, KeyOutcome, MatchKind, PinyinDictionary, Session,
+};
 
 const PINYIN: &str = include_str!("fixtures/mini_pinyin.dict.yaml");
 const CORRECTION: &str = concat!(
@@ -214,6 +216,79 @@ fn pages_distinct_sentences_and_preserves_the_leading_partial_choices() {
         KeyOutcome::Commit("你号世界".into())
     );
     assert_eq!(session.view().preedit, "");
+}
+
+#[test]
+fn pages_composed_sentences_after_full_words_and_partial_choices() {
+    let source = include_str!("../../../benchmarks/fixtures/pinyin-phrase-sentence-v1.dict.yaml");
+    let counts = include_str!("../../../benchmarks/fixtures/pinyin-phrase-sentence-v1.bigram.tsv");
+    let dictionary = PinyinDictionary::parse(source).unwrap();
+    let model = BigramModel::parse(counts).unwrap();
+    let engine = Engine::new_pinyin_with_bigram(dictionary, 2, model).unwrap();
+    let mut session = engine.new_session();
+    session.set_previous_word(Some("训练"));
+    let input = "shu'ju'mo'xing";
+    type_code(&mut session, input);
+    let first_page = session.view().page.unwrap().candidates.to_vec();
+    assert_eq!(first_page[0].text.as_ref(), "数据模型");
+    assert_eq!(first_page[0].match_kind, MatchKind::Exact);
+    assert_eq!(first_page[1].text.as_ref(), "数剧模型");
+    assert_eq!(first_page[1].match_kind, MatchKind::Exact);
+
+    assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    let second_page = session.view().page.unwrap().candidates;
+    assert_eq!(second_page[0].text.as_ref(), "数据");
+    assert_eq!(second_page[0].input_range, 0..7);
+    assert_eq!(second_page[0].match_kind, MatchKind::Partial);
+    assert_eq!(second_page[1].text.as_ref(), "数");
+    assert_eq!(second_page[1].input_range, 0..4);
+
+    assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    let view = session.view();
+    assert_eq!(view.preedit, input);
+    assert_eq!(view.caret_byte, input.len());
+    let page = view.page.unwrap();
+    assert!(page.is_last);
+    assert_eq!(page.candidates.len(), 1);
+    assert_eq!(page.candidates[0].text.as_ref(), "数据模形");
+    assert_eq!(page.candidates[0].code.as_ref(), "shu ju mo xing");
+    assert_eq!(page.candidates[0].match_kind, MatchKind::Sentence);
+    assert_eq!(page.candidates[0].input_range, 0..input.len());
+
+    assert_eq!(session.process_key(KeyEvent::PageUp), KeyOutcome::Handled);
+    assert_eq!(session.process_key(KeyEvent::PageUp), KeyOutcome::Handled);
+    assert_eq!(session.view().page.unwrap().candidates, first_page);
+    assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Commit("数据模形".into())
+    );
+    assert_eq!(session.view().preedit, "");
+    assert!(session.view().page.is_none());
+}
+
+#[test]
+fn exact_text_duplicates_do_not_fill_the_sentence_search_limit() {
+    let source = concat!(
+        "name: sentence_dedup\nversion: 1\n...\n",
+        "你\tni\t100\n号\thao\t50\n好\thao\t80\n豪\thao\t80\n",
+        "浩\thao\t80\n郝\thao\t80\n毫\thao\t80\n",
+        "你好\tni hao\t100\n你豪\tni hao\t100\n你浩\tni hao\t100\n",
+        "你郝\tni hao\t100\n你毫\tni hao\t100\n",
+    );
+    let mut session = new_session(source);
+    type_code(&mut session, "nihao");
+    assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    let page = session.view().page.unwrap();
+    assert!(page.is_last);
+    assert_eq!(page.candidates.len(), 2);
+    assert_eq!(page.candidates[1].text.as_ref(), "你号");
+    assert_eq!(page.candidates[1].match_kind, MatchKind::Sentence);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Commit("你号".into())
+    );
 }
 
 #[test]

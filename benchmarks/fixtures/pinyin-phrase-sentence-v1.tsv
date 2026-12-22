@@ -1,0 +1,7 @@
+id	group	keys	expected
+coexist	exact	shujumoxing	数剧模型
+dedup	exact	shu'jumoxing	数据模型
+composed	sentence	shujumoxing	数据模形
+separated	sentence	shu'ju'mo'xing	数据模形
+fallback	sentence	shujusheji	数据设计
+typo	correction	zhogn	中
