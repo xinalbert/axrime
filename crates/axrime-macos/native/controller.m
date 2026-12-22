@@ -11,6 +11,24 @@ static NSString *stringFromText(AxrimeText text) {
     return [[NSString alloc] initWithBytes:text.bytes length:text.len encoding:NSUTF8StringEncoding];
 }
 
+static NSScreen *screenForPoint(NSPoint point) {
+    for (NSScreen *screen in NSScreen.screens) {
+        if (NSPointInRect(point, screen.frame)) {
+            return screen;
+        }
+    }
+    return NSScreen.mainScreen;
+}
+
+static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
+    const CGFloat x = MAX(NSMinX(visible), MIN(NSMinX(anchor), NSMaxX(visible) - size.width));
+    CGFloat y = NSMinY(anchor) - size.height - 4;
+    if (y < NSMinY(visible)) {
+        y = MIN(NSMaxY(anchor) + 4, NSMaxY(visible) - size.height);
+    }
+    return NSMakeRect(x, MAX(NSMinY(visible), y), size.width, size.height);
+}
+
 @interface AxrimePanelView : NSView
 @property(nonatomic, weak) AxrimeClientSession *owner;
 @end
@@ -71,26 +89,13 @@ static NSString *stringFromText(AxrimeText text) {
         [self hideFor:owner];
         return NO;
     }
-    NSScreen *screen = NSScreen.mainScreen;
-    for (NSScreen *candidate in NSScreen.screens) {
-        if (NSPointInRect(anchor.origin, candidate.frame)) {
-            screen = candidate;
-            break;
-        }
-    }
+    NSScreen *screen = screenForPoint(anchor.origin);
     if (!screen) {
         [self hideFor:owner];
         return NO;
     }
 
-    const CGFloat width = size.width;
-    const NSRect visible = screen.visibleFrame;
-    const CGFloat x = MAX(NSMinX(visible), MIN(NSMinX(anchor), NSMaxX(visible) - width));
-    CGFloat y = NSMinY(anchor) - height - 4;
-    if (y < NSMinY(visible)) {
-        y = MIN(NSMaxY(anchor) + 4, NSMaxY(visible) - height);
-    }
-    [self setFrame:NSMakeRect(x, MAX(NSMinY(visible), y), width, height) display:NO];
+    [self setFrame:frameNextToCaret(NSMakeSize(size.width, height), anchor, screen.visibleFrame) display:NO];
     _metalLayer.contentsScale = screen.backingScaleFactor;
 
     if (!_rendererAttempted) {
@@ -123,7 +128,87 @@ static NSString *stringFromText(AxrimeText text) {
 - (void)dealloc { axrime_panel_free(_renderer); }
 @end
 
+@interface AxrimeModePanel : NSPanel
+- (void)showMode:(NSString *)mode forSession:(AxrimeClientSession *)owner anchor:(NSRect)anchor;
+- (void)hideFor:(AxrimeClientSession *)owner;
+@end
+
+@implementation AxrimeModePanel {
+    NSTextField *_label;
+    NSTimer *_hideTimer;
+    __weak AxrimeClientSession *_owner;
+}
+
+- (instancetype)init {
+    self = [super initWithContentRect:NSMakeRect(0, 0, 1, 1)
+                           styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                             backing:NSBackingStoreBuffered defer:NO];
+    if (self) {
+        self.level = NSFloatingWindowLevel;
+        self.hidesOnDeactivate = NO;
+        self.ignoresMouseEvents = YES;
+        self.hasShadow = YES;
+        self.opaque = NO;
+        self.backgroundColor = NSColor.clearColor;
+        self.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
+                                  NSWindowCollectionBehaviorFullScreenAuxiliary;
+
+        NSBox *box = [[NSBox alloc] initWithFrame:self.contentView.bounds];
+        box.boxType = NSBoxCustom;
+        box.cornerRadius = 8;
+        box.borderWidth = 1;
+        box.borderColor = NSColor.separatorColor;
+        box.fillColor = NSColor.windowBackgroundColor;
+        box.contentViewMargins = NSZeroSize;
+        _label = [NSTextField labelWithString:@""];
+        _label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+        [box addSubview:_label];
+        self.contentView = box;
+    }
+    return self;
+}
+
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)canBecomeMainWindow { return NO; }
+
+- (void)showMode:(NSString *)mode forSession:(AxrimeClientSession *)owner anchor:(NSRect)anchor {
+    const BOOL hasCaret = NSHeight(anchor) > 0;
+    NSScreen *screen = screenForPoint(hasCaret ? anchor.origin : NSEvent.mouseLocation);
+    if (!screen) {
+        return;
+    }
+    self.title = mode;
+    _label.stringValue = mode;
+    [_label sizeToFit];
+    [_label setFrameOrigin:NSMakePoint(12, 6)];
+    const NSSize size = NSMakeSize(NSWidth(_label.frame) + 24, NSHeight(_label.frame) + 12);
+    const NSRect visible = screen.visibleFrame;
+    const NSRect frame = hasCaret ? frameNextToCaret(size, anchor, visible) :
+        NSMakeRect(NSMaxX(visible) - size.width - 16, NSMinY(visible) + 16, size.width, size.height);
+    _owner = owner;
+    [self setFrame:frame display:YES];
+    [self orderFrontRegardless];
+    [_hideTimer invalidate];
+    _hideTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self
+        selector:@selector(dismiss:) userInfo:nil repeats:NO];
+}
+
+- (void)dismiss:(__unused NSTimer *)timer {
+    [_hideTimer invalidate];
+    _hideTimer = nil;
+    _owner = nil;
+    [self orderOut:nil];
+}
+
+- (void)hideFor:(AxrimeClientSession *)owner {
+    if (_owner == owner) {
+        [self dismiss:nil];
+    }
+}
+@end
+
 static AxrimeCandidatePanel *candidatePanel;
+static AxrimeModePanel *modePanel;
 // The input mode follows the active input source, while composition belongs to each client.
 static BOOL englishMode;
 
@@ -165,6 +250,7 @@ static BOOL englishMode;
         axrime_session_key(_session, 0x1b);
     }
     [candidatePanel hideFor:self];
+    [modePanel hideFor:self];
     if (_hasMarkedText) {
         _hasMarkedText = NO;
         [_client setMarkedText:@"" selectionRange:NSMakeRange(0, 0)
@@ -187,6 +273,13 @@ static BOOL englishMode;
         if (englishMode && axrime_session_commit_preedit(_session)) {
             [self updateClient];
         }
+        NSRect anchor = NSZeroRect;
+        [_client attributesForCharacterIndex:0 lineHeightRectangle:&anchor];
+        if (!modePanel) {
+            modePanel = [AxrimeModePanel new];
+        }
+        NSString *mode = englishMode ? NSLocalizedString(@"English", nil) : NSLocalizedString(@"Chinese", nil);
+        [modePanel showMode:mode forSession:self anchor:anchor];
     }
 }
 
@@ -218,6 +311,7 @@ static BOOL englishMode;
 
 - (void)mouseDownAtIndex:(NSUInteger)index {
     _pendingShiftKey = NSNotFound;
+    [modePanel hideFor:self];
     if (_hasMarkedText && index != NSNotFound) {
         const NSRange marked = [_client markedRange];
         if (marked.location != NSNotFound && !NSLocationInRange(index, marked)) {
@@ -252,6 +346,7 @@ static BOOL englishMode;
         [candidatePanel hideFor:self];
         return;
     }
+    [modePanel hideFor:self];
     NSRect anchor = NSZeroRect;
     [client attributesForCharacterIndex:0 lineHeightRectangle:&anchor];
     if (!candidatePanel) {
@@ -298,7 +393,7 @@ static BOOL englishMode;
 }
 
 - (NSMenu *)menu {
-    NSString *title = NSLocalizedString(@"AxRime Settings…", nil);
+    NSString *title = NSLocalizedString(@"Open AxRime Settings…", nil);
     NSMenu *menu = [[NSMenu alloc] initWithTitle:title];
     [menu addItemWithTitle:title action:@selector(showPreferences:) keyEquivalent:@""];
     return menu;

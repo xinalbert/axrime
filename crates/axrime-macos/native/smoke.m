@@ -66,6 +66,15 @@ static NSWindow *visibleCandidatePanel(void) {
     return nil;
 }
 
+static NSPanel *visibleModePanel(void) {
+    for (NSWindow *window in NSApp.windows) {
+        if ([NSStringFromClass(window.class) isEqualToString:@"AxrimeModePanel"] && window.isVisible) {
+            return (NSPanel *)window;
+        }
+    }
+    return nil;
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSCAssert(argc == 2 || argc == 3, @"pass the icon path and optional temporary test config path");
@@ -75,7 +84,9 @@ int main(int argc, const char *argv[]) {
         [NSApplication sharedApplication];
         NSCAssert(NSScreen.mainScreen, @"the test needs a macOS window server");
         AxrimeInputController *controller = [AxrimeInputController alloc];
-        NSCAssert([controller.menu itemWithTag:0].action == @selector(showPreferences:),
+        NSMenuItem *settingsItem = [controller.menu itemWithTag:0];
+        NSCAssert(settingsItem.action == @selector(showPreferences:) &&
+                  [settingsItem.title isEqualToString:NSLocalizedString(@"Open AxRime Settings…", nil)],
                   @"the input source menu exposes AxRime settings");
         TestClient *first = [TestClient new];
         TestClient *second = [TestClient new];
@@ -137,19 +148,30 @@ int main(int argc, const char *argv[]) {
         NSCAssert([first.committed isEqualToString:@"nihao"] && first.marked.length == 0,
                   @"Shift commits the preedit when switching to English");
         NSCAssert(!visibleCandidatePanel(), @"hide Chinese candidates in English mode");
+        NSPanel *modePanel = visibleModePanel();
+        NSCAssert(modePanel && modePanel.ignoresMouseEvents && !modePanel.canBecomeKeyWindow,
+                  @"show the mode indicator without taking focus or clicks");
+        NSCAssert([modePanel.title isEqualToString:NSLocalizedString(@"English", nil)],
+                  @"identify English mode in the indicator");
         NSCAssert(([controller recognizedEvents:nil] & NSEventMaskFlagsChanged) != 0,
                   @"subscribe to modifier events through InputMethodKit");
         NSCAssert(!key(one, @"n", 0) && !key(one, @"-", 0) && !key(one, @" ", 0),
                   @"pass English text and punctuation through to the client");
 
         [one deactivate];
+        NSCAssert(!visibleModePanel(), @"dismiss the mode indicator on focus loss");
         [two activate:(id<IMKTextInput>)second];
         NSCAssert(!key(two, @"h", 0), @"keep English mode across clients");
         modifier(two, kVK_RightShift, NSEventModifierFlagShift);
         modifier(two, kVK_RightShift, 0);
+        NSCAssert([visibleModePanel().title isEqualToString:NSLocalizedString(@"Chinese", nil)],
+                  @"identify Chinese mode in the indicator");
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.25]];
+        NSCAssert(!visibleModePanel(), @"dismiss the mode indicator automatically");
         modifier(two, kVK_Shift, NSEventModifierFlagShift);
         NSCAssert(!key(two, @"A", NSEventModifierFlagShift), @"pass Shift-A through");
         modifier(two, kVK_Shift, 0);
+        NSCAssert(!visibleModePanel(), @"Shift-A does not show an indicator");
         checkChineseMode(two, second);
         modifier(two, kVK_Shift, NSEventModifierFlagShift);
         modifier(two, kVK_Command, NSEventModifierFlagShift | NSEventModifierFlagCommand);
@@ -176,6 +198,6 @@ int main(int argc, const char *argv[]) {
         NSCAssert(second.marked.length == 0 && !visibleCandidatePanel(), @"clicking outside marked text cancels it");
         checkChineseMode(two, second);
         [two deactivate];
-        puts("macOS session, egui Metal panel, shortcuts, focus, click and Shift switching passed");
+        puts("macOS session, egui Metal panel, shortcuts, focus, click and Shift indicators passed");
     }
 }
