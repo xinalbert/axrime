@@ -1,7 +1,10 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::{BigramModel, PinyinDictionary, Session, TableDictionary};
+use crate::{
+    BigramModel, PersonalDictionary, PersonalDictionaryError, PinyinDictionary, Session,
+    TableDictionary,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidPageSize(usize);
@@ -20,6 +23,8 @@ impl std::error::Error for InvalidPageSize {}
 
 pub struct Engine {
     dictionary: Arc<EngineDictionary>,
+    personal: Option<Arc<PinyinDictionary>>,
+    mixed_input: bool,
     page_size: usize,
 }
 
@@ -73,12 +78,36 @@ impl Engine {
         validate_page_size(page_size)?;
         Ok(Self {
             dictionary: Arc::new(dictionary),
+            personal: None,
+            mixed_input: false,
             page_size,
         })
     }
 
+    /// Add personal exact pinyin matches ahead of the system candidates.
+    pub fn with_personal_dictionary(
+        mut self,
+        dictionary: PersonalDictionary,
+    ) -> Result<Self, PersonalDictionaryError> {
+        if matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. }) {
+            self.personal = PinyinDictionary::from_personal(&dictionary.validate()?).map(Arc::new);
+        }
+        Ok(self)
+    }
+
+    /// Offer a mixed candidate when the input includes a known English term.
+    pub fn with_mixed_input(mut self) -> Self {
+        self.mixed_input = true;
+        self
+    }
+
     pub fn new_session(&self) -> Session {
-        Session::new(Arc::clone(&self.dictionary), self.page_size)
+        Session::new(
+            Arc::clone(&self.dictionary),
+            self.personal.clone(),
+            self.mixed_input,
+            self.page_size,
+        )
     }
 }
 

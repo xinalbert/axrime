@@ -11,7 +11,8 @@ use axrime_core::{BigramModel, Candidate, Engine, KeyEvent, PinyinDictionary, Se
 
 const PAGE_SIZE: usize = 5;
 const DEFAULT_REPEATS: usize = 1_000;
-const USAGE: &str = "Usage: axrime-bench [--bigram MODEL.tsv] DICTIONARY CASES.tsv [REPEATS]";
+const USAGE: &str =
+    "Usage: axrime-bench [--bigram MODEL.tsv] [--mixed] DICTIONARY CASES.tsv [REPEATS]";
 
 struct Case<'a> {
     id: &'a str,
@@ -193,11 +194,17 @@ fn report_latency(
 
 fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
-    let first = args.next().ok_or(USAGE)?;
-    let (bigram_path, dictionary_path) = if first == "--bigram" {
-        (Some(args.next().ok_or(USAGE)?), args.next().ok_or(USAGE)?)
-    } else {
-        (None, first)
+    let mut bigram_path = None;
+    let mut mixed = false;
+    let dictionary_path = loop {
+        let arg = args.next().ok_or(USAGE)?;
+        if arg == "--bigram" && bigram_path.is_none() {
+            bigram_path = Some(args.next().ok_or(USAGE)?);
+        } else if arg == "--mixed" && !mixed {
+            mixed = true;
+        } else {
+            break arg;
+        }
     };
     let cases_path = args.next().ok_or(USAGE)?;
     let repeats = match args.next() {
@@ -235,9 +242,14 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some(model) => Engine::new_pinyin_with_bigram(dictionary, PAGE_SIZE, model)?,
         None => Engine::new_pinyin(dictionary, PAGE_SIZE)?,
     };
+    let engine = if mixed {
+        engine.with_mixed_input()
+    } else {
+        engine
+    };
     let dictionary_load_ms = start.elapsed().as_secs_f64() * 1_000.0;
     println!(
-        "engine=axrime\tversion={}\tmode=pinyin\tpage_size={PAGE_SIZE}\trepeats={repeats}\tbigram={bigram_path:?}",
+        "engine=axrime\tversion={}\tmode=pinyin\tpage_size={PAGE_SIZE}\trepeats={repeats}\tbigram={bigram_path:?}\tmixed={mixed}",
         env!("CARGO_PKG_VERSION"),
     );
     println!(

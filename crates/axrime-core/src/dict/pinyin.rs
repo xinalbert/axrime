@@ -90,15 +90,33 @@ pub struct PinyinDictionary {
 impl PinyinDictionary {
     /// Codes contain lowercase syllables separated by single ASCII spaces.
     pub fn parse(source: &str) -> Result<Self, DictionaryError> {
-        let mut source = source::parse(source, |code| {
-            if code.split(' ').all(|syllable| {
-                !syllable.is_empty() && syllable.bytes().all(|byte| byte.is_ascii_lowercase())
-            }) {
-                Ok(())
-            } else {
-                Err("pinyin code must contain lowercase syllables separated by single spaces")
-            }
-        })?;
+        source::parse(source, validate_pinyin_code).map(Self::from_source)
+    }
+
+    pub(crate) fn from_personal(dictionary: &crate::PersonalDictionary) -> Option<Self> {
+        if dictionary.entries().is_empty() {
+            return None;
+        }
+        let entries = dictionary
+            .entries()
+            .iter()
+            .enumerate()
+            .map(|(source_index, entry)| Entry {
+                text: entry.text.as_str().into(),
+                code: entry.code.as_str().into(),
+                weight: 0.0,
+                source_index,
+            })
+            .collect();
+        Some(Self::from_source(source::DictionarySource {
+            name: "personal".into(),
+            version: "1".into(),
+            sort_order: SortOrder::Original,
+            entries,
+        }))
+    }
+
+    fn from_source(mut source: source::DictionarySource) -> Self {
         // Sum in source order so changing index layout does not change sentence scores.
         let max_weight = source
             .entries
@@ -118,13 +136,13 @@ impl PinyinDictionary {
                 .then_with(|| left.source_index.cmp(&right.source_index))
         });
         let (syllables, phrases, edges) = build_phrases(&source.entries);
-        Ok(Self {
+        Self {
             source,
             sentence_weight_normalizer,
             syllables,
             phrases,
             edges,
-        })
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -133,6 +151,10 @@ impl PinyinDictionary {
 
     pub fn version(&self) -> &str {
         &self.source.version
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.source.entries.is_empty()
     }
 
     pub(crate) fn sort_order(&self) -> SortOrder {
@@ -175,5 +197,15 @@ impl PinyinDictionary {
             }
         }
         matches
+    }
+}
+
+pub(crate) fn validate_pinyin_code(code: &str) -> Result<(), &'static str> {
+    if code.split(' ').all(|syllable| {
+        !syllable.is_empty() && syllable.bytes().all(|byte| byte.is_ascii_lowercase())
+    }) {
+        Ok(())
+    } else {
+        Err("pinyin code must contain lowercase syllables separated by single spaces")
     }
 }

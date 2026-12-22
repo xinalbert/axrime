@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::dict::{Entry, SortOrder};
 use crate::{Candidate, MatchKind};
 
+pub(crate) mod mixed;
 pub(crate) mod script;
 mod sentence;
 pub(crate) mod table;

@@ -87,6 +87,33 @@ fn a_confirmed_word_supplies_context_for_the_remaining_pinyin() {
 }
 
 #[test]
+fn sensitive_sessions_ignore_both_external_and_confirmed_context() {
+    let mut session = engine().new_session();
+    session.set_previous_word(Some("实验"));
+    session.set_sensitive(true);
+    session.set_previous_word(Some("历史"));
+    type_code(&mut session, "shiji");
+    assert_eq!(texts(&session)[0], "实际");
+    session.process_key(KeyEvent::Escape);
+
+    type_code(&mut session, "shiyan'shiji");
+    let index = texts(&session)
+        .iter()
+        .position(|text| *text == "实验")
+        .unwrap();
+    let key = char::from_digit(index as u32 + 1, 10).unwrap();
+    assert_eq!(
+        session.process_key(KeyEvent::Char(key)),
+        KeyOutcome::Handled
+    );
+    assert_eq!(texts(&session)[0], "实际");
+
+    session.set_sensitive(false);
+    type_code(&mut session, "shiji");
+    assert_eq!(texts(&session)[0], "实际");
+}
+
+#[test]
 fn sentence_scoring_uses_the_last_word_at_each_boundary() {
     let source = include_str!("../../../benchmarks/fixtures/pinyin-sentence-v1.dict.yaml");
     let model = BigramModel::parse(include_str!(

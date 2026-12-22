@@ -1,5 +1,6 @@
 use axrime_core::{
-    BigramModel, Engine, KeyEvent, KeyOutcome, MatchKind, PinyinDictionary, Session,
+    BigramModel, Engine, KeyEvent, KeyOutcome, LearnedFrequencies, MatchKind, PersonalDictionary,
+    PinyinDictionary, Session,
 };
 
 const PINYIN: &str = include_str!("fixtures/mini_pinyin.dict.yaml");
@@ -11,6 +12,94 @@ const CORRECTION: &str = concat!(
 fn new_session(source: &str) -> Session {
     let dictionary = PinyinDictionary::parse(source).unwrap();
     Engine::new_pinyin(dictionary, 5).unwrap().new_session()
+}
+
+#[test]
+fn learning_uses_completed_dictionary_selections_and_preserves_visible_pages() {
+    use std::sync::Arc;
+
+    let source = concat!(
+        "name: learning\nversion: 1\n...\n",
+        "实际\tshi ji\t100\n试剂\tshi ji\t40\n世纪\tshi ji\t30\n",
+        "你\tni\t30\n好\thao\t30\n中\tzhong\t30\n",
+    );
+    let engine = Engine::new_pinyin(PinyinDictionary::parse(source).unwrap(), 2).unwrap();
+    let mut session = engine.new_session();
+    session.set_learning(Some(Arc::default()));
+    type_code(&mut session, "shiji");
+    assert_eq!(session.view().preedit, "shiji");
+    assert_eq!(
+        session.view().page.unwrap().candidates[0].text.as_ref(),
+        "实际"
+    );
+    assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Commit("世纪".into())
+    );
+    let mut frequencies = LearnedFrequencies::default();
+    frequencies.record(&session.take_selected_candidates());
+    assert!(session.take_selected_candidates().is_empty());
+    assert_eq!(frequencies.count("世纪", "shi ji"), 1);
+
+    let mut restarted = engine.new_session();
+    type_code(&mut restarted, "shiji");
+    let backup = frequencies.to_yaml().unwrap();
+    let restored = LearnedFrequencies::parse(&backup).unwrap();
+    restarted.set_learning(Some(Arc::new(restored)));
+    assert_eq!(
+        restarted.view().page.unwrap().candidates[0].text.as_ref(),
+        "实际"
+    );
+    restarted.process_key(KeyEvent::Escape);
+    assert!(restarted.take_selected_candidates().is_empty());
+    type_code(&mut restarted, "shiji");
+    assert_eq!(
+        restarted.view().page.unwrap().candidates[0].text.as_ref(),
+        "世纪"
+    );
+
+    restarted.set_sensitive(true);
+    assert_eq!(restarted.view().preedit, "");
+    type_code(&mut restarted, "shiji");
+    assert_eq!(
+        restarted.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("实际".into())
+    );
+    assert!(restarted.take_selected_candidates().is_empty());
+    restarted.set_sensitive(false);
+
+    type_code(&mut restarted, "zhogn");
+    assert_eq!(
+        restarted.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("中".into())
+    );
+    assert!(restarted.take_selected_candidates().is_empty());
+
+    type_code(&mut restarted, "nihao");
+    let page = restarted.view().page.unwrap();
+    let partial = page
+        .candidates
+        .iter()
+        .position(|candidate| candidate.text.as_ref() == "你")
+        .unwrap();
+    let partial_key = KeyEvent::Char(char::from_digit(partial as u32 + 1, 10).unwrap());
+    assert_eq!(restarted.process_key(partial_key), KeyOutcome::Handled);
+    assert!(restarted.take_selected_candidates().is_empty());
+    assert_eq!(
+        restarted.commit_preedit(),
+        KeyOutcome::Commit("你hao".into())
+    );
+    assert!(restarted.take_selected_candidates().is_empty());
+    type_code(&mut restarted, "nihao");
+    assert_eq!(restarted.process_key(partial_key), KeyOutcome::Handled);
+    assert_eq!(
+        restarted.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("你好".into())
+    );
+    frequencies.record(&restarted.take_selected_candidates());
+    assert_eq!(frequencies.count("你", "ni"), 1);
+    assert_eq!(frequencies.count("好", "hao"), 1);
 }
 
 fn type_code(session: &mut Session, code: &str) {
@@ -31,6 +120,123 @@ fn codes(session: &Session) -> Vec<&str> {
         .iter()
         .map(|candidate| candidate.code.as_ref())
         .collect()
+}
+
+#[test]
+fn personal_pinyin_matches_are_selectable_without_removing_system_words() {
+    let dictionary = PersonalDictionary::parse(
+        "version: 1\nentries:\n- {text: 星河, code: xing he}\n- {text: 你好, code: ni hao}\n",
+    )
+    .unwrap();
+    let mut session = Engine::new_pinyin(PinyinDictionary::parse(PINYIN).unwrap(), 5)
+        .unwrap()
+        .with_personal_dictionary(dictionary)
+        .unwrap()
+        .new_session();
+    type_code(&mut session, "xinghe");
+    let view = session.view();
+    assert_eq!(view.preedit, "xinghe");
+    assert_eq!(view.caret_byte, 6);
+    let candidates = view.page.unwrap().candidates;
+    assert_eq!(candidates[0].text.as_ref(), "星河");
+    assert_eq!(candidates[0].input_range, 0..6);
+    assert_eq!(candidates[1].text.as_ref(), "西");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Commit("星河".into())
+    );
+    assert!(session.view().preedit.is_empty());
+
+    type_code(&mut session, "nihao");
+    assert_eq!(
+        session
+            .view()
+            .page
+            .unwrap()
+            .candidates
+            .iter()
+            .filter(|candidate| candidate.text.as_ref() == "你好")
+            .count(),
+        1
+    );
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("你好".into())
+    );
+}
+
+#[test]
+fn personal_dictionary_accepts_large_vocabularies_and_long_phrases() {
+    use std::fmt::Write;
+
+    let mut source = String::from("version: 1\nentries:\n");
+    for index in 0..1_001 {
+        writeln!(&mut source, "- {{text: 自定义词{index}, code: ci}}").unwrap();
+    }
+    let phrase = "星".repeat(61);
+    let code = ["ni"; 33].join(" ");
+    writeln!(&mut source, "- {{text: {phrase}, code: {code}}}").unwrap();
+    let personal = PersonalDictionary::parse(&source).unwrap();
+    let mut session = Engine::new_pinyin(PinyinDictionary::parse(PINYIN).unwrap(), 5)
+        .unwrap()
+        .with_personal_dictionary(personal)
+        .unwrap()
+        .new_session();
+    let input = code.replace(' ', "");
+    type_code(&mut session, &input);
+    let view = session.view();
+    assert_eq!(view.preedit, input);
+    let candidate = &view.page.unwrap().candidates[0];
+    assert_eq!(candidate.text.as_ref(), phrase);
+    assert_eq!(candidate.input_range, 0..input.len());
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit(phrase)
+    );
+}
+
+#[test]
+fn mixed_pinyin_commits_a_full_sentence_and_preserves_pure_pinyin_pages() {
+    let source = concat!(
+        "name: mixed\nversion: 1\n...\n",
+        "我用\two yong\t50\n分析\tfen xi\t40\n数据\tshu ju\t30\n",
+        "你\tni\t30\n你好\tni hao\t50\n拟好\tni hao\t20\n",
+    );
+    let engine = Engine::new_pinyin(PinyinDictionary::parse(source).unwrap(), 1).unwrap();
+    let mut baseline = engine.new_session();
+    let mut session = engine.with_mixed_input().new_session();
+    for key in "nihao"
+        .chars()
+        .map(KeyEvent::Char)
+        .chain([KeyEvent::PageDown])
+    {
+        assert_eq!(session.process_key(key), baseline.process_key(key));
+        let view = session.view();
+        let expected = baseline.view();
+        assert_eq!(view.preedit, expected.preedit);
+        assert_eq!(
+            view.page.map(|page| page.candidates),
+            expected.page.map(|page| page.candidates)
+        );
+    }
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        baseline.process_key(KeyEvent::Char('1'))
+    );
+
+    for code in ["woyongpythonfenxishuju", "woyong'python'fenxishuju"] {
+        type_code(&mut session, code);
+        let view = session.view();
+        assert_eq!(view.preedit, code);
+        let candidate = &view.page.unwrap().candidates[0];
+        assert_eq!(candidate.input_range, 0..code.len());
+        assert_eq!(candidate.match_kind, MatchKind::Sentence);
+        assert_eq!(
+            session.process_key(KeyEvent::Space),
+            KeyOutcome::Commit("我用 Python 分析数据".into())
+        );
+        assert!(session.view().preedit.is_empty());
+    }
 }
 
 #[test]

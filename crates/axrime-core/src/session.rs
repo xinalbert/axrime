@@ -2,8 +2,10 @@ use std::sync::Arc;
 
 use crate::engine::{EngineDictionary, validate_page_size};
 use crate::menu::Menu;
-use crate::translator::{script, table};
-use crate::{Candidate, CandidatePage, KeyEvent, KeyOutcome};
+use crate::translator::{mixed, script, table};
+use crate::{
+    Candidate, CandidatePage, KeyEvent, KeyOutcome, LearnedFrequencies, MatchKind, PinyinDictionary,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub struct SessionView<'a> {
@@ -15,19 +17,34 @@ pub struct SessionView<'a> {
 
 pub struct Session {
     dictionary: Arc<EngineDictionary>,
+    personal: Option<Arc<PinyinDictionary>>,
+    mixed_input: bool,
     input: String,
     previous_word: Option<Box<str>>,
+    learning: Option<Arc<LearnedFrequencies>>,
+    sensitive: bool,
+    selected_candidates: Vec<Candidate>,
     confirmed: Vec<Candidate>,
     preedit: String,
     menu: Menu,
 }
 
 impl Session {
-    pub(crate) fn new(dictionary: Arc<EngineDictionary>, page_size: usize) -> Self {
+    pub(crate) fn new(
+        dictionary: Arc<EngineDictionary>,
+        personal: Option<Arc<PinyinDictionary>>,
+        mixed_input: bool,
+        page_size: usize,
+    ) -> Self {
         Self {
             dictionary,
+            personal,
+            mixed_input,
             input: String::new(),
             previous_word: None,
+            learning: None,
+            sensitive: false,
+            selected_candidates: Vec::new(),
             confirmed: Vec::new(),
             preedit: String::new(),
             menu: Menu::new(page_size),
@@ -50,7 +67,28 @@ impl Session {
     /// Supply the immediately preceding word for the next candidate lookup.
     /// Pass `None` to clear it. Candidates already visible retain their order.
     pub fn set_previous_word(&mut self, word: Option<&str>) {
-        self.previous_word = word.map(Into::into);
+        self.previous_word = word.filter(|_| !self.sensitive).map(Into::into);
+    }
+
+    /// Set the ranking data for the next lookup. The visible menu retains its order.
+    pub fn set_learning(&mut self, frequencies: Option<Arc<LearnedFrequencies>>) {
+        self.learning = frequencies;
+        self.selected_candidates.clear();
+    }
+
+    /// Discard composition and contextual state when moving into or out of sensitive input.
+    pub fn set_sensitive(&mut self, sensitive: bool) {
+        if sensitive != self.sensitive {
+            self.clear();
+            self.previous_word = None;
+            self.selected_candidates.clear();
+            self.sensitive = sensitive;
+        }
+    }
+
+    /// Consume feedback for the most recent complete dictionary selection.
+    pub fn take_selected_candidates(&mut self) -> Vec<Candidate> {
+        std::mem::take(&mut self.selected_candidates)
     }
 
     pub fn page_size(&self) -> usize {
@@ -74,6 +112,7 @@ impl Session {
     }
 
     pub fn process_key(&mut self, key: KeyEvent) -> KeyOutcome {
+        self.selected_candidates.clear();
         match key {
             KeyEvent::Char(ch)
                 if ch.is_ascii_lowercase() || (ch == '\'' && self.accepts_separator()) =>
@@ -129,7 +168,20 @@ impl Session {
         debug_assert!(candidate.input_range.end <= self.input.len());
         self.confirmed.push(candidate);
         if self.confirmed_end() == self.input.len() {
-            return self.commit_preedit();
+            if !self.sensitive
+                && self.learning.is_some()
+                && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. })
+            {
+                self.selected_candidates.extend(
+                    self.confirmed
+                        .iter()
+                        .filter(|candidate| {
+                            matches!(candidate.match_kind, MatchKind::Exact | MatchKind::Partial)
+                        })
+                        .cloned(),
+                );
+            }
+            return self.finish_preedit();
         }
         self.refresh();
         KeyOutcome::Handled
@@ -137,6 +189,11 @@ impl Session {
 
     /// Commit confirmed segments followed by the remaining input, without selecting a candidate.
     pub fn commit_preedit(&mut self) -> KeyOutcome {
+        self.selected_candidates.clear();
+        self.finish_preedit()
+    }
+
+    fn finish_preedit(&mut self) -> KeyOutcome {
         if self.input.is_empty() {
             return KeyOutcome::Unhandled;
         }
@@ -176,10 +233,37 @@ impl Session {
                     .confirmed
                     .last()
                     .map(|part| part.text.as_ref())
-                    .or(self.previous_word.as_deref());
-                script::translate(dictionary, suffix, bigram.as_ref(), previous_word)
+                    .or(self.previous_word.as_deref())
+                    .filter(|_| !self.sensitive);
+                let mut candidates =
+                    script::translate(dictionary, suffix, bigram.as_ref(), previous_word);
+                if self.mixed_input
+                    && let Some(candidate) =
+                        mixed::translate(dictionary, suffix, bigram.as_ref(), previous_word)
+                {
+                    let exact = candidates
+                        .partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
+                    if !candidates.iter().any(|existing| {
+                        existing.input_range == candidate.input_range
+                            && existing.text == candidate.text
+                    }) {
+                        candidates.insert(exact, candidate);
+                    }
+                }
+                candidates
             }
         };
+        let personal_count = self.personal.as_ref().map_or(0, |dictionary| {
+            script::prepend_personal_matches(dictionary, suffix, &mut candidates)
+        });
+        if !self.sensitive
+            && let Some(learning) = &self.learning
+        {
+            let exact_count =
+                candidates.partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
+            learning.rank_exact(&mut candidates[..personal_count]);
+            learning.rank_exact(&mut candidates[personal_count..exact_count]);
+        }
         self.preedit.clear();
         if !self.confirmed.is_empty() {
             for part in &self.confirmed {

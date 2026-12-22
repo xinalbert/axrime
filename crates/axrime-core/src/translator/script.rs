@@ -6,6 +6,34 @@ use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary};
 use super::sentence::SentenceMode;
 use super::{ordered_candidates, sentence};
 
+pub(crate) fn prepend_personal_matches(
+    dictionary: &PinyinDictionary,
+    input: &str,
+    candidates: &mut Vec<Candidate>,
+) -> usize {
+    if input.is_empty() || input.ends_with('\'') {
+        return 0;
+    }
+    let graph = dictionary.graph(input);
+    let entries = dictionary.lookup(&graph, 0);
+    let matches = entries
+        .into_iter()
+        .filter(|&(end, _)| end == input.len())
+        .map(|(end, entry)| (MatchKind::Exact, end, entry));
+    let mut personal = ordered_candidates(matches, dictionary.sort_order());
+    if personal.is_empty() {
+        return 0;
+    }
+    candidates.retain(|candidate| {
+        candidate.input_range.end < input.len()
+            || !personal.iter().any(|entry| candidate.text == entry.text)
+    });
+    let count = personal.len();
+    personal.append(candidates);
+    *candidates = personal;
+    count
+}
+
 pub(crate) fn translate(
     dictionary: &PinyinDictionary,
     input: &str,

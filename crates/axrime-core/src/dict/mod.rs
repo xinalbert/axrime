@@ -4,6 +4,7 @@ mod source;
 use std::sync::Arc;
 
 pub use pinyin::PinyinDictionary;
+pub(crate) use pinyin::validate_pinyin_code;
 pub use source::DictionaryError;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
