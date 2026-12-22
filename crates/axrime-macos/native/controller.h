@@ -8,5 +8,6 @@
 - (void)deactivate;
 - (void)cancel;
 - (BOOL)handleEvent:(NSEvent *)event;
+- (void)mouseDownAtIndex:(NSUInteger)index;
 - (void)selectAtPoint:(NSPoint)point;
 @end

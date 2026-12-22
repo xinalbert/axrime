@@ -93,7 +93,7 @@ impl Session {
             KeyEvent::Space | KeyEvent::Char(' ') if !self.input.is_empty() => {
                 return match self.menu.selected().cloned() {
                     Some(candidate) => self.confirm(candidate),
-                    None => self.commit(),
+                    None => self.commit_preedit(),
                 };
             }
             KeyEvent::Char(digit @ '1'..='9') => return self.select(digit as usize - '1' as usize),
@@ -129,13 +129,17 @@ impl Session {
         debug_assert!(candidate.input_range.end <= self.input.len());
         self.confirmed.push(candidate);
         if self.confirmed_end() == self.input.len() {
-            return self.commit();
+            return self.commit_preedit();
         }
         self.refresh();
         KeyOutcome::Handled
     }
 
-    fn commit(&mut self) -> KeyOutcome {
+    /// Commit confirmed segments followed by the remaining input, without selecting a candidate.
+    pub fn commit_preedit(&mut self) -> KeyOutcome {
+        if self.input.is_empty() {
+            return KeyOutcome::Unhandled;
+        }
         let mut text = String::new();
         for candidate in &self.confirmed {
             text.push_str(&candidate.text);

@@ -1,3 +1,4 @@
+#import <Carbon/Carbon.h>
 #import <QuartzCore/CAMetalLayer.h>
 
 #include "bridge.h"
@@ -126,10 +127,14 @@ static NSString *stringFromText(AxrimeText text) {
 @end
 
 static AxrimeCandidatePanel *candidatePanel;
+// The input mode follows the active input source, while composition belongs to each client.
+static BOOL englishMode;
 
 @implementation AxrimeClientSession {
     AxrimeSession *_session;
     BOOL _hasMarkedText;
+    BOOL _shiftDown;
+    NSUInteger _pendingShiftKey;
     id<IMKTextInput> _client;
 }
 
@@ -137,6 +142,7 @@ static AxrimeCandidatePanel *candidatePanel;
     self = [super init];
     if (self) {
         _session = axrime_session_new();
+        _pendingShiftKey = NSNotFound;
     }
     return self;
 }
@@ -156,6 +162,8 @@ static AxrimeCandidatePanel *candidatePanel;
 }
 
 - (void)cancel {
+    _pendingShiftKey = NSNotFound;
+    _shiftDown = NO;
     if (_session) {
         axrime_session_key(_session, 0x1b);
     }
@@ -167,8 +175,35 @@ static AxrimeCandidatePanel *candidatePanel;
     }
 }
 
+- (void)handleModifierChange:(NSEvent *)event {
+    const NSUInteger keyCode = event.keyCode;
+    const BOOL isShift = keyCode == kVK_Shift || keyCode == kVK_RightShift;
+    const BOOL shiftDown = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+    const NSEventModifierFlags otherModifiers = NSEventModifierFlagCommand | NSEventModifierFlagControl |
+        NSEventModifierFlagOption | NSEventModifierFlagFunction;
+    const BOOL shiftAlone = isShift && !(event.modifierFlags & otherModifiers);
+    const BOOL tapped = shiftAlone && !shiftDown && _pendingShiftKey == keyCode;
+    _pendingShiftKey = shiftAlone && shiftDown && !_shiftDown ? keyCode : NSNotFound;
+    _shiftDown = shiftDown;
+    if (tapped) {
+        englishMode = !englishMode;
+        if (englishMode && axrime_session_commit_preedit(_session)) {
+            [self updateClient];
+        }
+    }
+}
+
 - (BOOL)handleEvent:(NSEvent *)event {
-    if (!_client || !_session || event.type != NSEventTypeKeyDown) {
+    if (!_client || !_session) {
+        return NO;
+    }
+    if (event.type == NSEventTypeFlagsChanged) {
+        [self handleModifierChange:event];
+        return NO;
+    }
+    _pendingShiftKey = NSNotFound;
+    _shiftDown = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+    if (englishMode || event.type != NSEventTypeKeyDown) {
         return NO;
     }
     NSEventModifierFlags shortcuts = NSEventModifierFlagCommand | NSEventModifierFlagControl |
@@ -184,7 +219,18 @@ static AxrimeCandidatePanel *candidatePanel;
     return YES;
 }
 
+- (void)mouseDownAtIndex:(NSUInteger)index {
+    _pendingShiftKey = NSNotFound;
+    if (_hasMarkedText && index != NSNotFound) {
+        const NSRange marked = [_client markedRange];
+        if (marked.location != NSNotFound && !NSLocationInRange(index, marked)) {
+            [self cancel];
+        }
+    }
+}
+
 - (void)selectAtPoint:(NSPoint)point {
+    _pendingShiftKey = NSNotFound;
     if (_client && _session && candidatePanel.candidateView.owner == self &&
         axrime_panel_click(candidatePanel.renderer, _session, (float)point.x, (float)point.y)) {
         [self updateClient];
@@ -237,6 +283,21 @@ static AxrimeCandidatePanel *candidatePanel;
 
 - (void)commitComposition:(id)sender {
     [_composition cancel];
+}
+
+- (NSUInteger)recognizedEvents:(__unused id)sender {
+    return NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged | NSEventMaskLeftMouseDown;
+}
+
+- (BOOL)mouseDownOnCharacterIndex:(NSUInteger)index coordinate:(__unused NSPoint)point
+                     withModifier:(__unused NSUInteger)flags continueTracking:(BOOL *)keepTracking
+                           client:(id)sender {
+    if (keepTracking) {
+        *keepTracking = NO;
+    }
+    [_composition activate:sender];
+    [_composition mouseDownAtIndex:index];
+    return NO;
 }
 
 - (NSMenu *)menu {

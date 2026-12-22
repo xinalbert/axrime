@@ -1,3 +1,5 @@
+#import <Carbon/Carbon.h>
+
 #import "controller.h"
 
 @interface TestClient : NSObject
@@ -16,6 +18,9 @@
     self.committed = text;
     self.marked = @"";
 }
+- (NSRange)markedRange {
+    return NSMakeRange(10, self.marked.length);
+}
 - (NSDictionary *)attributesForCharacterIndex:(NSUInteger)index lineHeightRectangle:(NSRect *)rect {
     (void)index;
     const NSRect screen = NSScreen.mainScreen.visibleFrame;
@@ -31,11 +36,24 @@ static BOOL key(AxrimeClientSession *session, NSString *text, NSEventModifierFla
     return [session handleEvent:event];
 }
 
+static void modifier(AxrimeClientSession *session, unsigned short keyCode, NSEventModifierFlags flags) {
+    NSEvent *event = [NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint
+        modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:@""
+        charactersIgnoringModifiers:@"" isARepeat:NO keyCode:keyCode];
+    NSCAssert(![session handleEvent:event], @"modifier events still reach the client");
+}
+
 static void type(AxrimeClientSession *session, NSString *text) {
     for (NSUInteger index = 0; index < text.length; index++) {
         NSCAssert(key(session, [text substringWithRange:NSMakeRange(index, 1)], 0),
                   @"the key should be handled");
     }
+}
+
+static void checkChineseMode(AxrimeClientSession *session, TestClient *client) {
+    type(session, @"nihao");
+    NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"你好"],
+              @"compose and commit a Chinese candidate");
 }
 
 static NSWindow *visibleCandidatePanel(void) {
@@ -106,6 +124,54 @@ int main(int argc, const char *argv[]) {
         NSCAssert([second.committed isEqualToString:@"好"] && !visibleCandidatePanel(),
                   @"commit the egui candidate at its clicked location");
         [two deactivate];
-        puts("macOS session, egui Metal panel, shortcuts, focus and click passed");
+
+        [one activate:(id<IMKTextInput>)first];
+        type(one, @"nihao");
+        modifier(one, kVK_Shift, NSEventModifierFlagShift);
+        NSCAssert([first.marked isEqualToString:@"nihao"], @"Shift down leaves the composition active");
+        modifier(one, kVK_Shift, 0);
+        NSCAssert([first.committed isEqualToString:@"nihao"] && first.marked.length == 0,
+                  @"Shift commits the preedit when switching to English");
+        NSCAssert(!visibleCandidatePanel(), @"hide Chinese candidates in English mode");
+        NSCAssert(([controller recognizedEvents:nil] & NSEventMaskFlagsChanged) != 0,
+                  @"subscribe to modifier events through InputMethodKit");
+        NSCAssert(!key(one, @"n", 0) && !key(one, @"-", 0) && !key(one, @" ", 0),
+                  @"pass English text and punctuation through to the client");
+
+        [one deactivate];
+        [two activate:(id<IMKTextInput>)second];
+        NSCAssert(!key(two, @"h", 0), @"keep English mode across clients");
+        modifier(two, kVK_RightShift, NSEventModifierFlagShift);
+        modifier(two, kVK_RightShift, 0);
+        modifier(two, kVK_Shift, NSEventModifierFlagShift);
+        NSCAssert(!key(two, @"A", NSEventModifierFlagShift), @"pass Shift-A through");
+        modifier(two, kVK_Shift, 0);
+        checkChineseMode(two, second);
+        modifier(two, kVK_Shift, NSEventModifierFlagShift);
+        modifier(two, kVK_Command, NSEventModifierFlagShift | NSEventModifierFlagCommand);
+        modifier(two, kVK_Command, NSEventModifierFlagShift);
+        modifier(two, kVK_Shift, 0);
+        checkChineseMode(two, second);
+        modifier(two, kVK_Shift, NSEventModifierFlagShift);
+        modifier(two, kVK_RightShift, NSEventModifierFlagShift);
+        modifier(two, kVK_Shift, NSEventModifierFlagShift);
+        modifier(two, kVK_RightShift, 0);
+        checkChineseMode(two, second);
+        modifier(two, kVK_Shift, NSEventModifierFlagShift);
+        [two deactivate];
+        [two activate:(id<IMKTextInput>)second];
+        modifier(two, kVK_Shift, 0);
+        checkChineseMode(two, second);
+
+        type(two, @"nihao");
+        modifier(two, kVK_Shift, NSEventModifierFlagShift);
+        [two mouseDownAtIndex:11];
+        modifier(two, kVK_Shift, 0);
+        NSCAssert([second.marked isEqualToString:@"nihao"], @"clicking within marked text preserves composition");
+        [two mouseDownAtIndex:30];
+        NSCAssert(second.marked.length == 0 && !visibleCandidatePanel(), @"clicking outside marked text cancels it");
+        checkChineseMode(two, second);
+        [two deactivate];
+        puts("macOS session, egui Metal panel, shortcuts, focus, click and Shift switching passed");
     }
 }

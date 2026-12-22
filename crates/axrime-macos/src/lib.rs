@@ -95,6 +95,16 @@ extern "C" fn axrime_session_key(session: &mut InputSession, scalar: u32) -> boo
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn axrime_session_commit_preedit(session: &mut InputSession) -> bool {
+    session.commit.clear();
+    if let KeyOutcome::Commit(text) = session.session.commit_preedit() {
+        session.commit = text;
+        return true;
+    }
+    false
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn axrime_session_preedit(session: &InputSession) -> Text {
     Text::new(session.session.view().preedit)
 }

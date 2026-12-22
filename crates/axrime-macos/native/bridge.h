@@ -16,10 +16,11 @@ typedef struct {
 } AxrimePanelSize;
 
 // Handles are used exclusively on the AppKit main thread. Strings returned by
-// the session stay valid until the next key or until the session is freed.
+// the session stay valid until the next mutation or until the session is freed.
 AxrimeSession *axrime_session_new(void);
 void axrime_session_free(AxrimeSession *session);
 bool axrime_session_key(AxrimeSession *session, uint32_t scalar);
+bool axrime_session_commit_preedit(AxrimeSession *session);
 AxrimeText axrime_session_preedit(const AxrimeSession *session);
 AxrimeText axrime_session_commit(const AxrimeSession *session);
 bool axrime_session_has_candidates(const AxrimeSession *session);

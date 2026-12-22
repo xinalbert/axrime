@@ -150,6 +150,25 @@ fn keeps_a_selectable_prefix_when_the_suffix_is_unknown() {
 }
 
 #[test]
+fn commits_preedit_with_confirmed_segments_without_selecting_a_candidate() {
+    let mut session = new_session(PINYIN);
+    assert_eq!(session.commit_preedit(), KeyOutcome::Unhandled);
+    type_code(&mut session, "ni'haoshijie");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(session.view().preedit, "你haoshijie");
+    assert!(session.view().page.is_some());
+    assert_eq!(
+        session.commit_preedit(),
+        KeyOutcome::Commit("你haoshijie".into())
+    );
+    assert_eq!(session.view().preedit, "");
+    assert!(session.view().page.is_none());
+}
+
+#[test]
 fn composes_a_sentence_using_the_best_complete_word_path() {
     let mut session = new_session(PINYIN);
     type_code(&mut session, "nihaoshijie");
