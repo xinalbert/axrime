@@ -32,11 +32,16 @@
 }
 @end
 
-static BOOL key(AxrimeClientSession *session, NSString *text, NSEventModifierFlags flags) {
-    NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+static BOOL keyEvent(AxrimeClientSession *session, NSEventType type, unsigned short keyCode,
+                     NSString *text, NSEventModifierFlags flags) {
+    NSEvent *event = [NSEvent keyEventWithType:type location:NSZeroPoint
         modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:text
-        charactersIgnoringModifiers:text isARepeat:NO keyCode:0];
+        charactersIgnoringModifiers:text isARepeat:NO keyCode:keyCode];
     return [session handleEvent:event];
+}
+
+static BOOL key(AxrimeClientSession *session, NSString *text, NSEventModifierFlags flags) {
+    return keyEvent(session, NSEventTypeKeyDown, 0, text, flags);
 }
 
 static void modifier(AxrimeClientSession *session, unsigned short keyCode, NSEventModifierFlags flags) {
@@ -225,9 +230,12 @@ int main(int argc, const char *argv[]) {
         NSCAssert(!visibleCandidatePanel(), @"queued frames cannot reopen the panel after commit or deactivation");
 
         [one activate:(id<IMKTextInput>)first];
-        type(one, @"nihao");
+        type(one, @"niha");
+        NSCAssert(keyEvent(one, NSEventTypeKeyDown, kVK_ANSI_O, @"o", 0), @"compose the last letter");
         modifier(one, kVK_Shift, NSEventModifierFlagShift);
         NSCAssert([first.marked isEqualToString:@"nihao"], @"Shift down leaves the composition active");
+        NSCAssert(!keyEvent(one, NSEventTypeKeyUp, kVK_ANSI_O, @"o", NSEventModifierFlagShift),
+                  @"pass the previous letter release to the client");
         modifier(one, kVK_Shift, 0);
         NSCAssert([first.committed isEqualToString:@"nihao"] && first.marked.length == 0,
                   @"Shift commits the preedit when switching to English");

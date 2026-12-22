@@ -468,8 +468,11 @@ static BOOL englishMode;
         [self handleModifierChange:event];
         return NO;
     }
-    _pendingShiftKey = NSNotFound;
     _shiftDown = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+    // A letter pressed before Shift may be released while Shift is held.
+    if (event.type != NSEventTypeKeyUp || !_shiftDown) {
+        _pendingShiftKey = NSNotFound;
+    }
     if (englishMode || event.type != NSEventTypeKeyDown) {
         return NO;
     }
