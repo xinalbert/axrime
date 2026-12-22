@@ -1,6 +1,8 @@
 #import <Carbon/Carbon.h>
 #import <QuartzCore/CALayer.h>
 
+#include <sys/stat.h>
+
 #import "controller.h"
 
 // The smoke test controls privacy even if another desktop app uses secure input.
@@ -161,6 +163,62 @@ static void checkPersonalPhrase(AxrimeClientSession *session, TestClient *client
     checkChineseMode(session, client);
 }
 
+static BOOL waitForDictionaryWord(AxrimeClientSession *session, TestClient *client, NSString *word) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+    do {
+        type(session, @"ni");
+        NSCAssert(key(session, @" ", 0), @"commit the highlighted candidate");
+        if ([client.committed isEqualToString:word]) {
+            return YES;
+        }
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    } while (deadline.timeIntervalSinceNow > 0);
+    return NO;
+}
+
+static void checkDictionaryReload(AxrimeClientSession *session, TestClient *client, NSString *config,
+                                  AxrimeInputController *controller, NSMenuItem *redeployItem) {
+    NSString *disabled = @"version: 1\ninput: {candidate_count: 2, learn_from_selection: false}\n";
+    NSCAssert([disabled writeToFile:config atomically:YES encoding:NSUTF8StringEncoding error:NULL],
+              @"turn learning off for the dictionary replay");
+    NSString *path = [config stringByAppendingString:@".pinyin.dict.yaml"];
+    NSString *header = @"name: reload\nversion: \"1\"\n...\n";
+    NSString *dictionary = [header stringByAppendingString:@"拟\tni\t100\n泥\tni\t90\n腻\tni\t80\n"];
+
+    type(session, @"n");
+    NSCAssert([dictionary writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL],
+              @"replace the managed dictionary as import does");
+    TestClient *other = [TestClient new];
+    AxrimeClientSession *second = [AxrimeClientSession new];
+    [second activate:(id<IMKTextInput>)other];
+    NSCAssert(waitForDictionaryWord(second, other, @"拟"), @"load the imported dictionary automatically");
+    [second deactivate];
+    type(session, @"i");
+    NSCAssert([client.marked isEqualToString:@"ni"] &&
+              key(session, @"2", 0) && [client.committed isEqualToString:@"妮"],
+              @"continue an existing composition against its original dictionary and number keys");
+    type(session, @"ni");
+    NSCAssert(key(session, @"=", 0) && [client.marked isEqualToString:@"ni"] &&
+              key(session, @"1", 0) && [client.committed isEqualToString:@"腻"],
+              @"use the imported dictionary for the next composition and page");
+
+    struct stat metadata;
+    NSCAssert(stat(path.fileSystemRepresentation, &metadata) == 0, @"get the cached file revision");
+    FILE *file = fopen(path.fileSystemRepresentation, "r+");
+    NSCAssert(file && fseek(file, (long)header.length, SEEK_SET) == 0 &&
+              fwrite("逆", sizeof("逆") - 1, 1, file) == 1 && fflush(file) == 0,
+              @"replace one word without changing the file size or inode");
+    const struct timespec times[] = {metadata.st_atimespec, metadata.st_mtimespec};
+    NSCAssert(futimens(fileno(file), times) == 0 && fclose(file) == 0, @"preserve the file timestamp");
+    NSCAssert([NSApp sendAction:redeployItem.action to:controller from:redeployItem],
+              @"run the redeploy menu action");
+    NSCAssert(waitForDictionaryWord(session, client, @"逆"), @"redeploy reloads the file on request");
+
+    NSCAssert([NSFileManager.defaultManager removeItemAtPath:path error:NULL],
+              @"remove the imported dictionary as reset does");
+    NSCAssert(waitForDictionaryWord(session, client, @"你"), @"automatically restore the built-in dictionary");
+}
+
 static NSWindow *visibleCandidatePanel(void) {
     for (NSWindow *window in NSApp.windows) {
         if ([NSStringFromClass(window.class) isEqualToString:@"AxrimeCandidatePanel"] && window.isVisible) {
@@ -222,6 +280,10 @@ int main(int argc, const char *argv[]) {
         NSCAssert(settingsItem.action == @selector(showPreferences:) &&
                   [settingsItem.title isEqualToString:NSLocalizedString(@"Open AxRime Settings…", nil)],
                   @"the input source menu exposes AxRime settings");
+        NSMenu *menu = controller.menu;
+        NSInteger redeployIndex = [menu indexOfItemWithTarget:nil andAction:@selector(redeploy:)];
+        NSCAssert(redeployIndex >= 0, @"the input source menu exposes redeploy");
+        NSMenuItem *redeployItem = [menu itemAtIndex:redeployIndex];
         TestClient *first = [TestClient new];
         TestClient *second = [TestClient new];
         AxrimeClientSession *one = [AxrimeClientSession new];
@@ -412,8 +474,9 @@ int main(int argc, const char *argv[]) {
         if (argc == 3) {
             checkLearning(two, second, @(argv[2]));
             checkPersonalPhrase(two, second, @(argv[2]));
+            checkDictionaryReload(two, second, @(argv[2]), controller, redeployItem);
         }
         [two deactivate];
-        puts("macOS session, candidate panel, shortcuts, focus, click, Shift, input learning and personal phrases passed");
+        puts("macOS session, candidate panel, shortcuts, focus, click, Shift, learning and dictionary reload passed");
     }
 }

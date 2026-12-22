@@ -2,29 +2,21 @@
 
 #![cfg(target_os = "macos")]
 
+mod dictionary;
 mod panel;
 
-use std::os::unix::fs::MetadataExt;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::{fs, io};
 
-use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, Settings, SettingsStore};
-use axrime_core::{Engine, KeyEvent, KeyOutcome, LearnedFrequencies, PinyinDictionary, Session};
+use axrime_config::{Appearance, Settings, SettingsStore};
+use axrime_core::{KeyEvent, KeyOutcome, LearnedFrequencies, PinyinDictionary, Session};
+use dictionary::{DictionaryEngine, FileRevision};
 
-static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
+static ENGINE: OnceLock<Result<DictionaryEngine, String>> = OnceLock::new();
 static PERSONAL: Mutex<PersonalCache> = Mutex::new(PersonalCache {
     path: None,
     revision: None,
     dictionary: None,
 });
-
-#[derive(PartialEq, Eq)]
-struct FileRevision {
-    device: u64,
-    inode: u64,
-    modified: Option<std::time::SystemTime>,
-    len: u64,
-}
 
 struct PersonalCache {
     path: Option<std::path::PathBuf>,
@@ -40,14 +32,8 @@ impl PersonalCache {
             self.revision = None;
             self.dictionary = None;
         }
-        let revision = match fs::metadata(&path) {
-            Ok(metadata) => Some(FileRevision {
-                device: metadata.dev(),
-                inode: metadata.ino(),
-                modified: metadata.modified().ok(),
-                len: metadata.len(),
-            }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        let revision = match FileRevision::read(&path) {
+            Ok(revision) => revision,
             Err(error) => {
                 eprintln!("AxRime: {}: {error}", path.display());
                 return self.dictionary.clone();
@@ -82,24 +68,9 @@ fn learning_for(
         .then(|| Arc::new(store.learned_frequencies().unwrap_or_default()))
 }
 
-fn load_dictionary(settings: Option<&SettingsStore>) -> Result<PinyinDictionary, String> {
-    if let Some(settings) = settings {
-        let path = settings.pinyin_dictionary_path();
-        match fs::read_to_string(&path) {
-            Ok(source) => match PinyinDictionary::parse(&source) {
-                Ok(dictionary) if !dictionary.is_empty() => return Ok(dictionary),
-                Ok(_) => eprintln!("AxRime: {}: dictionary has no entries", path.display()),
-                Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
-            },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
-        }
-    }
-    PinyinDictionary::bundled().map_err(|error| error.to_string())
-}
-
 struct InputSession {
     session: Session,
+    engine: &'static DictionaryEngine,
     settings: Option<SettingsStore>,
     appearance: Appearance,
     commit: String,
@@ -124,14 +95,12 @@ impl Text {
 extern "C" fn axrime_session_new() -> *mut InputSession {
     let settings = SettingsStore::for_user().ok();
     let engine = ENGINE.get_or_init(|| {
-        let dictionary = load_dictionary(settings.as_ref())?;
-        Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT)
-            .map(Engine::with_mixed_input)
-            .map_err(|error| error.to_string())
+        DictionaryEngine::new(settings.as_ref().map(SettingsStore::pinyin_dictionary_path))
     });
     match engine {
         Ok(engine) => Box::into_raw(Box::new(InputSession {
-            session: engine.new_session(),
+            session: engine.current().new_session(),
+            engine,
             settings,
             appearance: Appearance::default(),
             commit: String::new(),
@@ -140,6 +109,13 @@ extern "C" fn axrime_session_new() -> *mut InputSession {
             eprintln!("AxRime: {error}");
             std::ptr::null_mut()
         }
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_redeploy() {
+    if let Some(Ok(engine)) = ENGINE.get() {
+        engine.redeploy();
     }
 }
 
@@ -182,6 +158,9 @@ fn process_key(session: &mut InputSession, key: KeyEvent) -> bool {
         session.session.view().preedit.is_empty() && matches!(key, KeyEvent::Char('a'..='z'));
     let current = first_key.then(|| settings?.read().ok()).flatten();
     if first_key {
+        session
+            .session
+            .set_dictionary_from(&session.engine.current());
         session
             .session
             .set_personal_dictionary(settings.and_then(personal_dictionary));

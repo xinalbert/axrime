@@ -5,7 +5,8 @@ use crate::menu::Menu;
 use crate::punctuation::{Punctuation, Quotes};
 use crate::translator::{emoji, mixed, script, shortcut, table, utility::Mode};
 use crate::{
-    Candidate, CandidatePage, KeyEvent, KeyOutcome, LearnedFrequencies, MatchKind, PinyinDictionary,
+    Candidate, CandidatePage, Engine, KeyEvent, KeyOutcome, LearnedFrequencies, MatchKind,
+    PinyinDictionary,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -84,6 +85,13 @@ impl Session {
     /// Replace the personal dictionary for subsequent lookups without changing the visible menu.
     pub fn set_personal_dictionary(&mut self, dictionary: Option<Arc<PinyinDictionary>>) {
         self.personal = dictionary;
+    }
+
+    /// Switch the system dictionary between compositions, preserving session settings and state.
+    pub fn set_dictionary_from(&mut self, engine: &Engine) {
+        if self.input.is_empty() {
+            self.dictionary = Arc::clone(&engine.dictionary);
+        }
     }
 
     /// The selected dictionary candidate to check for user records. Generated candidates

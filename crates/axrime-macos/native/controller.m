@@ -589,7 +589,12 @@ static BOOL englishMode;
     NSString *title = NSLocalizedString(@"Open AxRime Settings…", nil);
     NSMenu *menu = [[NSMenu alloc] initWithTitle:title];
     [menu addItemWithTitle:title action:@selector(showPreferences:) keyEquivalent:@""];
+    [menu addItemWithTitle:NSLocalizedString(@"Redeploy", nil) action:@selector(redeploy:) keyEquivalent:@""];
     return menu;
+}
+
+- (void)redeploy:(__unused id)sender {
+    axrime_redeploy();
 }
 
 - (void)showPreferences:(__unused id)sender {

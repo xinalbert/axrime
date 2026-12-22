@@ -22,6 +22,7 @@ typedef struct {
 // Sessions are used exclusively on the AppKit main thread. Strings returned by
 // the session stay valid until the next mutation or until the session is freed.
 AxrimeSession *axrime_session_new(void);
+void axrime_redeploy(void);
 void axrime_session_free(AxrimeSession *session);
 bool axrime_session_key(AxrimeSession *session, uint32_t scalar);
 void axrime_session_delete_candidate(AxrimeSession *session);

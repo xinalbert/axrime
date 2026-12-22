@@ -22,7 +22,7 @@ impl fmt::Display for InvalidPageSize {
 impl std::error::Error for InvalidPageSize {}
 
 pub struct Engine {
-    dictionary: Arc<EngineDictionary>,
+    pub(crate) dictionary: Arc<EngineDictionary>,
     personal: Option<Arc<PinyinDictionary>>,
     mixed_input: bool,
     page_size: usize,
