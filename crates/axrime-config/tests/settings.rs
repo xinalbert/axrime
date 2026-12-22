@@ -1,6 +1,6 @@
 use std::fs;
 
-use axrime_config::{Error, Settings, SettingsStore};
+use axrime_config::{Appearance, CandidateLayout, Error, Settings, SettingsStore, Theme};
 
 #[test]
 fn loads_defaults_and_edits_only_the_managed_yaml_field() {
@@ -83,4 +83,56 @@ fn exports_the_integer_control_bounds_and_default() {
     assert_eq!(field["default"], 5);
     assert_eq!(field["minimum"].as_f64(), Some(1.0));
     assert_eq!(field["maximum"].as_f64(), Some(9.0));
+}
+
+#[test]
+fn saves_and_resets_appearance_without_discarding_unmanaged_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.yaml");
+    let store = SettingsStore::new(path.clone());
+    fs::write(
+        &path,
+        "input: {candidate_count: 5} # Keep\nappearance:\n  extra: true # Keep\nplugin: other\n",
+    )
+    .unwrap();
+    let defaults = Appearance::default();
+    assert_eq!(store.read().unwrap().appearance, defaults);
+    let custom = Appearance {
+        theme: Theme::Dark,
+        layout: CandidateLayout::Horizontal,
+        background: Some("#112233".to_owned().try_into().unwrap()),
+        highlight: Some("#22CCFF".to_owned().try_into().unwrap()),
+    };
+    let saved = store.update(3, Some(5), Some((custom, defaults))).unwrap();
+    assert_eq!(saved.input.candidate_count, 3);
+    assert_eq!(saved.appearance, custom);
+    assert_eq!(store.read().unwrap(), saved);
+    let source = fs::read_to_string(&path).unwrap();
+    for line in ["# Keep", "extra: true # Keep", "plugin: other"] {
+        assert!(source.contains(line), "{source}");
+    }
+    assert!(matches!(
+        store.update(2, Some(3), Some((defaults, defaults))),
+        Err(Error::AppearanceConflict)
+    ));
+    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    assert_eq!(
+        store
+            .update(3, Some(3), Some((defaults, custom)))
+            .unwrap()
+            .appearance,
+        defaults
+    );
+    assert_eq!(store.read().unwrap().appearance, defaults);
+}
+
+#[test]
+fn rejects_non_hex_colors() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.yaml");
+    let store = SettingsStore::new(path.clone());
+    for color in ["#12", "#12eeff88", "#12😺", "orange"] {
+        fs::write(&path, format!("appearance: {{background: '{color}'}}\n")).unwrap();
+        assert!(matches!(store.read(), Err(Error::Yaml(_))), "{color}");
+    }
 }

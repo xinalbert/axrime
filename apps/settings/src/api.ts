@@ -1,6 +1,14 @@
+export interface Appearance {
+  theme: 'system' | 'light' | 'dark';
+  layout: 'vertical' | 'horizontal';
+  background: string | null;
+  highlight: string | null;
+}
+
 export interface Settings {
   version: number;
   input: { candidate_count: number };
+  appearance: Appearance;
 }
 
 export interface SettingsSnapshot {
@@ -27,12 +35,18 @@ export interface IntegerField {
   defaultValue: number;
 }
 
+interface ConfigUpdate {
+  candidateCount: number;
+  expectedCount: number;
+  appearance: { value: Appearance; expected: Appearance };
+}
+
 const token = new URLSearchParams(window.location.hash.slice(1)).get('token');
 
 async function request(
   path: string,
   method: 'GET' | 'PUT' | 'POST' = 'GET',
-  update?: { candidateCount: number; expectedCount: number },
+  update?: ConfigUpdate,
 ): Promise<Response> {
   const headers = new Headers();
   if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -74,8 +88,8 @@ export async function getConfig(): Promise<SettingsSnapshot> {
   return (await request('/api/config')).json();
 }
 
-export async function updateConfig(candidateCount: number, expectedCount: number): Promise<Settings> {
-  return (await request('/api/config', 'PUT', { candidateCount, expectedCount })).json();
+export async function updateConfig(update: ConfigUpdate): Promise<Settings> {
+  return (await request('/api/config', 'PUT', update)).json();
 }
 
 export async function noteActivity(): Promise<void> {

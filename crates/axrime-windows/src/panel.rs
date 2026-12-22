@@ -3,6 +3,7 @@ use std::mem::size_of;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+use axrime_config::Appearance;
 use axrime_core::{CandidatePage, KeyEvent};
 use axrime_egui::SoftwarePanel;
 use windows::Win32::Foundation::{
@@ -73,11 +74,11 @@ impl Panel {
         Some(Self { window, content })
     }
 
-    pub fn show(&self, page: CandidatePage<'_>, anchor: Anchor) {
+    pub fn show(&self, page: CandidatePage<'_>, anchor: Anchor, appearance: Appearance) {
         let [width, height] = {
             let scale = unsafe { GetDpiForWindow(anchor.owner) }.max(96) as f32 / 96.0;
             let mut render = self.content.render.borrow_mut();
-            render.draw(page, scale, false);
+            render.draw(page, scale, appearance, false);
             render.frame().0.map(|size| size as i32)
         };
         let (x, y) = position(anchor.rect, width, height);

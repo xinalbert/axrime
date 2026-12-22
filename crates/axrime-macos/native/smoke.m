@@ -49,7 +49,7 @@ static NSWindow *visibleCandidatePanel(void) {
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        NSCAssert(argc == 2, @"pass the path to the bundled input source icon");
+        NSCAssert(argc == 2 || argc == 3, @"pass the icon path and optional temporary test config path");
         NSImage *icon = [[NSImage alloc] initWithContentsOfFile:@(argv[1])];
         NSCAssert(NSEqualSizes(icon.size, NSMakeSize(16, 16)),
                   @"the input source icon must fit a standard menu row");
@@ -69,9 +69,18 @@ int main(int argc, const char *argv[]) {
         type(one, @"nihao");
         NSCAssert([first.marked isEqualToString:@"nihao"], @"show pinyin as marked text");
         NSCAssert(visibleCandidatePanel(), @"draw and show the egui panel over Metal");
+        const CGFloat verticalHeight = NSHeight(visibleCandidatePanel().frame);
+        if (argc == 3) {
+            NSString *horizontal = @"version: 1\ninput: {candidate_count: 2}\n"
+                                    @"appearance: {theme: dark, layout: horizontal, background: '#182018', highlight: '#ccddbb'}\n";
+            const BOOL saved = [horizontal writeToFile:@(argv[2]) atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+            NSCAssert(saved, @"write the temporary candidate appearance config");
+        }
         NSCAssert(!key(one, @"a", NSEventModifierFlagCommand), @"pass through Command-A");
         NSCAssert(!key(one, @"=", NSEventModifierFlagCommand), @"pass through Command-Equals");
         NSCAssert(key(one, @"=", 0) && key(one, @"-", 0), @"page down and back with = and -");
+        NSCAssert(NSHeight(visibleCandidatePanel().frame) == verticalHeight,
+                  @"paging keeps the appearance in use when composition began");
         NSCAssert([first.marked isEqualToString:@"nihao"], @"paging preserves marked text");
         NSCAssert(key(one, @" ", 0), @"commit the selected candidate");
         NSCAssert([first.committed isEqualToString:@"你好"] && first.marked.length == 0,
@@ -86,6 +95,9 @@ int main(int argc, const char *argv[]) {
         NSCAssert([second.marked isEqualToString:@"hao"], @"use a separate input session");
         NSWindow *panel = visibleCandidatePanel();
         NSCAssert(panel, @"show candidates for the second client");
+        if (argc == 3) {
+            NSCAssert(NSHeight(panel.frame) < verticalHeight, @"read horizontal layout for new composition");
+        }
         NSEvent *click = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
             location:NSMakePoint(20, NSHeight(panel.contentView.bounds) - 20)
             modifierFlags:0 timestamp:0 windowNumber:panel.windowNumber context:nil

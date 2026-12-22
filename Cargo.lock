@@ -95,6 +95,7 @@ name = "axrime-egui"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "axrime-config",
  "axrime-core",
  "egui",
  "egui_software_backend",

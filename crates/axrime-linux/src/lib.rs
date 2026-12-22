@@ -3,13 +3,14 @@
 use std::ffi::{CStr, c_char};
 use std::sync::OnceLock;
 
-use axrime_config::{DEFAULT_CANDIDATE_COUNT, SettingsStore};
+use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsStore};
 use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session};
 use axrime_egui::SoftwarePanel;
 
 struct Input {
     session: Session,
     settings: Option<SettingsStore>,
+    appearance: Appearance,
     commit: String,
 }
 
@@ -48,6 +49,7 @@ extern "C" fn axrime_linux_session_new() -> *mut Input {
     Box::into_raw(Box::new(Input {
         session: engine.new_session(),
         settings: SettingsStore::for_user().ok(),
+        appearance: Appearance::default(),
         commit: String::new(),
     }))
 }
@@ -61,10 +63,9 @@ unsafe extern "C" fn axrime_linux_session_free(input: *mut Input) {
 fn process(input: &mut Input, key: KeyEvent) -> bool {
     input.commit.clear();
     match input.session.process_key_with_page_size(key, || {
-        input
-            .settings
-            .as_ref()
-            .and_then(SettingsStore::candidate_count)
+        let settings = input.settings.as_ref()?.read().ok()?;
+        input.appearance = settings.appearance;
+        Some(settings.input.candidate_count)
     }) {
         KeyOutcome::Unhandled => false,
         KeyOutcome::Handled => true,
@@ -149,7 +150,7 @@ unsafe extern "C" fn axrime_linux_panel_free(panel: *mut SoftwarePanel) {
 #[unsafe(no_mangle)]
 extern "C" fn axrime_linux_panel_draw(panel: &mut SoftwarePanel, input: &Input) -> Frame {
     if let Some(page) = input.session.view().page {
-        panel.draw(page, 1.0, false);
+        panel.draw(page, 1.0, input.appearance, false);
     }
     let ([width, height], pixels) = panel.frame();
     Frame {

@@ -69,7 +69,7 @@ impl Panel {
         let Some(page) = session.session.view().page else {
             return Ok(());
         };
-        let size = Vec2::new(axrime_egui::WIDTH, axrime_egui::height(page));
+        let size = axrime_egui::size(page, session.appearance.layout);
         let width = (size.x * scale).round() as u32;
         let height = (size.y * scale).round() as u32;
         if self.config.width != width || self.config.height != height {
@@ -93,13 +93,15 @@ impl Panel {
             .entry(ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(scale);
-        self.context.set_visuals(if dark {
-            egui::Visuals::dark()
-        } else {
-            egui::Visuals::light()
-        });
+        self.context
+            .set_visuals(if session.appearance.theme.is_dark(dark) {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            });
         let output = self.context.run(input, |context| {
-            self.regions = axrime_egui::candidates(context, page, &self.locale, dark);
+            self.regions =
+                axrime_egui::candidates(context, page, &self.locale, session.appearance, dark);
         });
         let primitives = self
             .context
@@ -173,9 +175,21 @@ unsafe extern "C" fn axrime_panel_free(panel: *mut Panel) {
     }
 }
 
+#[repr(C)]
+struct PanelSize {
+    width: f32,
+    height: f32,
+}
+
 #[unsafe(no_mangle)]
-extern "C" fn axrime_panel_width() -> f32 {
-    axrime_egui::WIDTH
+extern "C" fn axrime_session_panel_size(session: &InputSession) -> PanelSize {
+    let size = session.session.view().page.map_or(Vec2::ZERO, |page| {
+        axrime_egui::size(page, session.appearance.layout)
+    });
+    PanelSize {
+        width: size.x,
+        height: size.y,
+    }
 }
 
 #[unsafe(no_mangle)]

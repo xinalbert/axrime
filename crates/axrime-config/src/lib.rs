@@ -23,6 +23,7 @@ pub struct Settings {
     #[schemars(range(min = VERSION, max = VERSION))]
     version: u32,
     pub input: Input,
+    pub appearance: Appearance,
 }
 
 impl Default for Settings {
@@ -30,6 +31,7 @@ impl Default for Settings {
         Self {
             version: VERSION,
             input: Input::default(),
+            appearance: Appearance::default(),
         }
     }
 }
@@ -68,6 +70,76 @@ impl Default for Input {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Appearance {
+    pub theme: Theme,
+    pub layout: CandidateLayout,
+    pub background: Option<HexColor>,
+    pub highlight: Option<HexColor>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub fn is_dark(self, system_dark: bool) -> bool {
+        match self {
+            Self::System => system_dark,
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateLayout {
+    #[default]
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, Serialize, PartialEq, Eq)]
+#[serde(try_from = "String", into = "String")]
+#[schemars(with = "String")]
+pub struct HexColor([u8; 3]);
+
+impl HexColor {
+    pub fn rgb(self) -> [u8; 3] {
+        self.0
+    }
+}
+
+impl TryFrom<String> for HexColor {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.len() != 7
+            || !value.starts_with('#')
+            || !value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("expected a color in #RRGGBB format");
+        }
+        let rgb = u32::from_str_radix(&value[1..], 16).map_err(|_| "invalid hex color")?;
+        let [_, red, green, blue] = rgb.to_be_bytes();
+        Ok(Self([red, green, blue]))
+    }
+}
+
+impl From<HexColor> for String {
+    fn from(color: HexColor) -> Self {
+        let [r, g, b] = color.rgb();
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("could not locate the user configuration directory")]
@@ -84,7 +156,9 @@ pub enum Error {
     CandidateCount(usize),
     #[error("candidate count changed to {0}; reload the settings before saving")]
     Conflict(usize),
-    #[error("could not update input.candidate_count without rewriting other YAML content")]
+    #[error("candidate appearance changed; reload the settings before saving")]
+    AppearanceConflict,
+    #[error("could not update the settings without rewriting other YAML content")]
     Edit,
 }
 
@@ -137,6 +211,16 @@ impl SettingsStore {
         count: usize,
         expected: Option<usize>,
     ) -> Result<Settings, Error> {
+        self.update(count, expected, None)
+    }
+
+    /// Update candidate settings atomically, checking the values loaded by the settings page.
+    pub fn update(
+        &self,
+        count: usize,
+        expected_count: Option<usize>,
+        appearance: Option<(Appearance, Appearance)>,
+    ) -> Result<Settings, Error> {
         validate_candidate_count(count)?;
         let parent = self
             .path
@@ -156,20 +240,26 @@ impl SettingsStore {
         fs2::FileExt::lock_exclusive(&lock).map_err(|source| self.io_error(source))?;
 
         let source = self.read_source()?;
-        let mut settings = source
+        let current = source
             .as_deref()
             .map_or_else(|| Ok(Settings::default()), Settings::parse)?;
-        let current = settings.input.candidate_count;
-        if expected.is_some_and(|expected| expected != current) {
-            return Err(Error::Conflict(current));
+        if expected_count.is_some_and(|expected| expected != current.input.candidate_count) {
+            return Err(Error::Conflict(current.input.candidate_count));
         }
-        if source.is_some() && count == current {
-            return Ok(settings);
+        let mut settings = current;
+        settings.input.candidate_count = count;
+        if let Some((value, expected)) = appearance {
+            if expected != current.appearance {
+                return Err(Error::AppearanceConflict);
+            }
+            settings.appearance = value;
+        }
+        if source.is_some() && settings == current {
+            return Ok(current);
         }
 
-        settings.input.candidate_count = count;
         let updated = match source {
-            Some(source) => edit_yaml(&source, settings)?,
+            Some(source) => edit_yaml(&source, current, settings)?,
             None => settings.to_yaml()?,
         };
         let mut pending =
@@ -206,22 +296,26 @@ impl SettingsStore {
     }
 }
 
-fn edit_yaml(source: &str, settings: Settings) -> Result<String, Error> {
-    let count = settings.input.candidate_count;
+fn edit_yaml(source: &str, current: Settings, settings: Settings) -> Result<String, Error> {
     let yaml: YamlFile = source.parse().map_err(|_| Error::Edit)?;
     let mut expected: Value = serde_yaml_ng::from_str(source)?;
     let updated = if let Some(root) = yaml.document().and_then(|doc| doc.as_mapping()) {
-        let input = match root.get("input") {
-            Some(node) => node.as_mapping().cloned().ok_or(Error::Edit)?,
-            None => {
-                let input = Mapping::new();
-                input.set("candidate_count", count as i64);
-                root.set("input", input);
-                root.get_mapping("input").ok_or(Error::Edit)?
+        if settings.input != current.input {
+            let count = settings.input.candidate_count;
+            section(&root, "input")?.set("candidate_count", count as i64);
+            expected["input"]["candidate_count"] = serde_yaml_ng::to_value(count)?;
+        }
+        if settings.appearance != current.appearance {
+            let old = serde_yaml_ng::to_value(current.appearance)?;
+            let new = serde_yaml_ng::to_value(settings.appearance)?;
+            let appearance = section(&root, "appearance")?;
+            for key in ["theme", "layout", "background", "highlight"] {
+                if new[key] != old[key] {
+                    appearance.set(key, new[key].as_str());
+                    expected["appearance"][key] = new[key].clone();
+                }
             }
-        };
-        input.set("candidate_count", count as i64);
-        expected["input"]["candidate_count"] = serde_yaml_ng::to_value(count)?;
+        }
         yaml.to_string()
     } else if source.lines().all(|line| {
         let line = line.trim();
@@ -245,4 +339,11 @@ fn edit_yaml(source: &str, settings: Settings) -> Result<String, Error> {
         return Err(Error::Edit);
     }
     Ok(updated)
+}
+
+fn section(root: &Mapping, key: &str) -> Result<Mapping, Error> {
+    if root.get(key).is_none() {
+        root.set(key, Mapping::new());
+    }
+    root.get_mapping(key).ok_or(Error::Edit)
 }

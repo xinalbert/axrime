@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watchEffect } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue';
 import { describeError, finishSettings, getCandidateField, getConfig, noteActivity, updateConfig } from './api';
-import type { IntegerField, SettingsSnapshot } from './api';
+import type { Appearance, IntegerField, SettingsSnapshot } from './api';
+import AppearancePreview from './AppearancePreview.vue';
 import { preferredLocale, translate, type Locale } from './i18n';
 
 const locale = ref<Locale>(preferredLocale());
@@ -14,12 +15,29 @@ watchEffect(() => {
 const snapshot = ref<SettingsSnapshot>();
 const field = ref<IntegerField>();
 const draft = ref<number | string>('');
+const defaultAppearance: Appearance = { theme: 'system', layout: 'vertical', background: null, highlight: null };
+const appearance = ref<Appearance>({ ...defaultAppearance });
+const colorFields = ['background', 'highlight'] as const;
+const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
+const systemDark = ref(colorScheme.matches);
+const dark = computed(() => appearance.value.theme === 'dark' || (appearance.value.theme === 'system' && systemDark.value));
+const themeColors = computed(() => dark.value
+  ? { background: '#1c1e23', highlight: '#27354e' }
+  : { background: '#fcfcfe', highlight: '#e6efff' });
 const action = ref<'load' | 'save' | 'finish'>();
 const feedback = ref<{ message: string; detail?: string }>();
 const conflict = ref(false);
 const finished = ref(false);
 let lastActivity = -Infinity;
-const dirty = computed(() => !!snapshot.value && draft.value !== snapshot.value.config.input.candidate_count);
+function sameAppearance(left: Appearance, right: Appearance) {
+  return left.theme === right.theme && left.layout === right.layout
+    && left.background === right.background && left.highlight === right.highlight;
+}
+const dirty = computed(() => {
+  const saved = snapshot.value?.config;
+  return !!saved && (draft.value !== saved.input.candidate_count || !sameAppearance(appearance.value, saved.appearance));
+});
+const isDefault = computed(() => draft.value === field.value?.defaultValue && sameAppearance(appearance.value, defaultAppearance));
 const valid = computed(() => {
   const value = draft.value;
   const limits = field.value;
@@ -34,6 +52,7 @@ async function load(reload = false) {
     snapshot.value = loaded;
     field.value = limits;
     draft.value = loaded.config.input.candidate_count;
+    appearance.value = { ...loaded.config.appearance };
     conflict.value = false;
     if (reload) feedback.value = { message: 'reloaded' };
   } catch (error) {
@@ -51,8 +70,13 @@ async function save() {
   action.value = 'save';
   feedback.value = undefined;
   try {
-    loaded.config = await updateConfig(count, loaded.config.input.candidate_count);
+    loaded.config = await updateConfig({
+      candidateCount: count,
+      expectedCount: loaded.config.input.candidate_count,
+      appearance: { value: appearance.value, expected: loaded.config.appearance },
+    });
     draft.value = loaded.config.input.candidate_count;
+    appearance.value = { ...loaded.config.appearance };
     feedback.value = { message: 'saved' };
     return true;
   } catch (error) {
@@ -63,6 +87,16 @@ async function save() {
   } finally {
     action.value = undefined;
   }
+}
+
+function restoreDefaults() {
+  if (!field.value) return;
+  draft.value = field.value.defaultValue;
+  appearance.value = { ...defaultAppearance };
+}
+
+function setColor(color: typeof colorFields[number], event: Event) {
+  appearance.value[color] = (event.target as HTMLInputElement).value;
 }
 
 async function finish() {
@@ -89,7 +123,15 @@ function activity(event: Event) {
   });
 }
 
-onMounted(() => load());
+function updateSystemTheme(event: MediaQueryListEvent) {
+  systemDark.value = event.matches;
+}
+
+onMounted(() => {
+  colorScheme.addEventListener('change', updateSystemTheme);
+  void load();
+});
+onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
 </script>
 
 <template>
@@ -125,6 +167,51 @@ onMounted(() => load());
         </div>
       </section>
 
+      <section class="appearance" aria-labelledby="appearance-heading">
+        <h2 id="appearance-heading">{{ t('appearance-heading') }}</h2>
+        <div class="setting">
+          <label for="candidate-theme">{{ t('candidate-theme') }}</label>
+          <select id="candidate-theme" v-model="appearance.theme" :disabled="!!action">
+            <option value="system">{{ t('theme-system') }}</option>
+            <option value="light">{{ t('theme-light') }}</option>
+            <option value="dark">{{ t('theme-dark') }}</option>
+          </select>
+        </div>
+        <div class="setting">
+          <label for="candidate-layout">{{ t('candidate-layout') }}</label>
+          <select id="candidate-layout" v-model="appearance.layout" :disabled="!!action">
+            <option value="vertical">{{ t('layout-vertical') }}</option>
+            <option value="horizontal">{{ t('layout-horizontal') }}</option>
+          </select>
+        </div>
+        <div v-for="color in colorFields" :key="color" class="setting">
+          <label :for="`candidate-${color}`">{{ t(`candidate-${color}`) }}</label>
+          <div class="color-controls">
+            <input
+              :id="`candidate-${color}`"
+              type="color"
+              :value="appearance[color] ?? themeColors[color]"
+              :disabled="!!action"
+              @input="setColor(color, $event)"
+            />
+            <button type="button" :disabled="!!action || appearance[color] === null" @click="appearance[color] = null">
+              {{ t('theme-default') }}
+            </button>
+          </div>
+        </div>
+        <div class="preview">
+          <h3>{{ t('appearance-preview') }}</h3>
+          <AppearancePreview
+            :appearance="appearance"
+            :dark="dark"
+            :count="typeof draft === 'number' && valid ? draft : snapshot.config.input.candidate_count"
+            :background="appearance.background ?? themeColors.background"
+            :highlight="appearance.highlight ?? themeColors.highlight"
+            :page-label="t('preview-page', { number: 1 })"
+          />
+        </div>
+      </section>
+
       <section aria-labelledby="file-heading">
         <div class="file">
           <div>
@@ -136,7 +223,7 @@ onMounted(() => load());
       </section>
 
       <div class="actions">
-        <button type="button" :disabled="!!action || draft === field.defaultValue" @click="draft = field.defaultValue">
+        <button type="button" :disabled="!!action || isDefault" @click="restoreDefaults">
           {{ t('restore-default') }}
         </button>
         <button type="submit" :disabled="!!action || !dirty || !valid || conflict">

@@ -15,6 +15,8 @@
 
 点击网页里的 **完成** 会结束服务。有待保存的有效更改时，按钮显示 **保存并完成**。如果关闭标签页或停止操作，服务在最后一次交互后约 10 分钟退出。每个会话仅绑定 `127.0.0.1` 上的临时端口，配置 API 使用会话令牌，写入和结束操作还需要来自页面的同源地址。
 
+在 **候选窗外观** 中选择主题、横排或竖排，也可以单独指定背景色和选中项颜色。浏览器里的实时预览会随每页候选数和外观选项更新。保存后，AxRime 在下一次预编辑开始时读取新设置。macOS 支持跟随系统外观，Windows 和 Linux X11 的 AxRime 候选窗可以手动选择浅色或深色。由 GNOME Shell 或 Fcitx 5 Wayland 绘制的候选窗使用各自的外观设置。
+
 开发时可从仓库根目录构建页面。构建依赖 Node.js 22.12 或更高版本，已有 `dist` 时可跳过构建。
 
 ```sh
@@ -47,6 +49,11 @@ cargo run --locked -q -p axrime-cli -- settings serve
 version: 1
 input:
   candidate_count: 5
+appearance:
+  theme: system
+  layout: vertical
+  background: null
+  highlight: null
 ```
 
 ```sh
@@ -56,7 +63,7 @@ cargo run -q -p axrime-cli -- config validate
 cargo run -q -p axrime-cli -- config schema
 ```
 
-候选页大小支持 1 至 9。设置页从 Rust 生成的 JSON Schema 读取边界和默认值。保存时 Rust 重新校验，锁定配置写入并通过同目录临时文件替换 YAML。保存单个字段时保留无关配置和注释。如果文件的候选数在设置页打开后被改动，先重新读取，接着再编辑并保存。
+候选页大小支持 1 至 9。设置页从 Rust 生成的 JSON Schema 读取候选数的边界和默认值。自定义颜色使用 `"#RRGGBB"`，`null` 使用当前主题的颜色。保存时 Rust 重新校验，锁定配置写入并通过同目录临时文件替换 YAML。未编辑的配置项和注释保留。如果文件中的候选设置在设置页打开后被改动，先重新读取，接着再编辑并保存。
 
 输入适配器在下一段预编辑的第一个字母到来时读取配置。正在显示的候选页保留原来的数字键映射。配置格式有误时，会话继续使用最后一次有效的页大小。CLI 输入回放传入 `--page-size` 时，以该参数为准。
 

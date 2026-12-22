@@ -6,7 +6,7 @@ mod panel;
 
 use std::sync::OnceLock;
 
-use axrime_config::{DEFAULT_CANDIDATE_COUNT, SettingsStore};
+use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsStore};
 use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session};
 
 static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
@@ -14,6 +14,7 @@ static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
 struct InputSession {
     session: Session,
     settings: Option<SettingsStore>,
+    appearance: Appearance,
     commit: String,
 }
 
@@ -45,6 +46,7 @@ extern "C" fn axrime_session_new() -> *mut InputSession {
         Ok(engine) => Box::into_raw(Box::new(InputSession {
             session: engine.new_session(),
             settings: SettingsStore::for_user().ok(),
+            appearance: Appearance::default(),
             commit: String::new(),
         })),
         Err(error) => {
@@ -79,10 +81,9 @@ extern "C" fn axrime_session_key(session: &mut InputSession, scalar: u32) -> boo
         _ => KeyEvent::Char(ch),
     };
     match session.session.process_key_with_page_size(key, || {
-        session
-            .settings
-            .as_ref()
-            .and_then(SettingsStore::candidate_count)
+        let settings = session.settings.as_ref()?.read().ok()?;
+        session.appearance = settings.appearance;
+        Some(settings.input.candidate_count)
     }) {
         KeyOutcome::Unhandled => false,
         KeyOutcome::Handled => true,
@@ -104,6 +105,6 @@ extern "C" fn axrime_session_commit(session: &InputSession) -> Text {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn axrime_session_panel_height(session: &InputSession) -> f32 {
-    session.session.view().page.map_or(0.0, axrime_egui::height)
+extern "C" fn axrime_session_has_candidates(session: &InputSession) -> bool {
+    session.session.view().page.is_some()
 }

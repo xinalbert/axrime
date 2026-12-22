@@ -50,6 +50,34 @@ h1 { margin: 0; font-size: clamp(1.45rem, 4vw, 2rem); }
 h2 { margin: 0 0 0.65rem; font-size: 1.1rem; }
 p { margin: 0.35rem 0 0; }
 label { font-weight: 600; }
+
+.appearance .setting + .setting {
+  margin-top: 0.75rem;
+}
+
+.color-controls {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.color-controls input {
+  width: 3.15rem;
+  padding: 0.25rem;
+  cursor: pointer;
+}
+
+.preview {
+  margin-top: 1.25rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+
+.preview h3 {
+  margin: 0 0 0.65rem;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
 section {
   margin-bottom: 1rem;
   padding: 1.25rem;

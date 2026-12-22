@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axrime_config::{Error as ConfigError, Settings, SettingsStore};
+use axrime_config::{Appearance, Error as ConfigError, Settings, SettingsStore};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -200,6 +200,13 @@ struct SettingsSnapshot {
 struct Update {
     candidate_count: usize,
     expected_count: usize,
+    appearance: Option<AppearanceUpdate>,
+}
+
+#[derive(Deserialize)]
+struct AppearanceUpdate {
+    value: Appearance,
+    expected: Appearance,
 }
 
 async fn get_schema() -> Json<Value> {
@@ -221,9 +228,13 @@ async fn update_config(
     Json(update): Json<Update>,
 ) -> Result<Json<Settings>, ApiError> {
     config_io(move || {
-        state
-            .store
-            .set_candidate_count(update.candidate_count, Some(update.expected_count))
+        state.store.update(
+            update.candidate_count,
+            Some(update.expected_count),
+            update
+                .appearance
+                .map(|appearance| (appearance.value, appearance.expected)),
+        )
     })
     .await
 }
@@ -250,7 +261,9 @@ struct ApiError {
 impl From<ConfigError> for ApiError {
     fn from(error: ConfigError) -> Self {
         let (status, kind) = match error {
-            ConfigError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
+            ConfigError::Conflict(_) | ConfigError::AppearanceConflict => {
+                (StatusCode::CONFLICT, "conflict")
+            }
             ConfigError::CandidateCount(_) => (StatusCode::UNPROCESSABLE_ENTITY, "candidate_count"),
             _ => (StatusCode::INTERNAL_SERVER_ERROR, "config"),
         };

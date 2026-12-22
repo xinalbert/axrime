@@ -2,8 +2,11 @@
 
 #![forbid(unsafe_code)]
 
+use axrime_config::{Appearance, CandidateLayout, HexColor};
 use axrime_core::CandidatePage;
-use egui::{Align2, Color32, Context, FontId, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use egui::{
+    Align2, Color32, Context, FontId, Pos2, Rect, Rgba, Stroke, StrokeKind, Vec2, pos2, vec2,
+};
 use fluent_bundle::FluentArgs;
 
 mod fonts;
@@ -20,6 +23,7 @@ const INSET: f32 = 6.0;
 const ROW_HEIGHT: f32 = 23.0;
 const ROW_GAP: f32 = 2.0;
 const FOOTER_HEIGHT: f32 = 28.0;
+const MAX_HORIZONTAL_WIDTH: f32 = 688.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelAction {
@@ -47,20 +51,22 @@ struct Palette {
     text: Color32,
     secondary: Color32,
     selected: Color32,
+    selected_text: Color32,
     accent: Color32,
     control: Color32,
     disabled: Color32,
 }
 
 impl Palette {
-    fn new(dark: bool) -> Self {
-        if dark {
+    fn new(appearance: Appearance, system_dark: bool) -> Self {
+        let mut colors = if appearance.theme.is_dark(system_dark) {
             Self {
                 background: Color32::from_rgb(28, 30, 35),
                 border: Color32::from_rgb(52, 55, 63),
                 text: Color32::from_rgb(239, 241, 247),
                 secondary: Color32::from_rgb(163, 171, 187),
                 selected: Color32::from_rgb(39, 53, 78),
+                selected_text: Color32::from_rgb(239, 241, 247),
                 accent: Color32::from_rgb(167, 198, 255),
                 control: Color32::from_rgb(41, 45, 54),
                 disabled: Color32::from_rgb(105, 112, 128),
@@ -72,22 +78,76 @@ impl Palette {
                 text: Color32::from_rgb(37, 42, 55),
                 secondary: Color32::from_rgb(88, 99, 120),
                 selected: Color32::from_rgb(230, 239, 255),
+                selected_text: Color32::from_rgb(37, 42, 55),
                 accent: Color32::from_rgb(35, 78, 155),
                 control: Color32::from_rgb(237, 240, 246),
                 disabled: Color32::from_rgb(151, 159, 174),
             }
+        };
+        if let Some(background) = appearance.background.map(color32) {
+            let foreground = contrasting_text(background);
+            colors.background = background;
+            colors.text = foreground;
+            colors.secondary = background.lerp_to_gamma(foreground, 0.78);
+            colors.border = background.lerp_to_gamma(foreground, 0.22);
+            colors.control = background.lerp_to_gamma(foreground, 0.12);
+            colors.disabled = background.lerp_to_gamma(foreground, 0.46);
         }
+        if let Some(highlight) = appearance.highlight.map(color32) {
+            colors.selected = highlight;
+            colors.selected_text = contrasting_text(highlight);
+            colors.accent = colors.selected_text;
+        }
+        colors
     }
 }
 
-pub fn height(page: CandidatePage<'_>) -> f32 {
+fn color32(color: HexColor) -> Color32 {
+    let [r, g, b] = color.rgb();
+    Color32::from_rgb(r, g, b)
+}
+
+fn contrasting_text(color: Color32) -> Color32 {
+    let color = Rgba::from(color);
+    let luminance = 0.2126 * color.r() + 0.7152 * color.g() + 0.0722 * color.b();
+    if luminance < 0.179 {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    }
+}
+
+fn cell_width(text: &str, count: usize) -> f32 {
+    let max = (MAX_HORIZONTAL_WIDTH - 2.0 * INSET - (count - 1) as f32 * ROW_GAP) / count as f32;
+    (36.0 + 15.0 * text.chars().take(8).count() as f32).clamp(51.0, max)
+}
+
+pub fn size(page: CandidatePage<'_>, layout: CandidateLayout) -> Vec2 {
     let count = page.candidates.len();
+    let gaps = count.saturating_sub(1) as f32 * ROW_GAP;
     let footer = if page.is_paginated() {
         FOOTER_HEIGHT
     } else {
         0.0
     };
-    2.0 * INSET + count as f32 * ROW_HEIGHT + count.saturating_sub(1) as f32 * ROW_GAP + footer
+    match layout {
+        CandidateLayout::Vertical => vec2(
+            WIDTH,
+            2.0 * INSET + count as f32 * ROW_HEIGHT + gaps + footer,
+        ),
+        CandidateLayout::Horizontal => {
+            let cells: f32 = page
+                .candidates
+                .iter()
+                .map(|candidate| cell_width(&candidate.text, count))
+                .sum();
+            let minimum = if page.is_paginated() { 152.0 } else { 0.0 };
+            vec2(
+                (2.0 * INSET + cells + gaps).max(minimum),
+                2.0 * INSET + ROW_HEIGHT + footer,
+            )
+        }
+    }
 }
 
 /// Draw a candidate page and return its clickable regions in screen points.
@@ -95,10 +155,11 @@ pub fn candidates(
     context: &Context,
     page: CandidatePage<'_>,
     locale: &Locale,
-    dark: bool,
+    appearance: Appearance,
+    system_dark: bool,
 ) -> Vec<(Rect, PanelAction)> {
     let mut regions = Vec::with_capacity(page.candidates.len() + 2);
-    let colors = Palette::new(dark);
+    let colors = Palette::new(appearance, system_dark);
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(colors.background))
         .show(context, |ui| {
@@ -111,15 +172,38 @@ pub fn candidates(
                 StrokeKind::Inside,
             );
             let content = bounds.shrink(INSET);
+            let mut left = content.left();
             for (index, candidate) in page.candidates.iter().enumerate() {
-                let top = content.top() + index as f32 * (ROW_HEIGHT + ROW_GAP);
-                let row = Rect::from_min_size(
-                    pos2(content.left(), top),
-                    vec2(content.width(), ROW_HEIGHT),
-                );
+                let row = match appearance.layout {
+                    CandidateLayout::Vertical => {
+                        let top = content.top() + index as f32 * (ROW_HEIGHT + ROW_GAP);
+                        Rect::from_min_size(
+                            pos2(content.left(), top),
+                            vec2(content.width(), ROW_HEIGHT),
+                        )
+                    }
+                    CandidateLayout::Horizontal => {
+                        let width = cell_width(&candidate.text, page.candidates.len());
+                        let cell =
+                            Rect::from_min_size(pos2(left, content.top()), vec2(width, ROW_HEIGHT));
+                        left += width + ROW_GAP;
+                        cell
+                    }
+                };
                 let selected = index == page.selected_index;
                 if selected {
                     painter.rect_filled(row, 6, colors.selected);
+                    if appearance.highlight.is_some() {
+                        painter.rect_stroke(
+                            row,
+                            6,
+                            Stroke::new(
+                                1.0_f32,
+                                colors.selected.lerp_to_gamma(colors.selected_text, 0.30),
+                            ),
+                            StrokeKind::Inside,
+                        );
+                    }
                 }
                 painter.text(
                     pos2(row.left() + 14.0, row.center().y),
@@ -132,18 +216,23 @@ pub fn candidates(
                         colors.secondary
                     },
                 );
-                let left = row.left() + 28.0;
+                let text_left = row.left() + 28.0;
+                let text_color = if selected {
+                    colors.selected_text
+                } else {
+                    colors.text
+                };
                 let mut label = egui::text::LayoutJob::simple_singleline(
                     candidate.text.as_ref().to_owned(),
                     FontId::proportional(15.0),
-                    colors.text,
+                    text_color,
                 );
-                label.wrap.max_width = row.right() - left - 8.0;
+                label.wrap.max_width = row.right() - text_left - 8.0;
                 label.wrap.max_rows = 1;
                 let galley = painter.layout_job(label);
                 if galley.mesh_bounds.is_positive() {
                     let top = row.center().y - galley.mesh_bounds.center().y;
-                    painter.galley(pos2(left, top), galley, colors.text);
+                    painter.galley(pos2(text_left, top), galley, text_color);
                 }
                 regions.push((row, PanelAction::Select(index)));
             }

@@ -10,6 +10,7 @@ software = ["dep:egui_software_backend"]
 
 [dependencies]
 ab_glyph = "0.2"
+axrime-config = { path = "../axrime-config" }
 axrime-core = { path = "../axrime-core" }
 egui = "0.33.3"
 egui_software_backend = { version = "0.0.2", default-features = false, features = ["std"], optional = true }

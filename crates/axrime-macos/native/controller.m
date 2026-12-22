@@ -37,7 +37,7 @@ static NSString *stringFromText(AxrimeText text) {
 }
 
 - (instancetype)init {
-    self = [super initWithContentRect:NSMakeRect(0, 0, axrime_panel_width(), 1)
+    self = [super initWithContentRect:NSMakeRect(0, 0, 1, 1)
                           styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                             backing:NSBackingStoreBuffered
                               defer:NO];
@@ -67,7 +67,8 @@ static NSString *stringFromText(AxrimeText text) {
 - (BOOL)showFor:(AxrimeClientSession *)owner
         session:(const AxrimeSession *)session
          anchor:(NSRect)anchor {
-    const CGFloat height = axrime_session_panel_height(session);
+    const AxrimePanelSize size = axrime_session_panel_size(session);
+    const CGFloat height = size.height;
     if (height == 0 || anchor.size.height <= 0) {
         [self hideFor:owner];
         return NO;
@@ -84,7 +85,7 @@ static NSString *stringFromText(AxrimeText text) {
         return NO;
     }
 
-    const CGFloat width = axrime_panel_width();
+    const CGFloat width = size.width;
     const NSRect visible = screen.visibleFrame;
     const CGFloat x = MAX(NSMinX(visible), MIN(NSMinX(anchor), NSMaxX(visible) - width));
     CGFloat y = NSMinY(anchor) - height - 4;
@@ -204,7 +205,7 @@ static AxrimeCandidatePanel *candidatePanel;
     NSString *preedit = stringFromText(axrime_session_preedit(_session));
     _hasMarkedText = preedit.length != 0;
     [client setMarkedText:preedit selectionRange:NSMakeRange(preedit.length, 0) replacementRange:replace];
-    if (axrime_session_panel_height(_session) == 0) {
+    if (!axrime_session_has_candidates(_session)) {
         [candidatePanel hideFor:self];
         return;
     }

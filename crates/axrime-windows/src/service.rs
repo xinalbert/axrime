@@ -4,7 +4,7 @@ use std::ptr;
 use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
 
-use axrime_config::{DEFAULT_CANDIDATE_COUNT, SettingsStore};
+use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsStore};
 use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session};
 use windows::Win32::Foundation::{E_NOINTERFACE, E_POINTER, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -38,6 +38,7 @@ struct State {
     activation: Option<Activation>,
     session: Session,
     settings: Option<SettingsStore>,
+    appearance: Appearance,
     active: Option<Composition>,
     panel: Option<Rc<Panel>>,
     busy: bool,
@@ -102,6 +103,7 @@ pub(crate) fn text_service() -> ITfTextInputProcessorEx {
             activation: None,
             session: engine.new_session(),
             settings: SettingsStore::for_user().ok(),
+            appearance: Appearance::default(),
             active: None,
             panel: None,
             busy: false,
@@ -376,10 +378,15 @@ fn dispatch(state: &StateRef, context: &ITfContext, key: KeyEvent) -> bool {
         let outcome = {
             let mut state = state_ref.borrow_mut();
             let State {
-                session, settings, ..
+                session,
+                settings,
+                appearance,
+                ..
             } = &mut *state;
             session.process_key_with_page_size(key, || {
-                settings.as_ref().and_then(SettingsStore::candidate_count)
+                let settings = settings.as_ref()?.read().ok()?;
+                *appearance = settings.appearance;
+                Some(settings.input.candidate_count)
             })
         };
         if outcome == KeyOutcome::Unhandled {
@@ -477,7 +484,7 @@ fn update_composition(
         let anchor = candidate_anchor(context, cookie, &range).ok();
         let state = state.borrow();
         if let Some((page, anchor)) = state.session.view().page.zip(anchor) {
-            panel.show(page, anchor);
+            panel.show(page, anchor, state.appearance);
         } else {
             panel.hide();
         }
