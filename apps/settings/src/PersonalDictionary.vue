@@ -129,7 +129,7 @@ onMounted(load);
       <input ref="fileInput" type="file" accept=".yaml,.yml,application/yaml" hidden @change="chooseBackup" />
       <button type="button" :disabled="busy || !saved || conflict" @click="fileInput?.click()">{{ t('personal-import') }}</button>
       <button type="button" :disabled="busy || !saved" @click="download">{{ t('personal-export') }}</button>
-      <button v-if="conflict || !saved" type="button" :disabled="busy" @click="load">{{ t('personal-reload') }}</button>
+      <button v-if="conflict || !dirty" type="button" :disabled="busy" @click="load">{{ t('personal-reload') }}</button>
       <button v-else-if="dirty" type="button" :disabled="busy" @click="discard">{{ t('personal-discard') }}</button>
       <button type="button" :disabled="busy || !dirty || conflict" @click="save">{{ t('personal-save') }}</button>
     </div>

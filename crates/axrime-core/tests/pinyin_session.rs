@@ -12,6 +12,10 @@ const FUZZY: &str = concat!(
     "name: fuzzy\nversion: 1\n...\n",
     "我\two\t80\n无\twu\t20\n不知道\tbu zhi dao\t100\n",
 );
+const NAMES: &str = concat!(
+    "name: names\nversion: 1\n...\n",
+    "张\tzhang\t100\n章\tzhang\t50\n一\tyi\t100\n易\tyi\t50\n诺\tnuo\t100\n张一诺\tzhang yi nuo\t100\n",
+);
 const SHORTCUTS: &str = concat!(
     "name: shortcuts\nversion: 1\n...\n",
     "皮\tpi\t20\n批\tpi\t10\nπ\tpi\t1\n摄氏度\tshe shi du\t20\n你\tni\t20\n",
@@ -431,6 +435,102 @@ fn learning_uses_completed_dictionary_selections_and_preserves_visible_pages() {
     frequencies.record(&restarted.take_selected_candidates());
     assert_eq!(frequencies.count("你", "ni"), 1);
     assert_eq!(frequencies.count("好", "hao"), 1);
+}
+
+#[test]
+fn learns_a_name_after_one_segmented_commit() {
+    use std::sync::Arc;
+
+    let engine = Engine::new_pinyin(PinyinDictionary::parse(NAMES).unwrap(), 2).unwrap();
+    let mut session = engine.new_session();
+    session.set_learning(Some(Arc::default()));
+    fn select_segments(session: &mut Session) {
+        type_code(session, "zhangyinuo");
+        assert_eq!(
+            session.view().page.unwrap().candidates[0].text.as_ref(),
+            "张一诺"
+        );
+        for expected in ["章yinuo", "章易nuo"] {
+            session.process_key(KeyEvent::PageDown);
+            assert_eq!(
+                session.process_key(KeyEvent::Char('1')),
+                KeyOutcome::Handled
+            );
+            assert_eq!(session.view().preedit, expected);
+            assert!(session.take_selected_candidates().is_empty());
+            assert!(session.take_personal_phrase().is_none());
+        }
+    }
+
+    for (enabled, sensitive) in [(false, false), (true, true)] {
+        let mut private = engine.new_session();
+        private.set_learning(enabled.then(Arc::default));
+        private.set_sensitive(sensitive);
+        select_segments(&mut private);
+        assert_eq!(
+            private.process_key(KeyEvent::Space),
+            KeyOutcome::Commit("章易诺".into())
+        );
+        assert!(private.take_selected_candidates().is_empty());
+        assert!(private.take_personal_phrase().is_none());
+    }
+
+    select_segments(&mut session);
+    assert_eq!(
+        session.process_key(KeyEvent::Enter),
+        KeyOutcome::Commit("章易nuo".into())
+    );
+    assert!(session.take_personal_phrase().is_none());
+    select_segments(&mut session);
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("章易诺".into())
+    );
+    assert_eq!(session.take_selected_candidates().len(), 3);
+    let (text, code) = session.take_personal_phrase().unwrap();
+    assert_eq!((text.as_str(), code.as_str()), ("章易诺", "zhang yi nuo"));
+    assert!(session.take_personal_phrase().is_none());
+    let mut personal = PersonalDictionary::default();
+    assert!(personal.insert(&text, &code).unwrap());
+    let restored = PersonalDictionary::parse(&personal.to_yaml().unwrap()).unwrap();
+    let engine = engine.with_personal_dictionary(restored).unwrap();
+    let mut restarted = engine.new_session();
+    restarted.set_learning(Some(Arc::default()));
+    for spelling in ["zhangyinuo", "zhang'yi'nuo"] {
+        type_code(&mut restarted, spelling);
+        let candidates = restarted.view().page.unwrap().candidates;
+        assert_eq!(candidates[0].text.as_ref(), "章易诺");
+        assert_eq!(candidates[0].input_range, 0..spelling.len());
+        assert_eq!(candidates[1].text.as_ref(), "张一诺");
+        assert_eq!(
+            restarted.process_key(KeyEvent::Space),
+            KeyOutcome::Commit("章易诺".into())
+        );
+        let selected = restarted.take_selected_candidates();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].code.as_ref(), "zhang yi nuo");
+        assert!(restarted.take_personal_phrase().is_none());
+    }
+
+    type_code(&mut restarted, "zhangy'inuo");
+    assert!(
+        restarted
+            .view()
+            .page
+            .unwrap()
+            .candidates
+            .iter()
+            .all(|c| c.match_kind != MatchKind::Exact || c.text.as_ref() != "章易诺")
+    );
+    restarted.reset();
+    restarted.set_learning(None);
+    type_code(&mut restarted, "zhangyinuo");
+    assert_eq!(
+        restarted.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("章易诺".into())
+    );
+    assert!(restarted.take_selected_candidates().is_empty());
+    assert!(restarted.take_personal_phrase().is_none());
 }
 
 fn type_code(session: &mut Session, code: &str) {

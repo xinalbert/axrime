@@ -3,15 +3,69 @@ use std::fs;
 use axrime_config::{
     Appearance, CandidateLayout, Error, NumberAlignment, Settings, SettingsStore, Theme,
 };
-use axrime_core::{Engine, KeyEvent, PinyinDictionary};
+use axrime_core::{Engine, KeyEvent, PersonalDictionary, PinyinDictionary};
 
 #[test]
-fn old_settings_default_to_no_learning_and_selection_counts_survive_reopening() {
+fn merges_composed_phrases_with_editable_personal_dictionary() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.yaml");
-    fs::write(&path, "version: 1\ninput: {candidate_count: 2}\n").unwrap();
     let store = SettingsStore::new(path.clone());
-    assert!(!store.read().unwrap().input.learn_from_selection);
+    let mut draft = PersonalDictionary::default();
+    assert!(draft.insert("星河", "xing he").unwrap());
+    let draft = store
+        .update_personal_dictionary(draft, &PersonalDictionary::default())
+        .unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            store
+                .record_personal_phrase("章易诺", "zhang yi nuo")
+                .unwrap()
+        });
+        scope.spawn(|| store.record_personal_phrase("林子琪", "lin zi qi").unwrap());
+    });
+    store
+        .record_personal_phrase("章易诺", "zhang yi nuo")
+        .unwrap();
+
+    let reopened = SettingsStore::new(path);
+    let merged = reopened.personal_dictionary().unwrap();
+    let mut expected = draft.clone();
+    assert!(expected.insert("章易诺", "zhang yi nuo").unwrap());
+    assert!(expected.insert("林子琪", "lin zi qi").unwrap());
+    assert_eq!(merged, expected);
+    let backup = merged.to_yaml().unwrap();
+    assert_eq!(PersonalDictionary::parse(&backup).unwrap(), merged);
+    assert!(matches!(
+        reopened.update_personal_dictionary(draft.clone(), &draft),
+        Err(Error::PersonalDictionaryConflict)
+    ));
+    reopened
+        .update_personal_dictionary(draft.clone(), &merged)
+        .unwrap();
+    reopened
+        .update_with_learning(5, Some(5), None, Some((false, true)))
+        .unwrap();
+    reopened
+        .record_personal_phrase("章易诺", "zhang yi nuo")
+        .unwrap();
+    assert_eq!(reopened.personal_dictionary().unwrap(), draft);
+}
+
+#[test]
+fn learning_defaults_on_and_explicit_opt_out_survives_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.yaml");
+    let store = SettingsStore::new(path.clone());
+    assert!(store.read().unwrap().input.learn_from_selection);
+    let old_config = "version: 1\ninput: {candidate_count: 2}\n";
+    fs::write(&path, old_config).unwrap();
+    assert!(store.read().unwrap().input.learn_from_selection);
+    assert!(
+        Settings::from_backup_yaml(old_config)
+            .unwrap()
+            .input
+            .learn_from_selection
+    );
     let dictionary = PinyinDictionary::parse("name: test\nversion: 1\n...\n你\tni\t50\n").unwrap();
     let mut session = Engine::new_pinyin(dictionary, 2).unwrap().new_session();
     session.set_learning(Some(Default::default()));
@@ -21,29 +75,35 @@ fn old_settings_default_to_no_learning_and_selection_counts_survive_reopening() 
     let selected = session.take_selected_candidates();
     assert_eq!(selected.len(), 1);
     store.record_selections(&selected).unwrap();
-    assert!(!store.learned_frequencies_path().exists());
+    assert_eq!(store.learned_frequencies().unwrap().count("你", "ni"), 1);
 
-    let enabled = store
-        .update_with_learning(2, Some(2), None, Some((true, false)))
+    let disabled = store
+        .update_with_learning(2, Some(2), None, Some((false, true)))
         .unwrap();
-    let backup = enabled.to_yaml().unwrap();
+    let backup = disabled.to_yaml().unwrap();
     assert!(
-        Settings::from_backup_yaml(&backup)
+        !Settings::from_backup_yaml(&backup)
             .unwrap()
             .input
             .learn_from_selection
     );
+    let reopened = SettingsStore::new(path);
+    assert!(!reopened.read().unwrap().input.learn_from_selection);
+    reopened.record_selections(&selected).unwrap();
+    assert_eq!(reopened.learned_frequencies().unwrap().count("你", "ni"), 1);
     assert!(matches!(
-        store.update_with_learning(2, Some(2), None, Some((false, false))),
+        reopened.update_with_learning(2, Some(2), None, Some((true, true))),
         Err(Error::LearningConflict)
     ));
+    reopened
+        .update_with_learning(2, Some(2), None, Some((true, false)))
+        .unwrap();
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| store.record_selections(&selected).unwrap());
         }
     });
-    let reopened = SettingsStore::new(path);
-    assert_eq!(reopened.learned_frequencies().unwrap().count("你", "ni"), 4);
+    assert_eq!(reopened.learned_frequencies().unwrap().count("你", "ni"), 5);
 }
 
 #[test]

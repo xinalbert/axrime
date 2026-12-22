@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue';
 import {
-  describeError, downloadFile, exportConfig, exportDictionary, finishSettings, getCandidateField,
-  getConfig, hasCustomDictionary, importDictionary, noteActivity, readConfigBackup, resetDictionary,
+  describeError, downloadFile, exportConfig, exportDictionary, finishSettings, getConfig,
+  getInputSchema, hasCustomDictionary, importDictionary, noteActivity, readConfigBackup, resetDictionary,
   updateConfig,
 } from './api';
-import type { Appearance, IntegerField, SettingsSnapshot } from './api';
+import type { Appearance, InputSchema, SettingsSnapshot } from './api';
 import AppearancePreview from './AppearancePreview.vue';
 import LearningData from './LearningData.vue';
 import PersonalDictionary from './PersonalDictionary.vue';
@@ -19,7 +19,8 @@ watchEffect(() => {
 });
 
 const snapshot = ref<SettingsSnapshot>();
-const field = ref<IntegerField>();
+const inputSchema = ref<InputSchema>();
+const field = computed(() => inputSchema.value?.candidateCount);
 const draft = ref<number | string>('');
 const learning = ref(false);
 const defaultAppearance: Appearance = {
@@ -55,7 +56,8 @@ const dirty = computed(() => {
     || learning.value !== saved.input.learn_from_selection
   );
 });
-const isDefault = computed(() => !learning.value && draft.value === field.value?.defaultValue
+const isDefault = computed(() => draft.value === field.value?.defaultValue
+  && (!snapshot.value?.can_manage_pinyin_dictionary || learning.value === inputSchema.value?.defaultLearning)
   && sameAppearance(appearance.value, defaultAppearance));
 const valid = computed(() => {
   const value = draft.value;
@@ -67,9 +69,9 @@ async function load(reload = false) {
   action.value = 'load';
   feedback.value = undefined;
   try {
-    const [loaded, limits] = await Promise.all([getConfig(), getCandidateField()]);
+    const [loaded, schema] = await Promise.all([getConfig(), getInputSchema()]);
     snapshot.value = loaded;
-    field.value = limits;
+    inputSchema.value = schema;
     draft.value = loaded.config.input.candidate_count;
     learning.value = loaded.config.input.learn_from_selection;
     appearance.value = { ...loaded.config.appearance };
@@ -122,9 +124,10 @@ async function save() {
 }
 
 function restoreDefaults() {
-  if (!field.value) return;
-  draft.value = field.value.defaultValue;
-  if (snapshot.value?.can_manage_pinyin_dictionary) learning.value = false;
+  const schema = inputSchema.value;
+  if (!schema) return;
+  draft.value = schema.candidateCount.defaultValue;
+  if (snapshot.value?.can_manage_pinyin_dictionary) learning.value = schema.defaultLearning;
   appearance.value = { ...defaultAppearance };
 }
 

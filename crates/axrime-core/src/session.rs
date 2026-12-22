@@ -25,6 +25,7 @@ pub struct Session {
     learning: Option<Arc<LearnedFrequencies>>,
     sensitive: bool,
     selected_candidates: Vec<Candidate>,
+    personal_phrase: Option<(String, String)>,
     confirmed: Vec<Candidate>,
     preedit: String,
     menu: Menu,
@@ -47,6 +48,7 @@ impl Session {
             learning: None,
             sensitive: false,
             selected_candidates: Vec::new(),
+            personal_phrase: None,
             confirmed: Vec::new(),
             preedit: String::new(),
             menu: Menu::new(page_size),
@@ -76,7 +78,12 @@ impl Session {
     /// Set the ranking data for the next lookup. The visible menu retains its order.
     pub fn set_learning(&mut self, frequencies: Option<Arc<LearnedFrequencies>>) {
         self.learning = frequencies;
-        self.selected_candidates.clear();
+        self.clear_selection_feedback();
+    }
+
+    /// Replace the personal dictionary for subsequent lookups without changing the visible menu.
+    pub fn set_personal_dictionary(&mut self, dictionary: Option<Arc<PinyinDictionary>>) {
+        self.personal = dictionary;
     }
 
     /// Discard composition and contextual state when moving into or out of sensitive input.
@@ -88,11 +95,20 @@ impl Session {
         }
     }
 
+    pub fn is_sensitive(&self) -> bool {
+        self.sensitive
+    }
+
     /// Discard composition and punctuation state when the input client is reset.
     pub fn reset(&mut self) {
         self.clear();
         self.quotes = Quotes::default();
+        self.clear_selection_feedback();
+    }
+
+    fn clear_selection_feedback(&mut self) {
         self.selected_candidates.clear();
+        self.personal_phrase = None;
     }
 
     /// Whether the character extends a utility composition instead of selecting a candidate.
@@ -131,6 +147,12 @@ impl Session {
         std::mem::take(&mut self.selected_candidates)
     }
 
+    /// Consume the new phrase and its full pinyin for a completed segmented selection.
+    /// Adapters should persist it after inserting the committed text.
+    pub fn take_personal_phrase(&mut self) -> Option<(String, String)> {
+        self.personal_phrase.take()
+    }
+
     pub fn page_size(&self) -> usize {
         self.menu.page_size()
     }
@@ -152,7 +174,7 @@ impl Session {
     }
 
     pub fn process_key(&mut self, key: KeyEvent) -> KeyOutcome {
-        self.selected_candidates.clear();
+        self.clear_selection_feedback();
         let utility_mode = self.utility_mode();
         match key {
             KeyEvent::Char(ch)
@@ -229,7 +251,7 @@ impl Session {
         if self.confirmed_end() == self.input.len() {
             if !self.sensitive
                 && self.learning.is_some()
-                && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. })
+                && let EngineDictionary::Pinyin { dictionary, .. } = self.dictionary.as_ref()
             {
                 self.selected_candidates.extend(
                     self.confirmed
@@ -239,6 +261,13 @@ impl Session {
                         })
                         .cloned(),
                 );
+                if self.selected_candidates.len() == self.confirmed.len() {
+                    self.personal_phrase = new_personal_phrase(
+                        &self.selected_candidates,
+                        dictionary,
+                        self.personal.as_deref(),
+                    );
+                }
             }
             return self.finish_preedit(None);
         }
@@ -248,7 +277,7 @@ impl Session {
 
     /// Commit confirmed segments followed by the remaining input, without selecting a candidate.
     pub fn commit_preedit(&mut self) -> KeyOutcome {
-        self.selected_candidates.clear();
+        self.clear_selection_feedback();
         self.finish_preedit(None)
     }
 
@@ -390,4 +419,34 @@ impl Session {
         }
         self.menu.replace(candidates);
     }
+}
+
+fn new_personal_phrase(
+    parts: &[Candidate],
+    system: &PinyinDictionary,
+    personal: Option<&PinyinDictionary>,
+) -> Option<(String, String)> {
+    if parts.len() < 2
+        || !parts.iter().all(|part| {
+            part.text.chars().all(|ch| {
+                matches!(ch, '〇' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}'
+                    | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{2ee5f}'
+                    | '\u{2f800}'..='\u{2fa1f}' | '\u{30000}'..='\u{3347f}')
+            })
+        })
+    {
+        return None;
+    }
+    let text: String = parts.iter().map(|part| part.text.as_ref()).collect();
+    let code = parts
+        .iter()
+        .map(|part| part.code.as_ref())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if system.contains_phrase(&text, &code)
+        || personal.is_some_and(|dictionary| dictionary.contains_phrase(&text, &code))
+    {
+        return None;
+    }
+    Some((text, code))
 }

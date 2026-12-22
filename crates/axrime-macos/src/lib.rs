@@ -4,13 +4,83 @@
 
 mod panel;
 
-use std::sync::{Arc, OnceLock};
+use std::os::unix::fs::MetadataExt;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::{fs, io};
 
-use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsStore};
-use axrime_core::{Engine, KeyEvent, KeyOutcome, PersonalDictionary, PinyinDictionary, Session};
+use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, Settings, SettingsStore};
+use axrime_core::{Engine, KeyEvent, KeyOutcome, LearnedFrequencies, PinyinDictionary, Session};
 
 static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
+static PERSONAL: Mutex<PersonalCache> = Mutex::new(PersonalCache {
+    path: None,
+    revision: None,
+    dictionary: None,
+});
+
+#[derive(PartialEq, Eq)]
+struct FileRevision {
+    device: u64,
+    inode: u64,
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+}
+
+struct PersonalCache {
+    path: Option<std::path::PathBuf>,
+    revision: Option<FileRevision>,
+    dictionary: Option<Arc<PinyinDictionary>>,
+}
+
+impl PersonalCache {
+    fn dictionary(&mut self, settings: &SettingsStore) -> Option<Arc<PinyinDictionary>> {
+        let path = settings.personal_dictionary_path();
+        if self.path.as_ref() != Some(&path) {
+            self.path = Some(path.clone());
+            self.revision = None;
+            self.dictionary = None;
+        }
+        let revision = match fs::metadata(&path) {
+            Ok(metadata) => Some(FileRevision {
+                device: metadata.dev(),
+                inode: metadata.ino(),
+                modified: metadata.modified().ok(),
+                len: metadata.len(),
+            }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => {
+                eprintln!("AxRime: {}: {error}", path.display());
+                return self.dictionary.clone();
+            }
+        };
+        if self.revision != revision {
+            self.revision = revision;
+            match settings.personal_dictionary() {
+                Ok(dictionary) => {
+                    self.dictionary = PinyinDictionary::from_personal(&dictionary).map(Arc::new);
+                }
+                Err(error) => eprintln!("AxRime: {error}"),
+            }
+        }
+        self.dictionary.clone()
+    }
+}
+
+fn personal_dictionary(settings: &SettingsStore) -> Option<Arc<PinyinDictionary>> {
+    PERSONAL
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .dictionary(settings)
+}
+
+fn learning_for(
+    store: &SettingsStore,
+    settings: Option<Settings>,
+    sensitive: bool,
+) -> Option<Arc<LearnedFrequencies>> {
+    (!sensitive && settings.is_some_and(|settings| settings.input.learn_from_selection))
+        .then(|| Arc::new(store.learned_frequencies().unwrap_or_default()))
+}
 
 fn load_dictionary(settings: Option<&SettingsStore>) -> Result<PinyinDictionary, String> {
     if let Some(settings) = settings {
@@ -55,17 +125,7 @@ extern "C" fn axrime_session_new() -> *mut InputSession {
     let settings = SettingsStore::for_user().ok();
     let engine = ENGINE.get_or_init(|| {
         let dictionary = load_dictionary(settings.as_ref())?;
-        let personal = settings
-            .as_ref()
-            .map_or_else(PersonalDictionary::default, |store| {
-                store.personal_dictionary().unwrap_or_else(|error| {
-                    eprintln!("AxRime: {error}");
-                    PersonalDictionary::default()
-                })
-            });
         Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT)
-            .map_err(|error| error.to_string())?
-            .with_personal_dictionary(personal)
             .map(Engine::with_mixed_input)
             .map_err(|error| error.to_string())
     });
@@ -122,10 +182,11 @@ fn process_key(session: &mut InputSession, key: KeyEvent) -> bool {
         session.session.view().preedit.is_empty() && matches!(key, KeyEvent::Char('a'..='z'));
     let current = first_key.then(|| settings?.read().ok()).flatten();
     if first_key {
-        let learning = current
-            .filter(|settings| settings.input.learn_from_selection)
-            .and_then(|_| settings?.learned_frequencies().ok())
-            .map(Arc::new);
+        session
+            .session
+            .set_personal_dictionary(settings.and_then(personal_dictionary));
+        let learning =
+            settings.and_then(|store| learning_for(store, current, session.session.is_sensitive()));
         session.session.set_learning(learning);
         if let Some(settings) = current {
             session.appearance = settings.appearance;
@@ -157,11 +218,16 @@ extern "C" fn axrime_session_set_sensitive(session: &mut InputSession, sensitive
 #[unsafe(no_mangle)]
 extern "C" fn axrime_session_finish_selection(session: &mut InputSession, sensitive: bool) {
     let candidates = session.session.take_selected_candidates();
-    if !sensitive
-        && let Some(settings) = &session.settings
-        && settings.record_selections(&candidates).is_err()
-    {
-        eprintln!("AxRime: could not save learned frequencies");
+    let phrase = session.session.take_personal_phrase();
+    if let Some(settings) = session.settings.as_ref().filter(|_| !sensitive) {
+        if let Some((text, code)) = phrase
+            && let Err(error) = settings.record_personal_phrase(&text, &code)
+        {
+            eprintln!("AxRime: could not save personal dictionary: {error}");
+        }
+        if let Err(error) = settings.record_selections(&candidates) {
+            eprintln!("AxRime: could not save learned frequencies: {error}");
+        }
     }
 }
 

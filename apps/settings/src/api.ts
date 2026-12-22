@@ -32,10 +32,9 @@ interface SettingsSchema extends SchemaNode {
   $defs?: Record<string, SchemaNode>;
 }
 
-export interface IntegerField {
-  min: number;
-  max: number;
-  defaultValue: number;
+export interface InputSchema {
+  candidateCount: { min: number; max: number; defaultValue: number };
+  defaultLearning: boolean;
 }
 
 interface ConfigUpdate {
@@ -97,7 +96,7 @@ async function request(
   return response;
 }
 
-export async function getCandidateField(): Promise<IntegerField> {
+export async function getInputSchema(): Promise<InputSchema> {
   const schema: SettingsSchema = await (await request('/api/schema')).json();
   const input = schema.properties?.input;
   const definitionPrefix = '#/$defs/';
@@ -115,7 +114,11 @@ export async function getCandidateField(): Promise<IntegerField> {
   ) {
     throw new Error('Invalid JSON Schema for input.candidate_count');
   }
-  return { min, max, defaultValue };
+  const defaultLearning = resolved?.properties?.learn_from_selection?.default;
+  if (typeof defaultLearning !== 'boolean') {
+    throw new Error('Invalid JSON Schema for input.learn_from_selection');
+  }
+  return { candidateCount: { min, max, defaultValue }, defaultLearning };
 }
 
 export async function getConfig(): Promise<SettingsSnapshot> {

@@ -91,7 +91,7 @@ impl Default for Input {
     fn default() -> Self {
         Self {
             candidate_count: DEFAULT_CANDIDATE_COUNT,
-            learn_from_selection: false,
+            learn_from_selection: true,
         }
     }
 }
@@ -249,9 +249,12 @@ impl SettingsStore {
         path.into()
     }
 
+    pub fn personal_dictionary_path(&self) -> PathBuf {
+        self.path_with_suffix(".personal.yaml")
+    }
+
     pub fn personal_dictionary(&self) -> Result<PersonalDictionary, Error> {
-        let path = self.path_with_suffix(".personal.yaml");
-        SettingsStore::new(path)
+        SettingsStore::new(self.personal_dictionary_path())
             .read_source()?
             .as_deref()
             .map_or_else(
@@ -266,7 +269,7 @@ impl SettingsStore {
         expected: &PersonalDictionary,
     ) -> Result<PersonalDictionary, Error> {
         let dictionary = dictionary.validate()?;
-        let store = SettingsStore::new(self.path_with_suffix(".personal.yaml"));
+        let store = SettingsStore::new(self.personal_dictionary_path());
         let (parent, _lock) = store.write_lock()?;
         let current = self.personal_dictionary()?;
         if &current != expected {
@@ -276,6 +279,21 @@ impl SettingsStore {
             store.replace_source(parent, &dictionary.to_yaml()?)?;
         }
         Ok(dictionary)
+    }
+
+    /// Merge a newly composed phrase into the editable personal dictionary.
+    pub fn record_personal_phrase(&self, text: &str, code: &str) -> Result<(), Error> {
+        let (_, _settings_lock) = self.write_lock()?;
+        if !self.read()?.input.learn_from_selection {
+            return Ok(());
+        }
+        let store = SettingsStore::new(self.personal_dictionary_path());
+        let (parent, _lock) = store.write_lock()?;
+        let mut dictionary = self.personal_dictionary()?;
+        if dictionary.insert(text, code)? {
+            store.replace_source(parent, &dictionary.to_yaml()?)?;
+        }
+        Ok(())
     }
 
     pub fn learned_frequencies_path(&self) -> PathBuf {

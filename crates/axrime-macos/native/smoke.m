@@ -3,6 +3,13 @@
 
 #import "controller.h"
 
+// The smoke test controls privacy even if another desktop app uses secure input.
+static Boolean secureEventInput;
+
+Boolean AxrimeSmokeSecureEventInputEnabled(void) {
+    return secureEventInput;
+}
+
 @interface TestClient : NSObject
 @property(nonatomic, copy) NSString *marked;
 @property(nonatomic) NSUInteger markedUpdates;
@@ -65,9 +72,9 @@ static void checkChineseMode(AxrimeClientSession *session, TestClient *client) {
 }
 
 static void checkLearning(AxrimeClientSession *session, TestClient *client, NSString *config) {
-    NSString *enabled = @"version: 1\ninput: {candidate_count: 2, learn_from_selection: true}\n";
+    NSString *enabled = @"version: 1\ninput: {candidate_count: 2}\n";
     NSCAssert([enabled writeToFile:config atomically:YES encoding:NSUTF8StringEncoding error:NULL],
-              @"enable learning in the temporary config");
+              @"write a temporary config that relies on the learning default");
     NSString *path = [config stringByAppendingString:@".learning.yaml"];
     type(session, @"ni");
     NSCAssert(key(session, @"2", 0) && [client.committed isEqualToString:@"妮"],
@@ -76,21 +83,61 @@ static void checkLearning(AxrimeClientSession *session, TestClient *client, NSSt
     NSCAssert([saved containsString:@"text: 妮"] && [saved containsString:@"count: 1"],
               @"persist a completed selection after inserting text");
 
-    NSCAssert(EnableSecureEventInput() == noErr, @"enable secure event input");
-    @try {
-        NSCAssert(IsSecureEventInputEnabled(), @"observe secure event input");
-        type(session, @"ni");
-        NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"你"],
-                  @"secure event input bypasses learned ranking");
-        NSString *current = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
-        NSCAssert([current isEqualToString:saved], @"secure event input leaves learning data unchanged");
-    } @finally {
-        DisableSecureEventInput();
-    }
+    secureEventInput = true;
+    type(session, @"ni");
+    NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"你"],
+              @"secure event input bypasses learned ranking");
+    NSString *secureData = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    NSCAssert([secureData isEqualToString:saved], @"secure event input leaves learning data unchanged");
+    secureEventInput = false;
 
     type(session, @"ni");
     NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"妮"],
               @"restore learned ranking for the next composition");
+
+    NSString *learned = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    NSString *disabled = @"version: 1\ninput: {candidate_count: 2, learn_from_selection: false}\n";
+    NSCAssert([disabled writeToFile:config atomically:YES encoding:NSUTF8StringEncoding error:NULL],
+              @"turn learning off in the temporary config");
+    type(session, @"ni");
+    NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"你"],
+              @"disabling learning restores original ranking for the next composition");
+    NSString *current = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    NSCAssert([current isEqualToString:learned], @"disabling learning prevents new records");
+}
+
+static void selectNewPhrase(AxrimeClientSession *session, TestClient *client) {
+    type(session, @"nihao");
+    NSCAssert(key(session, @"=", 0) && key(session, @"1", 0)
+              && [client.marked isEqualToString:@"妮hao"], @"select a non-default prefix");
+    NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"妮好"],
+              @"commit the newly composed phrase");
+}
+
+static void checkPersonalPhrase(AxrimeClientSession *session, TestClient *client, NSString *config) {
+    NSString *path = [config stringByAppendingString:@".personal.yaml"];
+    selectNewPhrase(session, client);
+    NSCAssert(![NSFileManager.defaultManager fileExistsAtPath:path],
+              @"disabled learning does not create a personal dictionary");
+
+    NSString *enabled = @"version: 1\ninput: {candidate_count: 2}\n";
+    NSCAssert([enabled writeToFile:config atomically:YES encoding:NSUTF8StringEncoding error:NULL],
+              @"enable learning with the default setting");
+    secureEventInput = true;
+    selectNewPhrase(session, client);
+    NSCAssert(![NSFileManager.defaultManager fileExistsAtPath:path],
+              @"secure event input does not add a personal phrase");
+    secureEventInput = false;
+
+    selectNewPhrase(session, client);
+    NSString *saved = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    NSCAssert([saved containsString:@"text: 妮好"] && [saved containsString:@"code: ni hao"],
+              @"persist the phrase with canonical pinyin in the personal dictionary");
+    type(session, @"nihao");
+    NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"妮好"],
+              @"show the personal phrase on the next composition in an existing session");
+
+    checkChineseMode(session, client);
 }
 
 static NSWindow *visibleCandidatePanel(void) {
@@ -172,7 +219,7 @@ int main(int argc, const char *argv[]) {
         checkCandidateAlpha(verticalPanel);
         const CGFloat verticalHeight = NSHeight(verticalPanel.frame);
         if (argc == 3) {
-            NSString *horizontal = @"version: 1\ninput: {candidate_count: 2}\n"
+            NSString *horizontal = @"version: 1\ninput: {candidate_count: 2, learn_from_selection: false}\n"
                                     @"appearance: {theme: dark, layout: horizontal, background: '#182018', highlight: '#ccddbb'}\n";
             const BOOL saved = [horizontal writeToFile:@(argv[2]) atomically:YES encoding:NSUTF8StringEncoding error:NULL];
             NSCAssert(saved, @"write the temporary candidate appearance config");
@@ -343,8 +390,9 @@ int main(int argc, const char *argv[]) {
         checkChineseMode(two, second);
         if (argc == 3) {
             checkLearning(two, second, @(argv[2]));
+            checkPersonalPhrase(two, second, @(argv[2]));
         }
         [two deactivate];
-        puts("macOS session, candidate panel, shortcuts, focus, click, Shift and input learning passed");
+        puts("macOS session, candidate panel, shortcuts, focus, click, Shift, input learning and personal phrases passed");
     }
 }

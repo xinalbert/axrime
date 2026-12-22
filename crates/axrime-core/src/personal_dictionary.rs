@@ -12,6 +12,21 @@ pub(crate) struct PersonalEntry {
     pub(crate) code: String,
 }
 
+impl PersonalEntry {
+    fn validate(&self, index: usize) -> Result<(), PersonalDictionaryError> {
+        if self.text.is_empty()
+            || self.text.trim() != self.text
+            || self.text.chars().any(char::is_control)
+        {
+            return Err(PersonalDictionaryError::InvalidText(index));
+        }
+        if crate::dict::validate_pinyin_code(&self.code).is_err() {
+            return Err(PersonalDictionaryError::InvalidCode(index));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PersonalDictionary {
@@ -44,15 +59,18 @@ impl PersonalDictionary {
             return Err(PersonalDictionaryError::Version(self.version));
         }
         for (index, entry) in self.entries.iter().enumerate() {
-            let text = &entry.text;
-            if text.is_empty() || text.trim() != text || text.chars().any(char::is_control) {
-                return Err(PersonalDictionaryError::InvalidText(index + 1));
-            }
-            if crate::dict::validate_pinyin_code(&entry.code).is_err() {
-                return Err(PersonalDictionaryError::InvalidCode(index + 1));
-            }
+            entry.validate(index + 1)?;
         }
         Ok(self)
+    }
+
+    pub fn insert(&mut self, text: &str, code: &str) -> Result<bool, PersonalDictionaryError> {
+        let entry = PersonalEntry {
+            text: text.into(),
+            code: code.into(),
+        };
+        entry.validate(self.entries.len() + 1)?;
+        Ok(self.entries.insert(entry))
     }
 
     pub(crate) fn entries(&self) -> &BTreeSet<PersonalEntry> {

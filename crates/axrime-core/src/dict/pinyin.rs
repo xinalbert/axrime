@@ -101,7 +101,8 @@ impl PinyinDictionary {
         source::parse(source, validate_pinyin_code).map(Self::from_source)
     }
 
-    pub(crate) fn from_personal(dictionary: &crate::PersonalDictionary) -> Option<Self> {
+    /// Build the lookup index for a validated personal dictionary.
+    pub fn from_personal(dictionary: &crate::PersonalDictionary) -> Option<Self> {
         if dictionary.entries().is_empty() {
             return None;
         }
@@ -163,6 +164,15 @@ impl PinyinDictionary {
 
     pub fn is_empty(&self) -> bool {
         self.source.entries.is_empty()
+    }
+
+    pub(crate) fn contains_phrase(&self, text: &str, code: &str) -> bool {
+        let entries = &self.source.entries;
+        let start = entries.partition_point(|entry| entry.code.as_ref() < code);
+        entries[start..]
+            .iter()
+            .take_while(|entry| entry.code.as_ref() == code)
+            .any(|entry| entry.text.as_ref() == text)
     }
 
     pub(crate) fn sort_order(&self) -> SortOrder {
