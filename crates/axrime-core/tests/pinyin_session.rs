@@ -134,6 +134,59 @@ fn composes_a_sentence_using_the_best_complete_word_path() {
 }
 
 #[test]
+fn prefers_a_phrase_to_a_path_scored_higher_by_extra_word_boundaries() {
+    let source = concat!(
+        "name: sentence_weights\nversion: 1\n...\n",
+        "你\tni\t1000\n好\thao\t1000\n世界\tshi jie\t1000\n事\tshi\t50\n节\tjie\t50\n",
+    );
+    let mut session = new_session(source);
+    type_code(&mut session, "nihaoshijie");
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("你好世界".into())
+    );
+}
+
+#[test]
+fn pages_distinct_sentences_and_preserves_the_leading_partial_choices() {
+    let source = concat!(
+        "name: sentence_menu\nversion: 1\n...\n",
+        "你好\tni hao\t500\n你\tni\t900\n妮\tni\t400\n好\thao\t800\n",
+        "号\thao\t400\n世界\tshi jie\t600\n世\tshi\t130\n界\tjie\t130\n",
+    );
+    let dictionary = PinyinDictionary::parse(source).unwrap();
+    let mut session = Engine::new_pinyin(dictionary, 2).unwrap().new_session();
+    type_code(&mut session, "ni'haoshijie");
+    let first_page = session.view().page.unwrap().candidates.to_vec();
+    assert_eq!(first_page[0].text.as_ref(), "你好世界");
+    assert_eq!(first_page[0].match_kind, MatchKind::Sentence);
+    assert_eq!(first_page[1].text.as_ref(), "你好");
+    assert_eq!(first_page[1].match_kind, MatchKind::Partial);
+    assert_eq!(first_page[1].input_range, 0..6);
+
+    assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    let view = session.view();
+    assert_eq!(view.preedit, "ni'haoshijie");
+    assert_eq!(view.caret_byte, 12);
+    let second_page = view.page.unwrap().candidates;
+    assert_eq!(second_page[0].text.as_ref(), "你");
+    assert_eq!(second_page[0].input_range, 0..3);
+    assert_eq!(second_page[1].text.as_ref(), "你号世界");
+    assert_eq!(second_page[1].match_kind, MatchKind::Sentence);
+    assert_eq!(second_page[1].code.as_ref(), "ni hao shi jie");
+    assert_eq!(second_page[1].input_range, 0..12);
+
+    assert_eq!(session.process_key(KeyEvent::PageUp), KeyOutcome::Handled);
+    assert_eq!(session.view().page.unwrap().candidates, first_page);
+    assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Commit("你号世界".into())
+    );
+    assert_eq!(session.view().preedit, "");
+}
+
+#[test]
 fn confirms_multiple_prefixes_and_keeps_raw_ranges_and_preedit_caret_distinct() {
     let mut session = new_session(PINYIN);
     type_code(&mut session, "ni'haoshijie");

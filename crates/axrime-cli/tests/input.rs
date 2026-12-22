@@ -152,10 +152,12 @@ fn pinyin_composes_a_sentence_and_commits_confirmed_parts_together() {
     assert!(
         stdout.ends_with(concat!(
             "preedit=\"nihao\" caret=5\n",
-            "page=1 last=true\n",
+            "page=1 last=false\n",
             ">1. 你好 [ni hao]\n",
             " 2. 你 [ni]\n",
             " 3. 妮 [ni]\n",
+            " 4. 你號 [ni hao]\n",
+            " 5. 妮好 [ni hao]\n",
             "preedit=\"你hao\" caret=6\n",
             "page=1 last=true\n",
             ">1. 好 [hao]\n",

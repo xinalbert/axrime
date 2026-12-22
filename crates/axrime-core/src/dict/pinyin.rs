@@ -14,6 +14,7 @@ struct PhraseNode {
 #[derive(Debug)]
 pub struct PinyinDictionary {
     source: source::DictionarySource,
+    sentence_weight_normalizer: f64,
     syllables: SyllableIndex,
     phrases: Vec<PhraseNode>,
 }
@@ -45,8 +46,21 @@ impl PinyinDictionary {
             }
             phrases[node].entries.push(entry_index);
         }
+        let max_weight = source
+            .entries
+            .iter()
+            .map(|entry| entry.weight)
+            .fold(1.0, f64::max);
+        // Scale before summing so large finite weights cannot overflow the total.
+        let scaled_total: f64 = source
+            .entries
+            .iter()
+            .map(|entry| entry.weight.max(0.0) / max_weight + 1.0 / max_weight)
+            .sum();
+        let sentence_weight_normalizer = max_weight.ln() + scaled_total.max(1.0 / max_weight).ln();
         Ok(Self {
             source,
+            sentence_weight_normalizer,
             syllables,
             phrases,
         })
@@ -62,6 +76,10 @@ impl PinyinDictionary {
 
     pub(crate) fn sort_order(&self) -> SortOrder {
         self.source.sort_order
+    }
+
+    pub(crate) fn sentence_weight_normalizer(&self) -> f64 {
+        self.sentence_weight_normalizer
     }
 
     pub(crate) fn graph(&self, input: &str) -> Vec<Vec<Edge>> {

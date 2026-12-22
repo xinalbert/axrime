@@ -37,7 +37,7 @@ pub(crate) fn translate(
         }
         return candidates;
     }
-    if let Some(sentence) = sentence::compose(
+    let sentences = sentence::compose(
         dictionary,
         &graph,
         &entries,
@@ -45,8 +45,9 @@ pub(crate) fn translate(
         continuations,
         input.len(),
         MatchKind::Sentence,
-    ) {
-        candidates.insert(0, sentence);
+    );
+    if !sentences.is_empty() {
+        insert_sentences(&mut candidates, sentences);
         return candidates;
     }
 
@@ -65,7 +66,7 @@ pub(crate) fn translate(
         .map(|&(_, entry)| (MatchKind::Correction, input.len(), entry));
     let mut corrected = ordered_candidates(matches, dictionary.sort_order());
     if corrected.is_empty() {
-        corrected.extend(sentence::compose(
+        let sentences = sentence::compose(
             dictionary,
             &graph,
             &entries,
@@ -73,12 +74,25 @@ pub(crate) fn translate(
             continuations,
             input.len(),
             MatchKind::Correction,
-        ));
-    } else if let Some(continuations) = continuations {
+        );
+        insert_sentences(&mut candidates, sentences);
+        return candidates;
+    }
+    if let Some(continuations) = continuations {
         rank_by_context(&mut corrected, continuations);
     }
     corrected.append(&mut candidates);
     corrected
+}
+
+fn insert_sentences(candidates: &mut Vec<Candidate>, sentences: Vec<Candidate>) {
+    let mut sentences = sentences.into_iter();
+    if let Some(best) = sentences.next() {
+        // Keep the leading partial choices accessible for segmented selection.
+        let remaining_at = 1 + candidates.len().min(2);
+        candidates.insert(0, best);
+        candidates.splice(remaining_at..remaining_at, sentences);
+    }
 }
 
 fn rank_by_context(candidates: &mut [Candidate], continuations: &Continuations) {
