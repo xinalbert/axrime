@@ -11,6 +11,7 @@ const MAX_SENTENCES: usize = 5;
 pub(super) enum SentenceMode<'a> {
     Ordinary,
     Corrected,
+    Fuzzy,
     AlongsideWords(&'a [Candidate]),
 }
 
@@ -68,6 +69,7 @@ pub(super) fn compose(
     let (match_kind, exact) = match mode {
         SentenceMode::Ordinary => (MatchKind::Sentence, &[][..]),
         SentenceMode::Corrected => (MatchKind::Correction, &[][..]),
+        SentenceMode::Fuzzy => (MatchKind::Fuzzy, &[][..]),
         SentenceMode::AlongsideWords(exact) => (MatchKind::Sentence, exact),
     };
     let exact: HashSet<_> = exact

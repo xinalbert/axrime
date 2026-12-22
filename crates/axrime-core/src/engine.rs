@@ -32,7 +32,7 @@ pub(crate) enum EngineDictionary {
     Table(TableDictionary),
     Pinyin {
         dictionary: PinyinDictionary,
-        bigram: Option<BigramModel>,
+        bigram: Option<Box<BigramModel>>,
     },
 }
 
@@ -65,7 +65,7 @@ impl Engine {
         Self::from_dictionary(
             EngineDictionary::Pinyin {
                 dictionary,
-                bigram: Some(bigram),
+                bigram: Some(Box::new(bigram)),
             },
             page_size,
         )

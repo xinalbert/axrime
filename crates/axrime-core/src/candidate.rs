@@ -11,6 +11,10 @@ pub enum MatchKind {
     Sentence,
     /// A full match after correcting one spelling error in a pinyin syllable.
     Correction,
+    /// A full or partial reading from abbreviated or unfinished pinyin syllables.
+    Fuzzy,
+    /// Raw input offered as a candidate when the dictionary has no reading.
+    Literal,
     /// A date, time or symbol produced by a full shortcut code.
     Shortcut,
     /// A shortcut menu entry that opens a symbol group.

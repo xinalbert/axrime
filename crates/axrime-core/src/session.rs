@@ -324,20 +324,20 @@ impl Session {
         }
         let start = self.confirmed_end();
         let suffix = &self.input[start..];
+        let previous_word = self
+            .confirmed
+            .last()
+            .map(|part| part.text.as_ref())
+            .or(self.previous_word.as_deref())
+            .filter(|_| !self.sensitive);
         let mut candidates = match self.dictionary.as_ref() {
             EngineDictionary::Table(dictionary) => table::translate(dictionary, suffix),
             EngineDictionary::Pinyin { dictionary, bigram } => {
-                let previous_word = self
-                    .confirmed
-                    .last()
-                    .map(|part| part.text.as_ref())
-                    .or(self.previous_word.as_deref())
-                    .filter(|_| !self.sensitive);
                 let mut candidates =
-                    script::translate(dictionary, suffix, bigram.as_ref(), previous_word);
+                    script::translate(dictionary, suffix, bigram.as_deref(), previous_word);
                 if self.mixed_input
                     && let Some(candidate) =
-                        mixed::translate(dictionary, suffix, bigram.as_ref(), previous_word)
+                        mixed::translate(dictionary, suffix, bigram.as_deref(), previous_word)
                 {
                     let exact = candidates
                         .partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
@@ -362,13 +362,20 @@ impl Session {
             learning.rank_exact(&mut candidates[..personal_count]);
             learning.rank_exact(&mut candidates[personal_count..exact_count]);
         }
-        if matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. }) {
+        if let EngineDictionary::Pinyin { dictionary, bigram } = self.dictionary.as_ref() {
             if start == 0 {
                 shortcut::insert(suffix, &mut candidates);
             }
             if !self.sensitive {
                 emoji::insert(&mut candidates, suffix.len(), self.menu.page_size());
             }
+            script::add_fallback(
+                dictionary,
+                suffix,
+                bigram.as_deref(),
+                previous_word,
+                &mut candidates,
+            );
         }
         self.preedit.clear();
         if !self.confirmed.is_empty() {

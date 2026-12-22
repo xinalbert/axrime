@@ -177,6 +177,10 @@ impl PinyinDictionary {
         self.syllables.graph(input)
     }
 
+    pub(crate) fn fuzzy_graph(&self, input: &str) -> Vec<Vec<Edge>> {
+        self.syllables.fuzzy_graph(input)
+    }
+
     pub(crate) fn correction_graph(
         &self,
         input: &str,

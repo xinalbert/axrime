@@ -138,6 +138,68 @@ fn insert_sentences(candidates: &mut Vec<Candidate>, sentences: Vec<Candidate>) 
     }
 }
 
+pub(crate) fn add_fallback(
+    dictionary: &PinyinDictionary,
+    input: &str,
+    model: Option<&BigramModel>,
+    previous_word: Option<&str>,
+    candidates: &mut Vec<Candidate>,
+) {
+    if input.is_empty()
+        || candidates
+            .iter()
+            .any(|candidate| candidate.input_range.end == input.len())
+    {
+        return;
+    }
+    let mut partial = Vec::new();
+    if !input.ends_with('\'') {
+        let graph = dictionary.fuzzy_graph(input);
+        let entries = dictionary.lookup(&graph, 0);
+        let mut fuzzy = ordered_candidates(
+            entries
+                .iter()
+                .filter(|&&(end, _)| end == input.len())
+                .map(|&(end, entry)| (MatchKind::Fuzzy, end, entry)),
+            dictionary.sort_order(),
+        );
+        let continuations = model.and_then(|model| model.after(previous_word?));
+        if fuzzy.is_empty() && graph.iter().flatten().any(|edge| edge.end == input.len()) {
+            fuzzy = sentence::compose(
+                dictionary,
+                &graph,
+                &entries,
+                model,
+                continuations,
+                input.len(),
+                SentenceMode::Fuzzy,
+            );
+        } else if let Some(continuations) = continuations {
+            rank_by_context(&mut fuzzy, continuations);
+        }
+        if fuzzy.is_empty() && candidates.is_empty() {
+            partial = ordered_candidates(
+                entries
+                    .into_iter()
+                    .map(|(end, entry)| (MatchKind::Fuzzy, end, entry)),
+                dictionary.sort_order(),
+            );
+        }
+        // Keep Space on the existing partial match when the normal lookup found one.
+        let index = candidates.len().min(1);
+        candidates.splice(index..index, fuzzy);
+    }
+    if candidates.is_empty() {
+        candidates.push(Candidate {
+            text: input.into(),
+            code: input.into(),
+            input_range: 0..input.len(),
+            match_kind: MatchKind::Literal,
+        });
+    }
+    candidates.append(&mut partial);
+}
+
 fn rank_by_context(candidates: &mut [Candidate], continuations: &Continuations) {
     candidates.sort_by_cached_key(|candidate| {
         Reverse(

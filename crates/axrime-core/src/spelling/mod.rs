@@ -3,6 +3,7 @@ use std::collections::HashMap;
 pub(crate) type SyllableId = usize;
 
 const MAX_CORRECTED_SYLLABLE_LEN: usize = 6;
+const MAX_FUZZY_PREFIX_LEN: usize = 5;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Edge {
@@ -13,6 +14,7 @@ pub(crate) struct Edge {
 #[derive(Debug, Default)]
 pub(crate) struct SyllableIndex {
     ids: HashMap<String, SyllableId>,
+    prefixes: HashMap<Box<str>, Vec<SyllableId>>,
     max_len: usize,
 }
 
@@ -23,12 +25,26 @@ impl SyllableIndex {
         }
         let id = self.ids.len();
         self.ids.insert(syllable.to_owned(), id);
+        for end in (1..syllable.len()).take(MAX_FUZZY_PREFIX_LEN) {
+            self.prefixes
+                .entry(syllable[..end].into())
+                .or_default()
+                .push(id);
+        }
         self.max_len = self.max_len.max(syllable.len());
         id
     }
 
     /// Keep every syllable edge reachable from the beginning of the input.
     pub(crate) fn graph(&self, input: &str) -> Vec<Vec<Edge>> {
+        self.build_graph(input, false)
+    }
+
+    pub(crate) fn fuzzy_graph(&self, input: &str) -> Vec<Vec<Edge>> {
+        self.build_graph(input, true)
+    }
+
+    fn build_graph(&self, input: &str, fuzzy: bool) -> Vec<Vec<Edge>> {
         let mut edges = vec![Vec::new(); input.len() + 1];
         let mut reachable = vec![false; edges.len()];
         reachable[0] = true;
@@ -40,6 +56,24 @@ impl SyllableIndex {
             for edge in self.exact_edges(input, start) {
                 reachable[edge.end] = true;
                 edges[start].push(edge);
+            }
+            if fuzzy {
+                for syllable_end in letter_ends(input, start, MAX_FUZZY_PREFIX_LEN) {
+                    let prefix = &input[start..syllable_end];
+                    let end = skip_separator(input, syllable_end);
+                    if prefix.len() != 1
+                        && !matches!(prefix, "zh" | "ch" | "sh")
+                        && end == syllable_end
+                        && end != input.len()
+                    {
+                        continue;
+                    }
+                    if let Some(syllables) = self.prefixes.get(prefix) {
+                        reachable[end] = true;
+                        edges[start]
+                            .extend(syllables.iter().map(|&syllable| Edge { end, syllable }));
+                    }
+                }
             }
         }
 

@@ -8,6 +8,10 @@ const CORRECTION: &str = concat!(
     "name: correction\nversion: 1\n...\n",
     "中\tzhong\t80\n重\tzhong\t30\n你\tni\t50\n好\thao\t50\n",
 );
+const FUZZY: &str = concat!(
+    "name: fuzzy\nversion: 1\n...\n",
+    "我\two\t80\n无\twu\t20\n不知道\tbu zhi dao\t100\n",
+);
 const SHORTCUTS: &str = concat!(
     "name: shortcuts\nversion: 1\n...\n",
     "皮\tpi\t20\n批\tpi\t10\nπ\tpi\t1\n摄氏度\tshe shi du\t20\n你\tni\t20\n",
@@ -331,7 +335,10 @@ fn date_shortcut_can_be_paged_and_committed_from_the_visible_candidates() {
         KeyOutcome::Handled
     );
     assert_eq!(session.view().preedit, "你rq");
-    assert!(session.view().page.is_none());
+    assert_eq!(
+        session.view().page.unwrap().candidates[0].match_kind,
+        MatchKind::Literal
+    );
     assert_eq!(
         session.process_key(KeyEvent::Space),
         KeyOutcome::Commit("你rq".into())
@@ -784,11 +791,83 @@ fn keeps_a_selectable_prefix_when_the_suffix_is_unknown() {
         KeyOutcome::Handled
     );
     assert_eq!(session.view().preedit, "西z");
-    assert!(session.view().page.is_none());
+    let page = session.view().page.unwrap();
+    assert_eq!(page.candidates[0].text.as_ref(), "z");
+    assert_eq!(page.candidates[0].input_range, 3..4);
+    assert_eq!(page.candidates[0].match_kind, MatchKind::Literal);
     assert_eq!(
-        session.process_key(KeyEvent::Space),
+        session.process_key(KeyEvent::Char('1')),
         KeyOutcome::Commit("西z".into())
     );
+}
+
+#[test]
+fn fuzzy_syllables_create_selectable_full_candidates() {
+    let dictionary = PinyinDictionary::parse(FUZZY).unwrap();
+    let mut session = Engine::new_pinyin(dictionary, 1).unwrap().new_session();
+    session.set_learning(Some(std::sync::Arc::default()));
+    type_code(&mut session, "wbzdw");
+    let view = session.view();
+    assert_eq!(view.preedit, "wbzdw");
+    assert_eq!(view.caret_byte, 5);
+    let page = view.page.unwrap();
+    assert_eq!(page.candidates[0].text.as_ref(), "我不知道我");
+    assert_eq!(page.candidates[0].code.as_ref(), "wo bu zhi dao wo");
+    assert_eq!(page.candidates[0].input_range, 0..5);
+    assert_eq!(page.candidates[0].match_kind, MatchKind::Fuzzy);
+    assert!(!page.is_last);
+    session.process_key(KeyEvent::PageDown);
+    assert_eq!(session.view().page.unwrap().number, 1);
+    session.process_key(KeyEvent::PageUp);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Commit("我不知道我".into())
+    );
+    assert!(session.take_selected_candidates().is_empty());
+
+    for (keys, expected) in [
+        ("bzhd", "不知道"),
+        ("buzhida", "不知道"),
+        ("w'b'z'd'w", "我不知道我"),
+    ] {
+        type_code(&mut session, keys);
+        let candidate = &session.view().page.unwrap().candidates[0];
+        assert_eq!(candidate.text.as_ref(), expected, "{keys}");
+        assert_eq!(candidate.input_range, 0..keys.len());
+        assert_eq!(
+            session.process_key(KeyEvent::Space),
+            KeyOutcome::Commit(expected.into())
+        );
+    }
+}
+
+#[test]
+fn keeps_literal_candidate_and_fuzzy_prefix_when_there_is_no_full_match() {
+    let mut session = new_session(FUZZY);
+    type_code(&mut session, "wqq");
+    let page = session.view().page.unwrap();
+    assert_eq!(page.candidates[0].text.as_ref(), "wqq");
+    assert_eq!(page.candidates[0].match_kind, MatchKind::Literal);
+    assert_eq!(page.candidates[1].text.as_ref(), "我");
+    assert_eq!(page.candidates[1].input_range, 0..1);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(session.view().preedit, "我qq");
+    assert_eq!(session.view().page.unwrap().candidates[0].input_range, 1..3);
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("我qq".into())
+    );
+
+    type_code(&mut session, "qqq");
+    assert_eq!(session.view().page.unwrap().candidates.len(), 1);
+    assert_eq!(
+        session.process_key(KeyEvent::Enter),
+        KeyOutcome::Commit("qqq".into())
+    );
+    assert!(session.view().page.is_none());
 }
 
 #[test]
@@ -1068,7 +1147,13 @@ fn preserves_clean_words_and_sentences_and_bounds_correction() {
 
     for keys in ["zhoongg", "zho'ng"] {
         type_code(&mut session, keys);
-        assert!(session.view().page.is_none(), "{keys}");
+        let page = session.view().page.unwrap();
+        assert_eq!(page.candidates[0].match_kind, MatchKind::Literal, "{keys}");
+        assert!(
+            page.candidates
+                .iter()
+                .all(|candidate| candidate.match_kind != MatchKind::Correction)
+        );
         assert_eq!(
             session.process_key(KeyEvent::Space),
             KeyOutcome::Commit(keys.into())
@@ -1109,7 +1194,10 @@ fn corrects_single_typos_in_phrases_and_sentences() {
 fn keeps_correction_within_one_syllable_per_input() {
     let mut session = new_session(PINYIN);
     type_code(&mut session, "in'haoshijei");
-    assert!(session.view().page.is_none());
+    assert_eq!(
+        session.view().page.unwrap().candidates[0].match_kind,
+        MatchKind::Literal
+    );
     assert_eq!(
         session.process_key(KeyEvent::Space),
         KeyOutcome::Commit("in'haoshijei".into())

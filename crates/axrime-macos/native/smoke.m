@@ -198,6 +198,16 @@ int main(int argc, const char *argv[]) {
                   @"commit Chinese and clear marked text");
         NSCAssert(!visibleCandidatePanel(), @"hide the panel on commit");
 
+        type(one, @"nh");
+        NSCAssert(waitForCandidateFrameAfter(nil), @"display abbreviated Pinyin matches");
+        NSCAssert(key(one, @"1", 0) && [first.committed isEqualToString:@"你好"] &&
+                  first.marked.length == 0, @"select the abbreviated candidate");
+        type(one, @"vvv");
+        NSCAssert(waitForCandidateFrameAfter(nil), @"keep the panel visible for unmatched input");
+        NSCAssert(key(one, @"1", 0) && [first.committed isEqualToString:@"vvv"] &&
+                  first.marked.length == 0 && !visibleCandidatePanel(),
+                  @"show and commit the literal candidate");
+
         type(one, @"nihao");
         NSCAssert(key(one, @",", 0) && [first.committed isEqualToString:@"你好，"] &&
                   first.marked.length == 0 && !visibleCandidatePanel(),
