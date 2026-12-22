@@ -15,6 +15,7 @@ export interface SettingsSnapshot {
   config: Settings;
   path: string;
   can_manage_pinyin_dictionary: boolean;
+  show_candidate_pager: boolean;
 }
 
 interface SchemaNode {

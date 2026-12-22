@@ -29,12 +29,6 @@ impl PanelPage {
 }
 
 #[repr(C)]
-struct PanelSize {
-    width: f32,
-    height: f32,
-}
-
-#[repr(C)]
 struct PanelPixels {
     bytes: *const u8,
     width: u32,
@@ -68,15 +62,6 @@ extern "C" fn axrime_panel_page_matches(page: &PanelPage, session: &InputSession
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn axrime_panel_page_size(page: &PanelPage) -> PanelSize {
-    let size = axrime_egui::size(page.view(), page.appearance.layout);
-    PanelSize {
-        width: size.x,
-        height: size.y,
-    }
-}
-
-#[unsafe(no_mangle)]
 unsafe extern "C" fn axrime_panel_page_free(page: *mut PanelPage) {
     // SAFETY: The caller consumes the single handle returned by axrime_panel_page_new.
     drop(unsafe { Box::from_raw(page) });
@@ -105,8 +90,9 @@ extern "C" fn axrime_panel_draw(
     page: &PanelPage,
     scale: f32,
     dark: bool,
+    max_width: f32,
 ) -> PanelPixels {
-    panel.draw_with_transparent_corners(page.view(), scale, page.appearance, dark);
+    panel.draw_compact(page.view(), scale, page.appearance, dark, max_width);
     let ([width, height], pixels) = panel.frame();
     PanelPixels {
         bytes: pixels.as_ptr(),

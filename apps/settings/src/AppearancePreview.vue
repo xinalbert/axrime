@@ -8,12 +8,13 @@ const props = defineProps<{
   count: number;
   background: string;
   highlight: string;
+  showPager: boolean;
   pageLabel: string;
 }>();
 
-const samples = ['你好', '拟好', '你', '拟', '你号', '妮', '泥', '尼', '呢'];
+const samples = ['我用 Python 分析数据', '我用', '我哟', '喔哟', '我', '握', '窝', '涡', '沃'];
 const candidates = computed(() => samples.slice(0, props.count));
-const paginated = computed(() => props.count < samples.length);
+const paginated = computed(() => props.showPager && props.count < samples.length);
 
 function contrastingText(hex: string) {
   const [red, green, blue] = [1, 3, 5].map(offset => {
@@ -69,6 +70,8 @@ const colors = computed(() => {
   --panel-control: #edf0f6;
   --panel-disabled: #979fae;
   display: inline-block;
+  max-width: min(100%, 688px);
+  box-sizing: border-box;
   padding: 6px;
   border-radius: 10px;
   box-shadow: inset 0 0 0 1px var(--panel-border);
@@ -98,17 +101,20 @@ const colors = computed(() => {
   padding: 0;
   margin: 0;
 }
-.horizontal .candidate-list { flex-direction: row; }
+.horizontal .candidate-list { flex-flow: row wrap; }
 .candidate-list li {
   display: flex;
   align-items: center;
-  height: 23px;
+  min-height: 23px;
+  max-width: 100%;
+  box-sizing: border-box;
   padding-right: 8px;
   border-radius: 6px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .candidate-list li span:first-child {
   width: 28px;
+  flex-shrink: 0;
   text-align: center;
   font: 11px monospace;
   color: var(--panel-secondary);

@@ -1,6 +1,6 @@
 # macOS 前端
 
-`axrime-egui` 渲染候选页，并通过 Fluent 选择简体中文或英文分页文案。它按系统首选语言顺序选择第一种受支持的语言，没有匹配时使用英文。macOS 用 InputMethodKit 收发输入事件和标记文本。后台串行绘制候选页，AppKit 在主线程将最新画面显示在不获取键盘焦点的面板中。
+`axrime-egui` 渲染候选页。macOS 用 InputMethodKit 收发输入事件和标记文本。后台串行绘制候选页，AppKit 在主线程将最新画面显示在不获取键盘焦点的面板中。
 
 ## 构建与原生冒烟测试
 
@@ -25,7 +25,7 @@ ditto target/AxRime.app "$HOME/Library/Input Methods/AxRime.app"
 
 覆盖安装系统目录里的版本后，如果菜单可以选中 AxRime，但键入拼音没有预编辑或候选，注销 macOS 账号并重新登录后再试。在 macOS 15.7.7 上已验证，重新登录后系统启动了 AxRime，键入 `nihao` 显示首选「你好」。
 
-候选超过一页时，用 `-` 翻上一页、`=` 翻下一页。也可以用 Page Up、Page Down 或点候选窗下方的翻页按钮。
+候选超过一页时，用 `-` 或 Page Up 翻上一页，用 `=` 或 Page Down 翻下一页。候选文字超出可用宽度时会换行。
 
 单按左 Shift 或右 Shift，松开时切换中英文。光标附近会短暂显示「中」或「A」。切到英文会按原样上屏当前预编辑，之后由应用直接接收英文字母和标点。再单按一次 Shift 回到拼音。Shift+A 等组合键保留原有行为。
 

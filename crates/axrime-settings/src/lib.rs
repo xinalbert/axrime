@@ -207,6 +207,7 @@ struct SettingsSnapshot {
     config: Settings,
     path: String,
     can_manage_pinyin_dictionary: bool,
+    show_candidate_pager: bool,
 }
 
 #[derive(Deserialize)]
@@ -240,6 +241,7 @@ async fn get_config(State(state): State<Arc<Server>>) -> Result<Json<SettingsSna
             config: state.store.read()?,
             path: state.store.path().display().to_string(),
             can_manage_pinyin_dictionary: cfg!(target_os = "macos"),
+            show_candidate_pager: !cfg!(target_os = "macos"),
         })
     })
     .await

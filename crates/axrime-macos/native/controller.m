@@ -76,26 +76,28 @@ static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
 @interface AxrimeCandidateFrame : NSObject
 @property(nonatomic, readonly) AxrimePanelPage *page;
 @property(nonatomic, readonly) CGFloat scale;
+@property(nonatomic, readonly) CGFloat maxWidth;
 @property(nonatomic, readonly) BOOL dark;
 @property(nonatomic, readonly) CGImageRef image;
 @property(nonatomic, readonly) AxrimePanelHits *hits;
-- (instancetype)initWithPage:(AxrimePanelPage *)page scale:(CGFloat)scale dark:(BOOL)dark;
+- (instancetype)initWithPage:(AxrimePanelPage *)page scale:(CGFloat)scale dark:(BOOL)dark maxWidth:(CGFloat)maxWidth;
 - (void)renderWith:(AxrimePanel *)renderer;
 @end
 
 @implementation AxrimeCandidateFrame
 
-- (instancetype)initWithPage:(AxrimePanelPage *)page scale:(CGFloat)scale dark:(BOOL)dark {
+- (instancetype)initWithPage:(AxrimePanelPage *)page scale:(CGFloat)scale dark:(BOOL)dark maxWidth:(CGFloat)maxWidth {
     if ((self = [super init])) {
         _page = page;
         _scale = scale;
         _dark = dark;
+        _maxWidth = maxWidth;
     }
     return self;
 }
 
 - (void)renderWith:(AxrimePanel *)renderer {
-    const AxrimePanelPixels pixels = axrime_panel_draw(renderer, _page, (float)_scale, _dark);
+    const AxrimePanelPixels pixels = axrime_panel_draw(renderer, _page, (float)_scale, _dark, (float)_maxWidth);
     _hits = pixels.hits;
     const size_t stride = (size_t)pixels.width * 4;
     NSData *data = [NSData dataWithBytes:pixels.bytes length:stride * pixels.height];
@@ -135,7 +137,8 @@ static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
     __weak AxrimeClientSession *_owner;
     AxrimeCandidateFrame *_requested;
     AxrimeCandidateFrame *_displayed;
-    NSRect _position;
+    NSRect _anchor;
+    NSRect _visibleFrame;
     BOOL _rendering;
 }
 
@@ -162,33 +165,33 @@ static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
     }
 
     const CGFloat scale = screen.backingScaleFactor;
+    const NSRect visibleFrame = screen.visibleFrame;
+    const CGFloat maxWidth = NSWidth(visibleFrame);
     NSString *appearance = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:
         @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
     const BOOL dark = [appearance isEqualToString:NSAppearanceNameDarkAqua];
+    if (_owner != owner) {
+        [self hideFor:_owner];
+    }
     AxrimeCandidateFrame *request = _requested;
-    if (_owner != owner || !request || request.scale != scale || request.dark != dark ||
+    if (!request || request.scale != scale || request.dark != dark || request.maxWidth != maxWidth ||
         !axrime_panel_page_matches(request.page, session)) {
         AxrimePanelPage *page = axrime_panel_page_new(session);
         if (!page) {
             [self hideFor:owner];
             return;
         }
-        request = [[AxrimeCandidateFrame alloc] initWithPage:page scale:scale dark:dark];
+        request = [[AxrimeCandidateFrame alloc] initWithPage:page scale:scale dark:dark maxWidth:maxWidth];
         _requested = request;
         _owner = owner;
-        // Candidate slots and click regions must always describe the same page.
-        if (_displayed) {
-            [self clearFrame];
-        }
     }
-    const AxrimePanelSize size = axrime_panel_page_size(request.page);
-    const NSRect position = frameNextToCaret(NSMakeSize(size.width, size.height), anchor, screen.visibleFrame);
-    const BOOL moved = !NSEqualRects(_position, position);
-    _position = position;
+    const BOOL moved = !NSEqualRects(_anchor, anchor) || !NSEqualRects(_visibleFrame, visibleFrame);
+    _anchor = anchor;
+    _visibleFrame = visibleFrame;
     if (_displayed == request) {
         if (moved) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (self->_displayed == request) {
+                if (self->_displayed == request && self->_requested == request) {
                     [self present:request];
                 }
             });
@@ -231,21 +234,27 @@ static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
     if (!_panel) {
         _panel = [AxrimeCandidatePanel new];
     }
-    if (!NSEqualRects(_panel.frame, _position)) {
-        [_panel setFrame:_position display:NO];
+    const NSSize size = NSMakeSize(CGImageGetWidth(request.image) / request.scale,
+                                   CGImageGetHeight(request.image) / request.scale);
+    const NSRect position = frameNextToCaret(size, _anchor, _visibleFrame);
+    const BOOL resized = !NSEqualSizes(_panel.frame.size, size);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!NSEqualRects(_panel.frame, position)) {
+        [_panel setFrame:position display:NO];
     }
     if (_displayed != request) {
         CALayer *layer = _panel.candidateView.layer;
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
         layer.contentsScale = request.scale;
         layer.contents = (__bridge id)request.image;
-        [CATransaction commit];
         _panel.candidateView.owner = owner;
         _panel.ignoresMouseEvents = NO;
         _displayed = request;
-        [_panel invalidateShadow];
+        if (resized) {
+            [_panel invalidateShadow];
+        }
     }
+    [CATransaction commit];
     if (!_panel.isVisible) {
         [_panel orderFrontRegardless];
     }
@@ -368,7 +377,7 @@ static BOOL englishMode;
 
 @implementation AxrimeClientSession {
     AxrimeSession *_session;
-    BOOL _hasMarkedText;
+    NSString *_markedText;
     BOOL _sensitive;
     BOOL _shiftDown;
     NSUInteger _pendingShiftKey;
@@ -409,8 +418,8 @@ static BOOL englishMode;
     }
     [candidatePanel hideFor:self];
     [modePanel hideFor:self];
-    if (_hasMarkedText) {
-        _hasMarkedText = NO;
+    if (_markedText.length) {
+        _markedText = nil;
         [_client setMarkedText:@"" selectionRange:NSMakeRange(0, 0)
               replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
     }
@@ -480,7 +489,7 @@ static BOOL englishMode;
 - (void)mouseDownAtIndex:(NSUInteger)index {
     _pendingShiftKey = NSNotFound;
     [modePanel hideFor:self];
-    if (_hasMarkedText && index != NSNotFound) {
+    if (_markedText.length && index != NSNotFound) {
         const NSRange marked = [_client markedRange];
         if (marked.location != NSNotFound && !NSLocationInRange(index, marked)) {
             [self cancel];
@@ -504,7 +513,7 @@ static BOOL englishMode;
     const NSRange replace = NSMakeRange(NSNotFound, NSNotFound);
     NSString *commit = stringFromText(axrime_session_commit(_session));
     if (commit.length) {
-        _hasMarkedText = NO;
+        _markedText = nil;
         [candidatePanel hideFor:self];
         [client insertText:commit replacementRange:replace];
         axrime_session_finish_selection(_session, IsSecureEventInputEnabled());
@@ -512,8 +521,10 @@ static BOOL englishMode;
     }
 
     NSString *preedit = stringFromText(axrime_session_preedit(_session));
-    _hasMarkedText = preedit.length != 0;
-    [client setMarkedText:preedit selectionRange:NSMakeRange(preedit.length, 0) replacementRange:replace];
+    if ((_markedText.length || preedit.length) && ![_markedText isEqualToString:preedit]) {
+        _markedText = preedit;
+        [client setMarkedText:preedit selectionRange:NSMakeRange(preedit.length, 0) replacementRange:replace];
+    }
     if (!axrime_session_has_candidates(_session)) {
         [candidatePanel hideFor:self];
         return;

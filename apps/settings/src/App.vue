@@ -316,6 +316,7 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
             :count="typeof draft === 'number' && valid ? draft : snapshot.config.input.candidate_count"
             :background="appearance.background ?? themeColors.background"
             :highlight="appearance.highlight ?? themeColors.highlight"
+            :show-pager="snapshot.show_candidate_pager"
             :page-label="t('preview-page', { number: 1 })"
           />
         </div>

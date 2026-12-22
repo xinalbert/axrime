@@ -5,6 +5,7 @@
 
 @interface TestClient : NSObject
 @property(nonatomic, copy) NSString *marked;
+@property(nonatomic) NSUInteger markedUpdates;
 @property(nonatomic, copy) NSString *committed;
 @end
 
@@ -13,6 +14,7 @@
     (void)replacement;
     NSCAssert(selection.location == text.length, @"caret is at the end of marked text");
     self.marked = text;
+    self.markedUpdates++;
 }
 - (void)insertText:(NSString *)text replacementRange:(NSRange)replacement {
     (void)replacement;
@@ -95,11 +97,12 @@ static NSWindow *visibleCandidatePanel(void) {
     return nil;
 }
 
-static NSWindow *waitForCandidateFrame(void) {
+static NSWindow *waitForCandidateFrameAfter(id previousImage) {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2];
     while ([deadline timeIntervalSinceNow] > 0) {
         NSWindow *panel = visibleCandidatePanel();
-        if (panel.contentView.layer.contents) {
+        id image = panel.contentView.layer.contents;
+        if (image && image != previousImage) {
             return panel;
         }
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
@@ -157,7 +160,7 @@ int main(int argc, const char *argv[]) {
         type(one, @"nihao");
         NSCAssert([first.marked isEqualToString:@"nihao"], @"show pinyin as marked text");
         NSCAssert(!visibleCandidatePanel(), @"typing returns before the first frame is presented");
-        NSWindow *verticalPanel = waitForCandidateFrame();
+        NSWindow *verticalPanel = waitForCandidateFrameAfter(nil);
         NSCAssert(verticalPanel, @"publish the rendered candidate frame");
         NSCAssert(!verticalPanel.isOpaque && !verticalPanel.contentView.layer.isOpaque,
                   @"the window and image layer must preserve the rounded corners' alpha");
@@ -171,12 +174,17 @@ int main(int argc, const char *argv[]) {
         }
         NSCAssert(!key(one, @"a", NSEventModifierFlagCommand), @"pass through Command-A");
         NSCAssert(!key(one, @"=", NSEventModifierFlagCommand), @"pass through Command-Equals");
+        id displayedImage = verticalPanel.contentView.layer.contents;
+        const NSUInteger markedUpdates = first.markedUpdates;
         NSCAssert(key(one, @"=", 0), @"page down with =");
+        NSCAssert(verticalPanel.isVisible && verticalPanel.contentView.layer.contents == displayedImage,
+                  @"keep the last complete image visible during redraw");
+        NSCAssert(first.markedUpdates == markedUpdates, @"paging does not resend unchanged marked text");
         [one selectAtPoint:NSMakePoint(20, 20)];
         NSCAssert(first.committed.length == 0 && [first.marked isEqualToString:@"nihao"],
                   @"a click cannot select from the previous frame while the new page is pending");
         NSCAssert(key(one, @"-", 0), @"page up with - before the pending frame is presented");
-        NSWindow *returned = waitForCandidateFrame();
+        NSWindow *returned = waitForCandidateFrameAfter(displayedImage);
         NSCAssert(returned && NSHeight(returned.frame) == verticalHeight,
                   @"paging keeps the appearance in use when composition began");
         NSCAssert([first.marked isEqualToString:@"nihao"], @"paging preserves marked text");
@@ -191,7 +199,7 @@ int main(int argc, const char *argv[]) {
         [two activate:(id<IMKTextInput>)second];
         type(two, @"hao");
         NSCAssert([second.marked isEqualToString:@"hao"], @"use a separate input session");
-        NSWindow *panel = waitForCandidateFrame();
+        NSWindow *panel = waitForCandidateFrameAfter(nil);
         NSCAssert(panel, @"show candidates for the second client");
         if (argc == 3) {
             NSCAssert(NSHeight(panel.frame) < verticalHeight, @"read horizontal layout for new composition");

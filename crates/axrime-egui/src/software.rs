@@ -1,9 +1,9 @@
 use axrime_config::Appearance;
 use axrime_core::CandidatePage;
-use egui::{Context, Pos2, RawInput, Rect, ViewportId};
+use egui::{Context, Pos2, RawInput, Rect, ViewportId, vec2};
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 
-use crate::{Locale, PanelAction};
+use crate::{Locale, PanelAction, PanelStyle};
 
 pub struct SoftwarePanel {
     context: Context,
@@ -38,17 +38,38 @@ impl SoftwarePanel {
         appearance: Appearance,
         system_dark: bool,
     ) {
-        self.draw_page(page, scale, appearance, system_dark, false);
+        self.draw_page(
+            page,
+            scale,
+            appearance,
+            system_dark,
+            PanelStyle {
+                transparent_corners: false,
+                show_pager: true,
+                max_width: crate::MAX_WIDTH,
+            },
+        );
     }
 
-    pub fn draw_with_transparent_corners(
+    pub fn draw_compact(
         &mut self,
         page: CandidatePage<'_>,
         scale: f32,
         appearance: Appearance,
         system_dark: bool,
+        max_width: f32,
     ) {
-        self.draw_page(page, scale, appearance, system_dark, true);
+        self.draw_page(
+            page,
+            scale,
+            appearance,
+            system_dark,
+            PanelStyle {
+                transparent_corners: true,
+                show_pager: false,
+                max_width,
+            },
+        );
     }
 
     fn draw_page(
@@ -57,17 +78,15 @@ impl SoftwarePanel {
         scale: f32,
         appearance: Appearance,
         system_dark: bool,
-        transparent_corners: bool,
+        mut style: PanelStyle,
     ) {
         self.scale = scale.clamp(1.0, 4.0);
-        let points = crate::size(page, appearance.layout);
-        let pixels = (points * self.scale).ceil();
-        let [width, height] = [pixels.x as u32, pixels.y as u32];
-        self.size = [width, height];
-        self.pixels.resize(width as usize * height as usize, [0; 4]);
-        self.pixels.fill([0; 4]);
+        style.max_width = style.max_width.clamp(152.0, crate::MAX_WIDTH).floor();
         let mut input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, points)),
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                vec2(style.max_width, f32::INFINITY),
+            )),
             ..Default::default()
         };
         input
@@ -81,16 +100,22 @@ impl SoftwarePanel {
             } else {
                 egui::Visuals::light()
             });
+        let mut points = egui::Vec2::ZERO;
         let output = self.context.run(input, |context| {
-            self.regions = crate::candidates(
+            (points, self.regions) = crate::candidates_with_style(
                 context,
                 page,
                 &self.locale,
                 appearance,
                 system_dark,
-                transparent_corners,
+                &style,
             );
         });
+        let pixels = (points * self.scale).ceil();
+        let [width, height] = [pixels.x as u32, pixels.y as u32];
+        self.size = [width, height];
+        self.pixels.resize(width as usize * height as usize, [0; 4]);
+        self.pixels.fill([0; 4]);
         let primitives = self
             .context
             .tessellate(output.shapes, output.pixels_per_point);
@@ -222,6 +247,31 @@ mod tests {
     }
 
     #[test]
+    fn compact_pages_leave_room_only_for_candidates() {
+        let dictionary = TableDictionary::parse(include_str!(
+            "../../axrime-core/tests/fixtures/mini_table.dict.yaml"
+        ))
+        .unwrap();
+        let mut session = Engine::new(dictionary, 2).unwrap().new_session();
+        session.process_key(KeyEvent::Char('a'));
+        let mut panel = SoftwarePanel::new(&["zh-CN"]);
+        for key in [KeyEvent::PageDown, KeyEvent::PageUp] {
+            let page = session.view().page.unwrap();
+            assert!(page.is_paginated());
+            panel.draw_compact(page, 2.0, Appearance::default(), true, 600.0);
+            let regions = panel.hit_regions();
+            assert_eq!(regions.len(), page.candidates.len());
+            let (last, action) = regions.last().unwrap();
+            assert_eq!(*action, PanelAction::Select(page.candidates.len() - 1));
+            assert_eq!(
+                panel.frame().0[1],
+                ((last.bottom() + crate::INSET) * 2.0) as u32
+            );
+            session.process_key(key);
+        }
+    }
+
+    #[test]
     fn custom_colors_and_horizontal_clicks_use_the_rendered_layout() {
         let dictionary = TableDictionary::parse(include_str!(
             "../../axrime-core/tests/fixtures/mini_table.dict.yaml"
@@ -246,5 +296,42 @@ mod tests {
         assert_eq!(panel.click(26.0, 40.0), Some(PanelAction::Select(0)));
         let second = panel.click(126.0, 40.0).and_then(PanelAction::key).unwrap();
         assert_eq!(session.process_key(second), KeyOutcome::Commit("乙".into()));
+    }
+
+    #[test]
+    fn long_candidates_wrap_without_changing_selection_keys() {
+        let text = "我用 Python 分析数据，再用 Rust 整理结果".repeat(8);
+        let source = format!("name: long\nversion: 1\n...\n{text}\ta\t2\n乙\ta\t1\n");
+        let mut session = Engine::new(TableDictionary::parse(&source).unwrap(), 2)
+            .unwrap()
+            .new_session();
+        session.process_key(KeyEvent::Char('a'));
+        let mut panel = SoftwarePanel::new(&["zh-CN"]);
+        for layout in [CandidateLayout::Horizontal, CandidateLayout::Vertical] {
+            panel.draw(
+                session.view().page.unwrap(),
+                2.0,
+                Appearance {
+                    layout,
+                    ..Appearance::default()
+                },
+                false,
+            );
+            let regions = panel.hit_regions();
+            let first = regions[0].0;
+            let second = regions[1].0;
+            assert!(first.height() > crate::ROW_HEIGHT);
+            assert!(second.top() >= first.bottom());
+            assert_eq!(
+                panel.click(first.center().x * 2.0, first.center().y * 2.0),
+                Some(PanelAction::Select(0))
+            );
+            assert_eq!(
+                panel.click(second.center().x * 2.0, second.center().y * 2.0),
+                Some(PanelAction::Select(1))
+            );
+        }
+        let key = panel.hit_regions()[0].1.key().unwrap();
+        assert_eq!(session.process_key(key), KeyOutcome::Commit(text));
     }
 }
