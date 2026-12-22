@@ -16,6 +16,10 @@ if(NOT EXISTS "${AXRIME_SETTINGS_BINARY}" OR
     message(FATAL_ERROR "Build axrime-settings and the web UI, then pass their paths to CMake")
 endif()
 set(AXRIME_SETTINGS_COMMAND "${CMAKE_INSTALL_FULL_LIBEXECDIR}/axrime/axrime-settings")
+set(AXRIME_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../assets/icons")
+set(AXRIME_IBUS_ICON "${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/256x256/apps/axrime.png")
+install(FILES "${AXRIME_ICON_DIR}/axrime.png" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps")
+install(FILES "${AXRIME_ICON_DIR}/axrime.svg" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps")
 install(PROGRAMS "${AXRIME_SETTINGS_BINARY}" DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/axrime" RENAME axrime-settings)
 install(DIRECTORY "${AXRIME_SETTINGS_ASSETS}/" DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/axrime/settings")
 

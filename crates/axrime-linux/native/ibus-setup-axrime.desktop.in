@@ -3,5 +3,6 @@ Type=Application
 Name=AxRime Settings
 Name[zh_CN]=AxRime 设置
 Exec="@AXRIME_SETTINGS_COMMAND@"
+Icon=axrime
 NoDisplay=true
 Terminal=false
