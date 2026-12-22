@@ -75,6 +75,12 @@ static NSPanel *visibleModePanel(void) {
     return nil;
 }
 
+static NSString *visibleModeLabel(void) {
+    NSBox *box = (NSBox *)visibleModePanel().contentView;
+    NSView *view = box.contentView.subviews.firstObject;
+    return [view isKindOfClass:NSTextField.class] ? ((NSTextField *)view).stringValue : nil;
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSCAssert(argc == 2 || argc == 3, @"pass the icon path and optional temporary test config path");
@@ -151,8 +157,7 @@ int main(int argc, const char *argv[]) {
         NSPanel *modePanel = visibleModePanel();
         NSCAssert(modePanel && modePanel.ignoresMouseEvents && !modePanel.canBecomeKeyWindow,
                   @"show the mode indicator without taking focus or clicks");
-        NSCAssert([modePanel.title isEqualToString:NSLocalizedString(@"English", nil)],
-                  @"identify English mode in the indicator");
+        NSCAssert([visibleModeLabel() isEqualToString:@"A"], @"show A for English mode");
         NSCAssert(([controller recognizedEvents:nil] & NSEventMaskFlagsChanged) != 0,
                   @"subscribe to modifier events through InputMethodKit");
         NSCAssert(!key(one, @"n", 0) && !key(one, @"-", 0) && !key(one, @" ", 0),
@@ -164,8 +169,7 @@ int main(int argc, const char *argv[]) {
         NSCAssert(!key(two, @"h", 0), @"keep English mode across clients");
         modifier(two, kVK_RightShift, NSEventModifierFlagShift);
         modifier(two, kVK_RightShift, 0);
-        NSCAssert([visibleModePanel().title isEqualToString:NSLocalizedString(@"Chinese", nil)],
-                  @"identify Chinese mode in the indicator");
+        NSCAssert([visibleModeLabel() isEqualToString:@"中"], @"show 中 for Chinese mode");
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.25]];
         NSCAssert(!visibleModePanel(), @"dismiss the mode indicator automatically");
         modifier(two, kVK_Shift, NSEventModifierFlagShift);

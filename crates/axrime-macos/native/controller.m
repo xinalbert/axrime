@@ -278,7 +278,7 @@ static BOOL englishMode;
         if (!modePanel) {
             modePanel = [AxrimeModePanel new];
         }
-        NSString *mode = englishMode ? NSLocalizedString(@"English", nil) : NSLocalizedString(@"Chinese", nil);
+        NSString *mode = englishMode ? @"A" : @"中";
         [modePanel showMode:mode forSession:self anchor:anchor];
     }
 }
