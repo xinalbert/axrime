@@ -89,6 +89,36 @@ fn keeps_both_changan_paths_and_edits_the_separator() {
 }
 
 #[test]
+fn keeps_phrase_order_and_separates_prefix_syllables() {
+    let source = concat!(
+        "name: phrase_prefix\nversion: 1\nsort: original\n...\n",
+        "西岸\txi an\t5\n西巷\txi ang\t100\n西安\txi an\t20\n",
+        "西\txi\t200\n西岸边\txi an bian\t50\n先\txian\t20\n",
+    );
+    let mut session = new_session(source);
+    type_code(&mut session, "xi'an");
+    let candidates = session.view().page.unwrap().candidates;
+    let texts: Vec<_> = candidates
+        .iter()
+        .map(|candidate| candidate.text.as_ref())
+        .collect();
+    assert_eq!(texts, ["西岸", "西安", "西"]);
+    assert_eq!(candidates[1].input_range, 0..5);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Commit("西安".into())
+    );
+
+    for (code, text) in [("xi'ang", "西巷"), ("xi'anbian", "西岸边")] {
+        type_code(&mut session, code);
+        assert_eq!(
+            session.process_key(KeyEvent::Char('1')),
+            KeyOutcome::Commit(text.into())
+        );
+    }
+}
+
+#[test]
 fn validates_pinyin_dictionary_codes() {
     for code in [" xi", "xi ", "xi  an", "xi'an", "xi1"] {
         let source = format!("name: bad\nversion: 1\n...\n西安\t{code}\n");

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::ops::Range;
 
 use crate::spelling::{Edge, SyllableId, SyllableIndex};
 
@@ -6,8 +6,75 @@ use super::{DictionaryError, Entry, SortOrder, source};
 
 #[derive(Debug, Default)]
 struct PhraseNode {
-    next: HashMap<SyllableId, usize>,
-    entries: Vec<usize>,
+    edges: Range<usize>,
+    entries: Range<usize>,
+}
+
+#[derive(Debug)]
+struct PhraseEdge {
+    syllable: SyllableId,
+    target: usize,
+}
+
+struct PendingNode {
+    node: usize,
+    entries: Range<usize>,
+    prefix_len: usize,
+}
+
+fn build_phrases(entries: &[Entry]) -> (SyllableIndex, Vec<PhraseNode>, Vec<PhraseEdge>) {
+    let mut syllables = SyllableIndex::default();
+    let mut nodes = vec![PhraseNode::default()];
+    let mut edges = Vec::<PhraseEdge>::new();
+    let mut pending = vec![PendingNode {
+        node: 0,
+        entries: 0..entries.len(),
+        prefix_len: 0,
+    }];
+
+    while let Some(PendingNode {
+        node,
+        entries: range,
+        prefix_len,
+    }) = pending.pop()
+    {
+        // Sorted codes put the exact phrase first, then the groups for each next syllable.
+        let matched =
+            entries[range.clone()].partition_point(|entry| entry.code.len() == prefix_len);
+        let edge_start = edges.len();
+        let mut group_start = range.start + matched;
+        while group_start < range.end {
+            let suffix_start = prefix_len + usize::from(prefix_len != 0);
+            let suffix = &entries[group_start].code[suffix_start..];
+            let syllable = suffix.split(' ').next().expect("valid dictionary code");
+            let group_end = group_start
+                + entries[group_start..range.end].partition_point(|entry| {
+                    let suffix = &entry.code[suffix_start..];
+                    // A byte prefix alone would put syllables such as an and ang together.
+                    suffix
+                        .strip_prefix(syllable)
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+                });
+            let target = nodes.len();
+            nodes.push(PhraseNode::default());
+            pending.push(PendingNode {
+                node: target,
+                entries: group_start..group_end,
+                prefix_len: suffix_start + syllable.len(),
+            });
+            edges.push(PhraseEdge {
+                syllable: syllables.intern(syllable),
+                target,
+            });
+            group_start = group_end;
+        }
+        edges[edge_start..].sort_unstable_by_key(|edge| edge.syllable);
+        nodes[node] = PhraseNode {
+            edges: edge_start..edges.len(),
+            entries: range.start..range.start + matched,
+        };
+    }
+    (syllables, nodes, edges)
 }
 
 /// Full-pinyin dictionary indexed by sequences of syllables.
@@ -17,12 +84,13 @@ pub struct PinyinDictionary {
     sentence_weight_normalizer: f64,
     syllables: SyllableIndex,
     phrases: Vec<PhraseNode>,
+    edges: Vec<PhraseEdge>,
 }
 
 impl PinyinDictionary {
     /// Codes contain lowercase syllables separated by single ASCII spaces.
     pub fn parse(source: &str) -> Result<Self, DictionaryError> {
-        let source = source::parse(source, |code| {
+        let mut source = source::parse(source, |code| {
             if code.split(' ').all(|syllable| {
                 !syllable.is_empty() && syllable.bytes().all(|byte| byte.is_ascii_lowercase())
             }) {
@@ -31,21 +99,7 @@ impl PinyinDictionary {
                 Err("pinyin code must contain lowercase syllables separated by single spaces")
             }
         })?;
-        let mut syllables = SyllableIndex::default();
-        let mut phrases = vec![PhraseNode::default()];
-        for (entry_index, entry) in source.entries.iter().enumerate() {
-            let mut node = 0;
-            for syllable in entry.code.split(' ') {
-                let syllable = syllables.intern(syllable);
-                let next = phrases.len();
-                let child = *phrases[node].next.entry(syllable).or_insert(next);
-                if child == next {
-                    phrases.push(PhraseNode::default());
-                }
-                node = child;
-            }
-            phrases[node].entries.push(entry_index);
-        }
+        // Sum in source order so changing index layout does not change sentence scores.
         let max_weight = source
             .entries
             .iter()
@@ -58,11 +112,18 @@ impl PinyinDictionary {
             .map(|entry| entry.weight.max(0.0) / max_weight + 1.0 / max_weight)
             .sum();
         let sentence_weight_normalizer = max_weight.ln() + scaled_total.max(1.0 / max_weight).ln();
+        source.entries.sort_unstable_by(|left, right| {
+            left.code
+                .cmp(&right.code)
+                .then_with(|| left.source_index.cmp(&right.source_index))
+        });
+        let (syllables, phrases, edges) = build_phrases(&source.entries);
         Ok(Self {
             source,
             sentence_weight_normalizer,
             syllables,
             phrases,
+            edges,
         })
     }
 
@@ -100,13 +161,16 @@ impl PinyinDictionary {
         while let Some((offset, node)) = stack.pop() {
             let node = &self.phrases[node];
             matches.extend(
-                node.entries
+                self.source.entries[node.entries.clone()]
                     .iter()
-                    .map(|&index| (offset, &self.source.entries[index])),
+                    .map(|entry| (offset, entry)),
             );
+            let outgoing = &self.edges[node.edges.clone()];
             for edge in &edges[offset] {
-                if let Some(&child) = node.next.get(&edge.syllable) {
-                    stack.push((edge.end, child));
+                if let Ok(index) =
+                    outgoing.binary_search_by_key(&edge.syllable, |child| child.syllable)
+                {
+                    stack.push((edge.end, outgoing[index].target));
                 }
             }
         }
