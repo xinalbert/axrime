@@ -102,4 +102,35 @@ mod tests {
             KeyOutcome::Commit("乙".into())
         );
     }
+
+    #[test]
+    fn pager_clicks_follow_the_visible_page_boundaries() {
+        let dictionary = TableDictionary::parse(include_str!(
+            "../../axrime-core/tests/fixtures/mini_table.dict.yaml"
+        ))
+        .unwrap();
+        let mut session = Engine::new(dictionary, 2).unwrap().new_session();
+        session.process_key(KeyEvent::Char('a'));
+        let mut panel = SoftwarePanel::new(&["en"]);
+        let previous = crate::WIDTH - 58.0;
+        let next = crate::WIDTH - 22.0;
+
+        panel.draw(session.view().page.unwrap(), 1.0, true);
+        let ([_, height], _) = panel.frame();
+        let footer = height as f32 - 16.0;
+        assert_eq!(panel.click(previous, footer), None);
+        let action = panel.click(next, footer).unwrap();
+        assert_eq!(action, PanelAction::NextPage);
+        session.process_key(action.key().unwrap());
+
+        panel.draw(session.view().page.unwrap(), 1.0, false);
+        let ([_, height], _) = panel.frame();
+        let footer = height as f32 - 16.0;
+        assert_eq!(
+            panel.click(previous, footer),
+            Some(PanelAction::PreviousPage)
+        );
+        assert_eq!(panel.click(next, footer), None);
+        assert_eq!(session.view().page.unwrap().candidates[0].text, "丙");
+    }
 }

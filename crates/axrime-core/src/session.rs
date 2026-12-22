@@ -103,6 +103,11 @@ impl Session {
             KeyEvent::PageUp | KeyEvent::PageDown if self.menu.selected().is_some() => {
                 self.menu.move_page(key == KeyEvent::PageDown);
             }
+            KeyEvent::Char(ch @ ('-' | '='))
+                if self.menu.page().is_some_and(|page| page.is_paginated()) =>
+            {
+                self.menu.move_page(ch == '=');
+            }
             _ => return KeyOutcome::Unhandled,
         }
         KeyOutcome::Handled

@@ -109,6 +109,53 @@ fn edit_resets_paging_and_space_commits_highlighted_candidate() {
 }
 
 #[test]
+fn minus_and_equals_page_without_intercepting_single_page_punctuation() {
+    let mut session = engine(2).new_session();
+    for key in ['-', '='] {
+        assert_eq!(
+            session.process_key(KeyEvent::Char(key)),
+            KeyOutcome::Unhandled
+        );
+    }
+    session.process_key(KeyEvent::Char('z'));
+    for key in ['-', '='] {
+        assert_eq!(
+            session.process_key(KeyEvent::Char(key)),
+            KeyOutcome::Unhandled
+        );
+    }
+    assert_eq!(session.view().preedit, "z");
+    session.process_key(KeyEvent::Escape);
+
+    session.process_key(KeyEvent::Char('a'));
+    assert_eq!(
+        session.process_key(KeyEvent::Char('-')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(page_text(&session), ["甲", "乙"]);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('=')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(page_text(&session), ["丙"]);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('=')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(page_text(&session), ["丙"]);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('-')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(page_text(&session), ["甲", "乙"]);
+    assert_eq!(session.view().preedit, "a");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Commit("乙".into())
+    );
+}
+
+#[test]
 fn composition_is_per_session_and_unhandled_keys_preserve_it() {
     let engine = engine(2);
     let mut first = engine.new_session();

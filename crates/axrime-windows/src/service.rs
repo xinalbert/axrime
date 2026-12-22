@@ -258,6 +258,8 @@ fn key_event(key: WPARAM) -> Option<KeyEvent> {
         VK_PRIOR => KeyEvent::PageUp,
         VK_NEXT => KeyEvent::PageDown,
         VK_OEM_7 => KeyEvent::Char('\''),
+        VK_OEM_MINUS => KeyEvent::Char('-'),
+        VK_OEM_PLUS => KeyEvent::Char('='),
         _ => return None,
     })
 }
@@ -270,6 +272,7 @@ fn accepts_key(state: &StateRef, key: KeyEvent) -> bool {
     let view = state.session.view();
     match key {
         KeyEvent::Char('a'..='z') => true,
+        KeyEvent::Char('-' | '=') => view.page.is_some_and(|page| page.is_paginated()),
         KeyEvent::Char('\'') | KeyEvent::Backspace | KeyEvent::Escape | KeyEvent::Space => {
             !view.preedit.is_empty()
         }

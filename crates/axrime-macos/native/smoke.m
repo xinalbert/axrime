@@ -64,10 +64,15 @@ int main(int argc, const char *argv[]) {
         AxrimeClientSession *two = [AxrimeClientSession new];
 
         [one activate:(id<IMKTextInput>)first];
+        NSCAssert(!key(one, @"-", 0) && !key(one, @"=", 0),
+                  @"pass punctuation through outside composition");
         type(one, @"nihao");
         NSCAssert([first.marked isEqualToString:@"nihao"], @"show pinyin as marked text");
         NSCAssert(visibleCandidatePanel(), @"draw and show the egui panel over Metal");
         NSCAssert(!key(one, @"a", NSEventModifierFlagCommand), @"pass through Command-A");
+        NSCAssert(!key(one, @"=", NSEventModifierFlagCommand), @"pass through Command-Equals");
+        NSCAssert(key(one, @"=", 0) && key(one, @"-", 0), @"page down and back with = and -");
+        NSCAssert([first.marked isEqualToString:@"nihao"], @"paging preserves marked text");
         NSCAssert(key(one, @" ", 0), @"commit the selected candidate");
         NSCAssert([first.committed isEqualToString:@"你好"] && first.marked.length == 0,
                   @"commit Chinese and clear marked text");

@@ -10,6 +10,12 @@ pub struct CandidatePage<'a> {
     pub candidates: &'a [Candidate],
 }
 
+impl CandidatePage<'_> {
+    pub fn is_paginated(self) -> bool {
+        self.number > 0 || !self.is_last
+    }
+}
+
 pub(crate) struct Menu {
     candidates: Vec<Candidate>,
     page_size: usize,

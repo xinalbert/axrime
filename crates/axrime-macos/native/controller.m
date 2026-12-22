@@ -45,10 +45,15 @@ static NSString *stringFromText(AxrimeText text) {
         self.level = NSFloatingWindowLevel;
         self.hidesOnDeactivate = NO;
         self.hasShadow = YES;
+        self.opaque = NO;
+        self.backgroundColor = NSColor.clearColor;
         self.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
                                   NSWindowCollectionBehaviorFullScreenAuxiliary;
         _candidateView = [[AxrimePanelView alloc] initWithFrame:self.contentView.bounds];
         _metalLayer = [CAMetalLayer layer];
+        _metalLayer.cornerRadius = 10;
+        _metalLayer.cornerCurve = kCACornerCurveContinuous;
+        _metalLayer.masksToBounds = YES;
         _candidateView.layer = _metalLayer;
         _candidateView.wantsLayer = YES;
         self.contentView = _candidateView;

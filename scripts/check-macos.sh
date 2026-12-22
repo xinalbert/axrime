@@ -11,4 +11,8 @@ xcrun clang -fobjc-arc -Wall -Wextra -Werror \
     -framework AppKit -framework Carbon -framework CoreGraphics -framework InputMethodKit \
     -framework Metal -framework QuartzCore -framework Security -liconv \
     -o target/axrime-macos-smoke
-target/axrime-macos-smoke target/AxRime.app/Contents/Resources/AxRimeInputSource.pdf
+test_config=$(mktemp -d "${TMPDIR:-/tmp}/axrime-smoke.XXXXXX")
+trap 'rm -rf "$test_config"' EXIT
+printf '%s\n' 'version: 1' 'input:' '  candidate_count: 2' > "$test_config/settings.yaml"
+AXRIME_CONFIG_FILE="$test_config/settings.yaml" \
+    target/axrime-macos-smoke target/AxRime.app/Contents/Resources/AxRimeInputSource.pdf
