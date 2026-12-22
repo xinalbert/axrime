@@ -1,6 +1,48 @@
 use std::fs;
 
 use axrime_config::{Appearance, CandidateLayout, Error, Settings, SettingsStore, Theme};
+use axrime_core::{Engine, KeyEvent, PinyinDictionary};
+
+#[test]
+fn old_settings_default_to_no_learning_and_selection_counts_survive_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.yaml");
+    fs::write(&path, "version: 1\ninput: {candidate_count: 2}\n").unwrap();
+    let store = SettingsStore::new(path.clone());
+    assert!(!store.read().unwrap().input.learn_from_selection);
+    let dictionary = PinyinDictionary::parse("name: test\nversion: 1\n...\n你\tni\t50\n").unwrap();
+    let mut session = Engine::new_pinyin(dictionary, 2).unwrap().new_session();
+    session.set_learning(Some(Default::default()));
+    for key in "ni".chars().map(KeyEvent::Char).chain([KeyEvent::Space]) {
+        session.process_key(key);
+    }
+    let selected = session.take_selected_candidates();
+    assert_eq!(selected.len(), 1);
+    store.record_selections(&selected).unwrap();
+    assert!(!store.learned_frequencies_path().exists());
+
+    let enabled = store
+        .update_with_learning(2, Some(2), None, Some((true, false)))
+        .unwrap();
+    let backup = enabled.to_yaml().unwrap();
+    assert!(
+        Settings::from_backup_yaml(&backup)
+            .unwrap()
+            .input
+            .learn_from_selection
+    );
+    assert!(matches!(
+        store.update_with_learning(2, Some(2), None, Some((false, false))),
+        Err(Error::LearningConflict)
+    ));
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| store.record_selections(&selected).unwrap());
+        }
+    });
+    let reopened = SettingsStore::new(path);
+    assert_eq!(reopened.learned_frequencies().unwrap().count("你", "ni"), 4);
+}
 
 #[test]
 fn loads_defaults_and_edits_only_the_managed_yaml_field() {

@@ -117,6 +117,7 @@ name = "axrime-settings"
 version = "0.1.0"
 dependencies = [
  "axrime-config",
+ "axrime-core",
  "axum",
  "getrandom",
  "open",

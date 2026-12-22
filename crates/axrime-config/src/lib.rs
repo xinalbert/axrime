@@ -8,6 +8,9 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use axrime_core::{
+    Candidate, LearnedFrequencies, LearningError, PersonalDictionary, PersonalDictionaryError,
+};
 use schemars::{JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
@@ -49,13 +52,30 @@ impl Settings {
         Ok(serde_yaml_ng::to_string(self)?)
     }
 
-    fn parse(source: &str) -> Result<Self, Error> {
-        let settings = serde_yaml_ng::from_str::<Option<Self>>(source)?.unwrap_or_default();
-        if settings.version != VERSION {
-            return Err(Error::Version(settings.version));
+    /// Parse a portable settings backup. An explicit version and a managed section
+    /// distinguish a backup from unrelated YAML that would otherwise load as defaults.
+    pub fn from_backup_yaml(source: &str) -> Result<Self, Error> {
+        let document: Value = serde_yaml_ng::from_str(source)?;
+        if document.get("version").is_none()
+            || (document.get("input").is_none() && document.get("appearance").is_none())
+        {
+            return Err(Error::BackupFormat);
         }
-        validate_candidate_count(settings.input.candidate_count)?;
-        Ok(settings)
+        serde_yaml_ng::from_value::<Self>(document)?.validate()
+    }
+
+    fn parse(source: &str) -> Result<Self, Error> {
+        serde_yaml_ng::from_str::<Option<Self>>(source)?
+            .unwrap_or_default()
+            .validate()
+    }
+
+    fn validate(self) -> Result<Self, Error> {
+        if self.version != VERSION {
+            return Err(Error::Version(self.version));
+        }
+        validate_candidate_count(self.input.candidate_count)?;
+        Ok(self)
     }
 }
 
@@ -64,12 +84,14 @@ impl Settings {
 pub struct Input {
     #[schemars(range(min = MIN_CANDIDATE_COUNT, max = MAX_CANDIDATE_COUNT))]
     pub candidate_count: usize,
+    pub learn_from_selection: bool,
 }
 
 impl Default for Input {
     fn default() -> Self {
         Self {
             candidate_count: DEFAULT_CANDIDATE_COUNT,
+            learn_from_selection: false,
         }
     }
 }
@@ -154,6 +176,16 @@ pub enum Error {
     Yaml(#[from] serde_yaml_ng::Error),
     #[error("unsupported settings format version {0}")]
     Version(u32),
+    #[error("expected an AxRime backup with a version and an input or appearance section")]
+    BackupFormat,
+    #[error(transparent)]
+    PersonalDictionary(#[from] PersonalDictionaryError),
+    #[error("the personal dictionary changed after it was loaded")]
+    PersonalDictionaryConflict,
+    #[error(transparent)]
+    Learning(#[from] LearningError),
+    #[error("learned frequencies or the learning setting changed after they were loaded")]
+    LearningConflict,
     #[error(
         "input.candidate_count must be between {MIN_CANDIDATE_COUNT} and {MAX_CANDIDATE_COUNT}, got {0}"
     )]
@@ -196,6 +228,98 @@ impl SettingsStore {
         &self.path
     }
 
+    /// Optional full-pinyin dictionary selected for the input method on this profile.
+    pub fn pinyin_dictionary_path(&self) -> PathBuf {
+        self.path_with_suffix(".pinyin.dict.yaml")
+    }
+
+    fn path_with_suffix(&self, suffix: &str) -> PathBuf {
+        let mut path = self.path.as_os_str().to_owned();
+        path.push(suffix);
+        path.into()
+    }
+
+    pub fn personal_dictionary(&self) -> Result<PersonalDictionary, Error> {
+        let path = self.path_with_suffix(".personal.yaml");
+        SettingsStore::new(path)
+            .read_source()?
+            .as_deref()
+            .map_or_else(
+                || Ok(PersonalDictionary::default()),
+                |source| Ok(PersonalDictionary::parse(source)?),
+            )
+    }
+
+    pub fn update_personal_dictionary(
+        &self,
+        dictionary: PersonalDictionary,
+        expected: &PersonalDictionary,
+    ) -> Result<PersonalDictionary, Error> {
+        let dictionary = dictionary.validate()?;
+        let store = SettingsStore::new(self.path_with_suffix(".personal.yaml"));
+        let (parent, _lock) = store.write_lock()?;
+        let current = self.personal_dictionary()?;
+        if &current != expected {
+            return Err(Error::PersonalDictionaryConflict);
+        }
+        if dictionary != current {
+            store.replace_source(parent, &dictionary.to_yaml()?)?;
+        }
+        Ok(dictionary)
+    }
+
+    pub fn learned_frequencies_path(&self) -> PathBuf {
+        self.path_with_suffix(".learning.yaml")
+    }
+
+    pub fn learned_frequencies(&self) -> Result<LearnedFrequencies, Error> {
+        SettingsStore::new(self.learned_frequencies_path())
+            .read_source()?
+            .as_deref()
+            .map_or_else(
+                || Ok(LearnedFrequencies::default()),
+                |source| Ok(LearnedFrequencies::parse(source)?),
+            )
+    }
+
+    pub fn update_learned_frequencies(
+        &self,
+        frequencies: LearnedFrequencies,
+        expected: LearnedFrequencies,
+    ) -> Result<LearnedFrequencies, Error> {
+        let frequencies = frequencies.validate()?;
+        let expected = expected.validate()?;
+        let store = SettingsStore::new(self.learned_frequencies_path());
+        let (parent, _lock) = store.write_lock()?;
+        let current = self.learned_frequencies()?;
+        if current != expected {
+            return Err(Error::LearningConflict);
+        }
+        if frequencies != current {
+            store.replace_source(parent, &frequencies.to_yaml()?)?;
+        }
+        Ok(frequencies)
+    }
+
+    pub fn record_selections(&self, candidates: &[Candidate]) -> Result<(), Error> {
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let (_, _settings_lock) = self.write_lock()?;
+        if !self.read()?.input.learn_from_selection {
+            return Ok(());
+        }
+        let store = SettingsStore::new(self.learned_frequencies_path());
+        let (parent, _lock) = store.write_lock()?;
+        let current = self.learned_frequencies()?;
+        let mut updated = current.clone();
+        updated.record(candidates);
+        if updated != current {
+            store.replace_source(parent, &updated.to_yaml()?)?;
+        }
+        Ok(())
+    }
+
     pub fn read(&self) -> Result<Settings, Error> {
         self.read_source()?
             .as_deref()
@@ -225,23 +349,18 @@ impl SettingsStore {
         expected_count: Option<usize>,
         appearance: Option<(Appearance, Appearance)>,
     ) -> Result<Settings, Error> {
+        self.update_with_learning(count, expected_count, appearance, None)
+    }
+
+    pub fn update_with_learning(
+        &self,
+        count: usize,
+        expected_count: Option<usize>,
+        appearance: Option<(Appearance, Appearance)>,
+        learning: Option<(bool, bool)>,
+    ) -> Result<Settings, Error> {
         validate_candidate_count(count)?;
-        let parent = self
-            .path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        fs::create_dir_all(parent).map_err(|source| self.io_error(source))?;
-        let mut lock_path = self.path.as_os_str().to_owned();
-        lock_path.push(".lock");
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(lock_path)
-            .map_err(|source| self.io_error(source))?;
-        fs2::FileExt::lock_exclusive(&lock).map_err(|source| self.io_error(source))?;
+        let (parent, _lock) = self.write_lock()?;
 
         let source = self.read_source()?;
         let current = source
@@ -252,6 +371,12 @@ impl SettingsStore {
         }
         let mut settings = current;
         settings.input.candidate_count = count;
+        if let Some((value, expected)) = learning {
+            if expected != current.input.learn_from_selection {
+                return Err(Error::LearningConflict);
+            }
+            settings.input.learn_from_selection = value;
+        }
         if let Some((value, expected)) = appearance {
             if expected != current.appearance {
                 return Err(Error::AppearanceConflict);
@@ -268,6 +393,24 @@ impl SettingsStore {
         };
         self.replace_source(parent, &updated)?;
         Ok(settings)
+    }
+
+    fn write_lock(&self) -> Result<(&Path, fs::File), Error> {
+        let parent = self
+            .path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::create_dir_all(parent).map_err(|source| self.io_error(source))?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(self.path_with_suffix(".lock"))
+            .map_err(|source| self.io_error(source))?;
+        fs2::FileExt::lock_exclusive(&lock).map_err(|source| self.io_error(source))?;
+        Ok((parent, lock))
     }
 
     fn replace_source(&self, parent: &Path, updated: &str) -> Result<(), Error> {
@@ -324,10 +467,15 @@ fn edit_yaml(source: &str, current: Settings, settings: Settings) -> Result<Stri
     let yaml: YamlFile = source.parse().map_err(|_| Error::Edit)?;
     let mut expected: Value = serde_yaml_ng::from_str(source)?;
     let updated = if let Some(root) = yaml.document().and_then(|doc| doc.as_mapping()) {
-        if settings.input != current.input {
+        if settings.input.candidate_count != current.input.candidate_count {
             let count = settings.input.candidate_count;
             section(&root, "input")?.set("candidate_count", count as i64);
             expected["input"]["candidate_count"] = serde_yaml_ng::to_value(count)?;
+        }
+        if settings.input.learn_from_selection != current.input.learn_from_selection {
+            let enabled = settings.input.learn_from_selection;
+            section(&root, "input")?.set("learn_from_selection", enabled);
+            expected["input"]["learn_from_selection"] = Value::Bool(enabled);
         }
         if settings.appearance != current.appearance {
             let old = serde_yaml_ng::to_value(current.appearance)?;

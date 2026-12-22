@@ -135,6 +135,461 @@ async fn browser_saves_valid_config_and_detects_a_stale_draft() {
     assert_eq!(store.read().unwrap(), saved);
 }
 
+#[tokio::test]
+async fn settings_backup_round_trips_through_a_draft_and_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("config.yaml");
+    let original = "version: 1\ninput:\n  candidate_count: 2\nappearance:\n  layout: horizontal\n  background: '#123456'\nprivate_extension: true\n";
+    std::fs::write(&target, original).unwrap();
+    let app = test_router(dir.path());
+    let snapshot = SettingsStore::new(target.clone()).read().unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/config/export")
+                .header(header::HOST, HOST)
+                .header(header::AUTHORIZATION, AUTHORIZATION)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "application/yaml; charset=utf-8"
+    );
+    let backup = to_bytes(response.into_body(), CONFIG_BACKUP_LIMIT)
+        .await
+        .unwrap();
+    assert!(
+        !std::str::from_utf8(&backup)
+            .unwrap()
+            .contains("private_extension")
+    );
+
+    let target_config = "# Keep this comment\nversion: 1\nfuture_option: true\n";
+    std::fs::write(&target, target_config).unwrap();
+    let response = app.clone().oneshot(import(backup, ORIGIN)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), target_config);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let draft: Settings = serde_json::from_slice(&body).unwrap();
+    assert_eq!(draft, snapshot);
+
+    let saved = Settings::default();
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/api/config")
+                .header(header::HOST, HOST)
+                .header(header::AUTHORIZATION, AUTHORIZATION)
+                .header(header::ORIGIN, ORIGIN)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "candidateCount": draft.input.candidate_count,
+                        "expectedCount": saved.input.candidate_count,
+                        "appearance": { "value": draft.appearance, "expected": saved.appearance },
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let contents = std::fs::read_to_string(&target).unwrap();
+    assert!(contents.contains("# Keep this comment"));
+    assert!(contents.contains("future_option: true"));
+    assert_eq!(SettingsStore::new(target).read().unwrap(), snapshot);
+}
+
+#[tokio::test]
+async fn rejects_invalid_settings_backups_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = test_router(dir.path());
+    for yaml in [
+        "version: 1\nname: another_file\n",
+        "version: 2\ninput: {}\n",
+        "version: 1\ninput: {candidate_count: 10}\n",
+        "version: 1\nappearance: { background: broken }\n",
+        "version: 1\ninput: [",
+    ] {
+        let response = app.clone().oneshot(import(yaml, ORIGIN)).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{yaml}"
+        );
+    }
+    let padded = format!("version: 1\ninput: {{}}\n# {}\n", "a".repeat(8 * 1024));
+    let response = app.clone().oneshot(import(padded, ORIGIN)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = app
+        .clone()
+        .oneshot(import(" ".repeat(CONFIG_BACKUP_LIMIT + 1), ORIGIN))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let response = app
+        .oneshot(import("version: 1\ninput: {}\n", "https://example.test"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(!dir.path().join("config.yaml").exists());
+}
+
+fn import(body: impl Into<Body>, origin: &str) -> Request {
+    Request::builder()
+        .method(Method::POST)
+        .uri("/api/config/import")
+        .header(header::HOST, HOST)
+        .header(header::AUTHORIZATION, AUTHORIZATION)
+        .header(header::ORIGIN, origin)
+        .header(header::CONTENT_TYPE, "application/yaml")
+        .body(body.into())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn pinyin_dictionary_import_export_and_reset_preserve_the_selected_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = test_router(dir.path());
+    let dictionary = SettingsStore::new(dir.path().join("config.yaml")).pinyin_dictionary_path();
+    let header = "---\nname: local\nversion: '1'\n...\n";
+    let source = format!("{header}星河\txing he\t50\n");
+    let import_path = "/api/dictionary/pinyin/import";
+    let export_path = "/api/dictionary/pinyin/export";
+    let reset_path = "/api/dictionary/pinyin/reset";
+
+    let response = app
+        .clone()
+        .oneshot(dictionary_request(
+            Method::POST,
+            import_path,
+            source.clone(),
+            "https://example.test",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(!dictionary.exists());
+
+    let response = app
+        .clone()
+        .oneshot(dictionary_request(
+            Method::POST,
+            import_path,
+            source.clone(),
+            ORIGIN,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(std::fs::read_to_string(&dictionary).unwrap(), source);
+
+    for invalid in [header.to_owned(), format!("{header}星河\tXING HE\t50\n")] {
+        let response = app
+            .clone()
+            .oneshot(dictionary_request(
+                Method::POST,
+                import_path,
+                invalid,
+                ORIGIN,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(std::fs::read_to_string(&dictionary).unwrap(), source);
+    }
+
+    let response = app
+        .clone()
+        .oneshot(dictionary_request(
+            Method::GET,
+            export_path,
+            Body::empty(),
+            ORIGIN,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let exported = to_bytes(response.into_body(), 4096).await.unwrap();
+    assert_eq!(exported.as_ref(), source.as_bytes());
+
+    for _ in 0..2 {
+        let response = app
+            .clone()
+            .oneshot(post_request(reset_path, ORIGIN))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["custom"],
+            false
+        );
+    }
+    assert!(!dictionary.exists());
+
+    let response = app
+        .oneshot(dictionary_request(
+            Method::POST,
+            import_path,
+            exported,
+            ORIGIN,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(std::fs::read_to_string(dictionary).unwrap(), source);
+}
+
+fn dictionary_request(method: Method, path: &str, body: impl Into<Body>, origin: &str) -> Request {
+    Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, HOST)
+        .header(header::AUTHORIZATION, AUTHORIZATION)
+        .header(header::ORIGIN, origin)
+        .header(header::CONTENT_TYPE, "application/yaml")
+        .body(body.into())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn personal_dictionary_round_trip_deduplicates_and_detects_stale_deletions() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = test_router(dir.path());
+    let backup =
+        "version: 1\nentries:\n- {text: 星河, code: xing he}\n- {text: 星河, code: xing he}\n";
+    let response = app
+        .clone()
+        .oneshot(dictionary_request(
+            Method::POST,
+            "/api/dictionary/personal/import",
+            backup,
+            ORIGIN,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let words: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(words["entries"].as_array().unwrap().len(), 1);
+
+    let empty = json!({"version": 1, "entries": []});
+    let response = app
+        .clone()
+        .oneshot(save_personal(words.clone(), empty.clone()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = app
+        .clone()
+        .oneshot(save_personal(empty.clone(), empty.clone()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    let response = test_router(dir.path())
+        .oneshot(dictionary_request(
+            Method::GET,
+            "/api/dictionary/personal/export",
+            Body::empty(),
+            ORIGIN,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let exported = to_bytes(response.into_body(), 4096).await.unwrap();
+    let restored =
+        axrime_core::PersonalDictionary::parse(std::str::from_utf8(&exported).unwrap()).unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap(), words);
+
+    let response = app
+        .clone()
+        .oneshot(save_personal(empty.clone(), words))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let store = SettingsStore::new(dir.path().join("config.yaml"));
+    assert_eq!(
+        serde_json::to_value(store.personal_dictionary().unwrap()).unwrap(),
+        empty
+    );
+}
+
+fn save_personal(dictionary: Value, expected: Value) -> Request {
+    Request::builder()
+        .method(Method::PUT)
+        .uri("/api/dictionary/personal")
+        .header(header::HOST, HOST)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::AUTHORIZATION, AUTHORIZATION)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "dictionary": dictionary, "expected": expected }).to_string(),
+        ))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn large_personal_backups_can_be_imported_edited_and_exported() {
+    use std::fmt::Write;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = test_router(dir.path());
+    let mut backup = String::from("version: 1\nentries:\n");
+    for index in 0..20_000 {
+        writeln!(
+            &mut backup,
+            "- {{text: 个人词库导入验收词条{index}, code: ci}}"
+        )
+        .unwrap();
+    }
+    assert!(backup.len() > 512 * 1024);
+    let response = app
+        .clone()
+        .oneshot(dictionary_request(
+            Method::POST,
+            "/api/dictionary/personal/import",
+            backup,
+            ORIGIN,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let imported = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let words: Value = serde_json::from_slice(&imported).unwrap();
+    assert_eq!(words["entries"].as_array().unwrap().len(), 20_000);
+    assert!(imported.len() > 1024 * 1024);
+    let empty = json!({"version": 1, "entries": []});
+    let response = app
+        .clone()
+        .oneshot(save_personal(words.clone(), empty))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let mut edited = words.clone();
+    edited["entries"].as_array_mut().unwrap().remove(0);
+    let response = app
+        .clone()
+        .oneshot(save_personal(edited.clone(), words))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = test_router(dir.path())
+        .oneshot(dictionary_request(
+            Method::GET,
+            "/api/dictionary/personal/export",
+            Body::empty(),
+            ORIGIN,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let exported = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let restored =
+        axrime_core::PersonalDictionary::parse(std::str::from_utf8(&exported).unwrap()).unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap(), edited);
+}
+
+#[tokio::test]
+async fn learned_frequency_backup_round_trips_and_guards_deletions() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = test_router(dir.path());
+    let path = "/api/dictionary/learning";
+    let backup = "version: 1\nentries:\n- {text: 试剂, code: shi ji, count: 3}\n";
+    for (source, status) in [
+        (backup.to_owned(), StatusCode::OK),
+        (
+            backup.replace("version: 1", "version: 2"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            backup.replace("count: 3", "count: 0"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            format!("{backup}- {{text: 试剂, code: shi ji, count: 1}}\n"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(dictionary_request(
+                Method::POST,
+                &format!("{path}/import"),
+                source,
+                ORIGIN,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
+    let store = SettingsStore::new(dir.path().join("config.yaml"));
+    assert!(!store.learned_frequencies_path().exists());
+    let empty = json!({"version": 1, "entries": []});
+    let learned =
+        json!({"version": 1, "entries": [{"text": "试剂", "code": "shi ji", "count": 3}]});
+    let update = |frequencies: &Value, expected: &Value| {
+        Request::builder()
+            .method(Method::PUT)
+            .uri(path)
+            .header(header::HOST, HOST)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::AUTHORIZATION, AUTHORIZATION)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"frequencies": frequencies, "expected": expected}).to_string(),
+            ))
+            .unwrap()
+    };
+    for (frequencies, expected, status) in [
+        (&learned, &empty, StatusCode::OK),
+        (&empty, &empty, StatusCode::CONFLICT),
+        (&learned, &learned, StatusCode::OK),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(update(frequencies, expected))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+    }
+    let response = app
+        .clone()
+        .oneshot(dictionary_request(
+            Method::GET,
+            &format!("{path}/export"),
+            Body::empty(),
+            ORIGIN,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let exported = to_bytes(response.into_body(), 4096).await.unwrap();
+    let data =
+        axrime_core::LearnedFrequencies::parse(std::str::from_utf8(&exported).unwrap()).unwrap();
+    assert_eq!(data.count("试剂", "shi ji"), 3);
+    assert_eq!(
+        app.oneshot(update(&empty, &learned))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        store.learned_frequencies().unwrap().count("试剂", "shi ji"),
+        0
+    );
+}
+
 fn update(candidate_count: usize, expected_count: usize, origin: Option<&str>) -> Request {
     let mut request = Request::builder()
         .method(Method::PUT)

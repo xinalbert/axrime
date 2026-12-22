@@ -24,6 +24,10 @@ use tokio::sync::watch;
 use tokio::time::{self, Instant};
 use tower_http::services::{ServeDir, ServeFile};
 
+mod dictionary;
+mod learning;
+mod personal;
+
 struct Server {
     store: SettingsStore,
     host: HeaderValue,
@@ -33,6 +37,7 @@ struct Server {
 }
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const CONFIG_BACKUP_LIMIT: usize = 64 * 1024;
 
 /// Open a session in the system browser and serve it until the session ends.
 pub fn open_browser(store: SettingsStore, assets: &Path) -> io::Result<()> {
@@ -110,7 +115,15 @@ async fn wait_for_end(mut updates: watch::Receiver<Option<Instant>>, idle: Durat
 
 fn router(state: Arc<Server>, assets: &Path) -> Router {
     let api = Router::new()
+        .merge(dictionary::routes())
+        .merge(learning::routes())
+        .merge(personal::routes())
         .route("/config", get(get_config).put(update_config))
+        .route("/config/export", get(export_config))
+        .route(
+            "/config/import",
+            post(preview_config_import).layer(DefaultBodyLimit::max(CONFIG_BACKUP_LIMIT)),
+        )
         .route("/schema", get(get_schema))
         .route("/activity", post(|| async { StatusCode::NO_CONTENT }))
         .route("/finish", post(finish))
@@ -193,6 +206,7 @@ async fn finish(State(state): State<Arc<Server>>) -> StatusCode {
 struct SettingsSnapshot {
     config: Settings,
     path: String,
+    can_manage_pinyin_dictionary: bool,
 }
 
 #[derive(Deserialize)]
@@ -201,6 +215,13 @@ struct Update {
     candidate_count: usize,
     expected_count: usize,
     appearance: Option<AppearanceUpdate>,
+    learning: Option<LearningUpdate>,
+}
+
+#[derive(Deserialize)]
+struct LearningUpdate {
+    value: bool,
+    expected: bool,
 }
 
 #[derive(Deserialize)]
@@ -218,9 +239,35 @@ async fn get_config(State(state): State<Arc<Server>>) -> Result<Json<SettingsSna
         Ok(SettingsSnapshot {
             config: state.store.read()?,
             path: state.store.path().display().to_string(),
+            can_manage_pinyin_dictionary: cfg!(target_os = "macos"),
         })
     })
     .await
+    .map(Json)
+}
+
+async fn export_config(State(state): State<Arc<Server>>) -> Result<impl IntoResponse, ApiError> {
+    let yaml = config_io(move || state.store.read()?.to_yaml()).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/yaml; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=AxRime-settings.yaml",
+            ),
+        ],
+        yaml,
+    ))
+}
+
+async fn preview_config_import(source: String) -> Result<Json<Settings>, ApiError> {
+    Settings::from_backup_yaml(&source)
+        .map(Json)
+        .map_err(|error| ApiError {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            kind: "invalid_backup",
+            detail: error.to_string(),
+        })
 }
 
 async fn update_config(
@@ -228,28 +275,37 @@ async fn update_config(
     Json(update): Json<Update>,
 ) -> Result<Json<Settings>, ApiError> {
     config_io(move || {
-        state.store.update(
+        state.store.update_with_learning(
             update.candidate_count,
             Some(update.expected_count),
             update
                 .appearance
                 .map(|appearance| (appearance.value, appearance.expected)),
+            update
+                .learning
+                .map(|learning| (learning.value, learning.expected)),
         )
     })
     .await
+    .map(Json)
 }
 
 async fn config_io<T: Send + 'static>(
     task: impl FnOnce() -> Result<T, ConfigError> + Send + 'static,
-) -> Result<Json<T>, ApiError> {
-    let result = tokio::task::spawn_blocking(task)
+) -> Result<T, ApiError> {
+    blocking(move || task().map_err(Into::into)).await
+}
+
+async fn blocking<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(task)
         .await
         .map_err(|error| ApiError {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             kind: "runtime",
             detail: error.to_string(),
-        })?;
-    Ok(Json(result?))
+        })?
 }
 
 struct ApiError {
@@ -264,6 +320,16 @@ impl From<ConfigError> for ApiError {
             ConfigError::Conflict(_) | ConfigError::AppearanceConflict => {
                 (StatusCode::CONFLICT, "conflict")
             }
+            ConfigError::PersonalDictionaryConflict => (StatusCode::CONFLICT, "conflict"),
+            ConfigError::LearningConflict => (StatusCode::CONFLICT, "conflict"),
+            ConfigError::Learning(_) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_learned_frequencies",
+            ),
+            ConfigError::PersonalDictionary(_) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_personal_dictionary",
+            ),
             ConfigError::CandidateCount(_) => (StatusCode::UNPROCESSABLE_ENTITY, "candidate_count"),
             _ => (StatusCode::INTERNAL_SERVER_ERROR, "config"),
         };
