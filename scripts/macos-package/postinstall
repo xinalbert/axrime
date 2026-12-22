@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+# Refresh the input source only in a desktop session on the running system.
+[ "${3:-}" = / ] || exit 0
+console_user=$(/usr/bin/stat -f %Su /dev/console) || exit 0
+case "$console_user" in
+    ''|root|loginwindow|_mbsetupuser) exit 0 ;;
+esac
+console_uid=$(/usr/bin/id -u "$console_user") || exit 0
+/bin/launchctl print "gui/$console_uid" >/dev/null 2>&1 || exit 0
+
+app='/Library/Input Methods/AxRime.app/Contents/MacOS/AxRime'
+if ! /bin/launchctl asuser "$console_uid" \
+    /usr/bin/sudo -n -H -u "#$console_uid" /bin/sh -s -- "$app" \
+    < "$(dirname "$0")/refresh-input-source.sh"; then
+    printf '%s\n' 'AxRime was installed. The input source refresh did not complete.' >&2
+fi

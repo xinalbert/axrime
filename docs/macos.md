@@ -15,6 +15,10 @@ sh scripts/check-macos.sh
 
 ## 安装与验收
 
+运行 `sh scripts/package-macos.sh` 生成 `target/` 下的本地测试安装包。安装包将 AxRime 放入 `/Library/Input Methods`，并尝试在当前登录用户的桌面会话中注册输入源。覆盖安装时，安装包会重启该用户正在运行的 AxRime。
+
+也可以手动安装到当前用户的输入法目录。
+
 ```sh
 mkdir -p "$HOME/Library/Input Methods"
 ditto target/AxRime.app "$HOME/Library/Input Methods/AxRime.app"
