@@ -61,8 +61,8 @@ unsafe extern "system" fn DllGetClassObject(
 
 #[unsafe(no_mangle)]
 extern "system" fn DllCanUnloadNow() -> HRESULT {
-    // The candidate window class has a callback in this module for the lifetime
-    // of the hosting process.
+    // The registered window class and a finishing candidate draw can
+    // still use this module after the apartment has released its text service.
     S_FALSE
 }
 

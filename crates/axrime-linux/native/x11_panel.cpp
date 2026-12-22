@@ -22,32 +22,72 @@ struct X11Panel::Native {
     Display *display;
     Window window;
     GC gc;
-    std::unique_ptr<fcitx::EventSourceIO> event;
-    std::unique_ptr<SoftwarePanel, decltype(&axrime_linux_panel_free)> panel;
-    Frame frame{};
+    std::unique_ptr<fcitx::EventSourceIO> xEvent, renderEvent;
+    std::unique_ptr<fcitx::EventSource> refreshEvent;
+    std::unique_ptr<Renderer, decltype(&axrime_linux_panel_free)> panel;
+    std::unique_ptr<PanelFrame, decltype(&axrime_linux_frame_free)> frame;
+    fcitx::Rect anchor;
+    unsigned long paintedSerial = 0;
+    bool mapped = false;
 
     explicit Native(Display *d)
-        : display(d), window(0), gc(nullptr), panel(nullptr, axrime_linux_panel_free) {}
+        : display(d), window(0), gc(nullptr), panel(nullptr, axrime_linux_panel_free),
+          frame(nullptr, axrime_linux_frame_free) {}
 
     ~Native() {
-        event.reset();
+        refreshEvent.reset();
+        renderEvent.reset();
+        xEvent.reset();
         if (gc) XFreeGC(display, gc);
         if (window) XDestroyWindow(display, window);
         XCloseDisplay(display);
     }
 
-    void paint() {
-        if (!frame.width) return;
+    bool paint() {
+        if (!frame) return false;
+        const auto pixels = axrime_linux_frame_pixels(frame.get());
         const int screen = DefaultScreen(display);
         XImage *image = XCreateImage(display, DefaultVisual(display, screen),
                                     DefaultDepth(display, screen), ZPixmap, 0,
-                                    reinterpret_cast<char *>(const_cast<uint8_t *>(frame.pixels)),
-                                    frame.width, frame.height, 32, static_cast<int>(frame.width * 4));
-        if (!image) return;
-        XPutImage(display, window, gc, image, 0, 0, 0, 0, frame.width, frame.height);
+                                    reinterpret_cast<char *>(const_cast<uint8_t *>(pixels.pixels)),
+                                    pixels.width, pixels.height, 32, static_cast<int>(pixels.width * 4));
+        if (!image) return false;
+        XPutImage(display, window, gc, image, 0, 0, 0, 0, pixels.width, pixels.height);
         image->data = nullptr;
         XDestroyImage(image);
         XFlush(display);
+        return true;
+    }
+
+    void refresh() {
+        auto *ready = axrime_linux_panel_take_frame(panel.get());
+        if (ready) frame.reset(ready);
+        if (!frame) {
+            if (mapped) {
+                XUnmapWindow(display, window);
+                XFlush(display);
+                mapped = false;
+            }
+            return;
+        }
+
+        const auto pixels = axrime_linux_frame_pixels(frame.get());
+        const int screen = DefaultScreen(display);
+        const int width = static_cast<int>(pixels.width);
+        const int height = static_cast<int>(pixels.height);
+        int x = std::clamp(anchor.left(), 0, std::max(0, DisplayWidth(display, screen) - width));
+        int y = anchor.bottom();
+        if (y + height > DisplayHeight(display, screen)) y = anchor.top() - height;
+        XMoveResizeWindow(display, window, x, std::max(0, y), width, height);
+        if (!mapped) {
+            XMapRaised(display, window);
+            mapped = true;
+        }
+        if (ready) {
+            if (paint()) paintedSerial = NextRequest(display) - 1;
+        } else {
+            XFlush(display);
+        }
     }
 };
 
@@ -69,17 +109,33 @@ X11Panel::X11Panel(fcitx::EventLoop &loop, const std::string &display, Click cli
                                    CWOverrideRedirect | CWEventMask, &attributes);
     XStoreName(connection, native->window, "AxRime Candidates");
     native->gc = XCreateGC(connection, native->window, 0, nullptr);
-    native->event = loop.addIOEvent(ConnectionNumber(connection), fcitx::IOEventFlag::In,
+    native->panel.reset(axrime_linux_panel_new(preferredLanguage().c_str()));
+    if (!native->panel) return;
+    native->xEvent = loop.addIOEvent(ConnectionNumber(connection), fcitx::IOEventFlag::In,
         [this, click = std::move(click)](fcitx::EventSourceIO *, int, fcitx::IOEventFlags) {
             while (XPending(native_->display)) {
                 XEvent event{};
                 XNextEvent(native_->display, &event);
                 if (event.type == Expose && event.xexpose.count == 0) native_->paint();
-                if (event.type == ButtonPress && event.xbutton.button == Button1 && native_->frame.width)
+                // X11 stamps input with the last request the server processed.
+                // A queued click from before this image belongs to an older page.
+                if (event.type == ButtonPress && event.xbutton.button == Button1 &&
+                    native_->paintedSerial && event.xbutton.serial >= native_->paintedSerial)
                     click(event.xbutton.x, event.xbutton.y);
             }
             return true;
         });
+    native->renderEvent = loop.addIOEvent(axrime_linux_panel_fd(native->panel.get()),
+        fcitx::IOEventFlag::In, [this](fcitx::EventSourceIO *, int, fcitx::IOEventFlags) {
+            native_->refresh();
+            return true;
+        });
+    native->refreshEvent = loop.addDeferEvent([this](fcitx::EventSource *source) {
+        source->setEnabled(false);
+        native_->refresh();
+        return true;
+    });
+    native->refreshEvent->setEnabled(false);
     native_ = std::move(native);
 }
 
@@ -88,38 +144,33 @@ X11Panel::~X11Panel() = default;
 bool X11Panel::show(const Input &input, const fcitx::Rect &anchor) {
     if (!native_) return false;
     auto &n = *native_;
-    if (!n.panel) n.panel.reset(axrime_linux_panel_new(preferredLanguage().c_str()));
-    n.frame = axrime_linux_panel_draw(n.panel.get(), &input);
+    if (axrime_linux_panel_submit(n.panel.get(), &input)) {
+        n.frame.reset();
+        n.paintedSerial = 0;
+        if (n.mapped) n.refreshEvent->setEnabled(true);
+    }
     move(anchor);
-    XMapRaised(n.display, n.window);
-    n.paint();
     return true;
 }
 
 void X11Panel::move(const fcitx::Rect &anchor) {
-    if (!visible()) return;
+    if (!native_) return;
     auto &n = *native_;
-    const int screen = DefaultScreen(n.display);
-    const int width = static_cast<int>(n.frame.width);
-    const int height = static_cast<int>(n.frame.height);
-    int x = std::clamp(anchor.left(), 0, std::max(0, DisplayWidth(n.display, screen) - width));
-    int y = anchor.bottom();
-    if (y + height > DisplayHeight(n.display, screen)) y = anchor.top() - height;
-    XMoveResizeWindow(n.display, n.window, x, std::max(0, y), width, height);
-    XFlush(n.display);
-}
-
-bool X11Panel::visible() const {
-    return native_ && native_->frame.width;
+    if (n.anchor == anchor) return;
+    n.anchor = anchor;
+    if (n.frame) n.refreshEvent->setEnabled(true);
 }
 
 void X11Panel::hide() {
-    if (!native_ || !native_->frame.width) return;
-    native_->frame = {};
-    XUnmapWindow(native_->display, native_->window);
-    XFlush(native_->display);
+    if (!native_) return;
+    auto &n = *native_;
+    axrime_linux_panel_clear(n.panel.get());
+    n.frame.reset();
+    n.paintedSerial = 0;
+    if (n.mapped) n.refreshEvent->setEnabled(true);
 }
 
 bool X11Panel::click(Input &input, float x, float y) {
-    return native_ && native_->frame.width && axrime_linux_panel_click(native_->panel.get(), &input, x, y);
+    return native_ && native_->paintedSerial && native_->frame &&
+        axrime_linux_frame_click(native_->frame.get(), &input, x, y);
 }

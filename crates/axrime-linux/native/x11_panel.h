@@ -14,7 +14,6 @@ public:
     bool show(const Input &input, const fcitx::Rect &anchor);
     void move(const fcitx::Rect &anchor);
     void hide();
-    bool visible() const;
     bool click(Input &input, float x, float y);
 
 private:

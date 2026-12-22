@@ -34,6 +34,7 @@ class State : public fcitx::InputContextProperty {
 public:
     std::unique_ptr<Input, decltype(&axrime_linux_session_free)> input{nullptr, axrime_linux_session_free};
     std::unique_ptr<X11Panel> panel;
+    std::unique_ptr<fcitx::EventSource> openPanel;
 };
 
 class Candidate final : public fcitx::CandidateWord {
@@ -94,7 +95,7 @@ public:
                 auto *context = static_cast<fcitx::InputContextEvent &>(event).inputContext();
                 if (instance_->inputMethod(context) != "axrime") return;
                 auto &state = *context->propertyFor(&factory_);
-                if (state.panel && state.panel->visible() && state.input)
+                if (state.panel && state.input)
                     state.panel->move(context->cursorRect());
             });
         focusWatcher_ = instance_->watchEvent(fcitx::EventType::InputContextFocusOut,
@@ -167,30 +168,55 @@ private:
         }
         if (!commit.empty()) context->commitString(commit);
         context->updatePreedit();
+        updateCandidates(context, state);
+    }
 
+    bool useX11Panel(fcitx::InputContext *context, const State &state) const {
+        if (!state.input || !axrime_linux_candidate(state.input.get(), 0).len) return false;
         const auto flags = context->capabilityFlags();
-        const auto display = context->display();
-        const bool hasCandidates = axrime_linux_candidate(state.input.get(), 0).len != 0;
-        const bool custom = hasCandidates && (preedit.empty() || context->isPreeditEnabled()) &&
+        return (!axrime_linux_preedit(state.input.get()).len || context->isPreeditEnabled()) &&
             !flags.testAny(fcitx::CapabilityFlags{fcitx::CapabilityFlag::ClientSideInputPanel,
                                                   fcitx::CapabilityFlag::RelativeRect}) &&
-            display.rfind("x11:", 0) == 0 && !std::getenv("WAYLAND_DISPLAY");
-        if (custom && !state.panel) {
-            state.panel = std::make_unique<X11Panel>(instance_->eventLoop(), display.substr(4),
-                [this, context, &state](float x, float y) {
-                    if (context->hasFocus() && !disabled(context) &&
-                        instance_->inputMethod(context) == "axrime" &&
-                        state.input && state.panel->click(*state.input, x, y)) update(context, state);
+            context->display().rfind("x11:", 0) == 0 && !std::getenv("WAYLAND_DISPLAY");
+    }
+
+    void scheduleX11Panel(fcitx::InputContext *context, State &state) {
+        if (!state.openPanel) {
+            state.openPanel = instance_->eventLoop().addDeferEvent(
+                [this, context, &state](fcitx::EventSource *) {
+                    if (!context->hasFocus() || disabled(context) ||
+                        instance_->inputMethod(context) != "axrime" || !useX11Panel(context, state))
+                        return true;
+                    state.panel = std::make_unique<X11Panel>(instance_->eventLoop(),
+                        context->display().substr(4), [this, context, &state](float x, float y) {
+                            if (context->hasFocus() && !disabled(context) &&
+                                instance_->inputMethod(context) == "axrime" &&
+                                state.input && state.panel->click(*state.input, x, y))
+                                update(context, state);
+                        });
+                    updateCandidates(context, state);
+                    return true;
                 });
         }
-        const bool shown = custom && state.panel->show(*state.input, context->cursorRect());
-        if (!shown) {
-            if (state.panel) state.panel->hide();
-            if (hasCandidates) {
-                panel.setCandidateList(std::make_unique<Page>(*state.input,
-                    [this](fcitx::InputContext *ic, uint32_t key) { apply(ic, key); },
-                    [this, context](bool next) { apply(context, next ? 0xff56 : 0xff55); }));
+        state.openPanel->setOneShot();
+    }
+
+    void updateCandidates(fcitx::InputContext *context, State &state) {
+        if (useX11Panel(context, state)) {
+            if (!state.panel) {
+                scheduleX11Panel(context, state);
+                return;
             }
+            if (state.panel->show(*state.input, context->cursorRect())) {
+                context->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+                return;
+            }
+        }
+        if (state.panel) state.panel->hide();
+        if (state.input && axrime_linux_candidate(state.input.get(), 0).len) {
+            context->inputPanel().setCandidateList(std::make_unique<Page>(*state.input,
+                [this](fcitx::InputContext *ic, uint32_t key) { apply(ic, key); },
+                [this, context](bool next) { apply(context, next ? 0xff56 : 0xff55); }));
         }
         context->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
     }

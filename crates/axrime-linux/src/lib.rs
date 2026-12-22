@@ -1,11 +1,14 @@
 #![cfg(target_os = "linux")]
 
 use std::ffi::{CStr, c_char};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixDatagram;
+use std::ptr;
 use std::sync::OnceLock;
 
 use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsStore};
 use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session};
-use axrime_egui::SoftwarePanel;
+use axrime_egui::{PanelFrame, PanelRenderer};
 
 struct Input {
     session: Session,
@@ -30,10 +33,15 @@ impl From<&str> for Text {
 }
 
 #[repr(C)]
-struct Frame {
+struct Pixels {
     pixels: *const u8,
     width: u32,
     height: u32,
+}
+
+struct Renderer {
+    panel: PanelRenderer,
+    ready: UnixDatagram,
 }
 
 #[unsafe(no_mangle)]
@@ -135,25 +143,72 @@ extern "C" fn axrime_linux_has_next(input: &Input) -> bool {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn axrime_linux_panel_new(locale: *const c_char) -> *mut SoftwarePanel {
+unsafe extern "C" fn axrime_linux_panel_new(locale: *const c_char) -> *mut Renderer {
     // SAFETY: The Fcitx wrapper supplies a null-terminated language tag.
-    let locale = unsafe { CStr::from_ptr(locale) }.to_str().unwrap_or("");
-    Box::into_raw(Box::new(SoftwarePanel::new(&[locale])))
+    let locale = unsafe { CStr::from_ptr(locale) }.to_string_lossy();
+    new_renderer(locale.into_owned())
+        .map(|panel| Box::into_raw(Box::new(panel)))
+        .unwrap_or(ptr::null_mut())
+}
+
+fn new_renderer(locale: String) -> std::io::Result<Renderer> {
+    let (ready, notify) = UnixDatagram::pair()?;
+    ready.set_nonblocking(true)?;
+    notify.set_nonblocking(true)?;
+    let panel = PanelRenderer::new(locale, move || {
+        // When the socket is full it is already readable by the event loop.
+        while notify
+            .send(&[1])
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::Interrupted)
+        {}
+    })?;
+    Ok(Renderer { panel, ready })
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn axrime_linux_panel_free(panel: *mut SoftwarePanel) {
+unsafe extern "C" fn axrime_linux_panel_free(panel: *mut Renderer) {
     // SAFETY: Fcitx owns the handle returned by axrime_linux_panel_new.
     drop(unsafe { Box::from_raw(panel) });
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn axrime_linux_panel_draw(panel: &mut SoftwarePanel, input: &Input) -> Frame {
-    if let Some(page) = input.session.view().page {
-        panel.draw(page, 1.0, input.appearance, false);
-    }
-    let ([width, height], pixels) = panel.frame();
-    Frame {
+extern "C" fn axrime_linux_panel_fd(panel: &Renderer) -> std::ffi::c_int {
+    panel.ready.as_raw_fd()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_linux_panel_submit(panel: &Renderer, input: &Input) -> bool {
+    input
+        .session
+        .view()
+        .page
+        .is_some_and(|page| panel.panel.submit(page, 1.0, input.appearance))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_linux_panel_clear(panel: &Renderer) {
+    panel.panel.clear();
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_linux_panel_take_frame(panel: &Renderer) -> *mut PanelFrame {
+    while panel.ready.recv(&mut [0]).is_ok() {}
+    panel
+        .panel
+        .take_frame()
+        .map_or(ptr::null_mut(), |frame| Box::into_raw(Box::new(frame)))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn axrime_linux_frame_free(frame: *mut PanelFrame) {
+    // SAFETY: Fcitx owns the frame returned by axrime_linux_panel_take_frame.
+    drop(unsafe { Box::from_raw(frame) });
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_linux_frame_pixels(frame: &PanelFrame) -> Pixels {
+    let ([width, height], pixels) = frame.pixels();
+    Pixels {
         pixels: pixels.as_ptr(),
         width,
         height,
@@ -161,13 +216,13 @@ extern "C" fn axrime_linux_panel_draw(panel: &mut SoftwarePanel, input: &Input) 
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn axrime_linux_panel_click(
-    panel: &SoftwarePanel,
+extern "C" fn axrime_linux_frame_click(
+    frame: &PanelFrame,
     input: &mut Input,
     x: f32,
     y: f32,
 ) -> bool {
-    panel
+    frame
         .click(x, y)
         .and_then(|action| action.key())
         .is_some_and(|key| process(input, key))

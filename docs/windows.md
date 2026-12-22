@@ -1,6 +1,6 @@
 # Windows TSF 输入法
 
-`axrime-windows` 构建原生 TSF 文本服务 DLL，通过编辑会话处理预编辑和上屏。候选窗使用 `axrime-egui` 软件渲染、Fluent 分页文案和[系统字体回退](fonts.md)。
+`axrime-windows` 构建原生 TSF 文本服务 DLL，通过编辑会话处理预编辑和上屏。候选窗使用 `axrime-egui` 软件渲染、Fluent 分页文案和[系统字体回退](fonts.md)。后台线程绘制候选页，窗口收到消息后显示画面。翻页时，旧页面的点击立即失效。
 
 ## 构建与安装
 
@@ -31,5 +31,9 @@ regsvr32.exe /u 'C:\AxRime\axrime_windows.dll'
 ## 回放
 
 在支持 TSF 的编辑器中输入 `nihao`，应显示预编辑和候选。按 `2`，预编辑显示「你hao」。再按 `1`，应上屏「你好」并清空预编辑。重复使用鼠标选择同一候选，检查浮窗没有抢走文本焦点。输入 `ni` 后按 Esc 或切到另一文本控件，检查预编辑取消。到密码框检查 `ni2` 直接交给应用。
+
+Windows 上可运行 `cargo test -p axrime-windows --locked`，验证候选窗的异步显示、快速翻页后再次点击及隐藏行为。
+
+在 Apple M4 上用 Wine x86-64 和 Xvfb 回放 `nihao PageDown PageUp Space`，使用内置小词典、两候选每页和 30 ms 键间隔。前后交替各测三轮，每轮 12 次组字。首次出现候选的 `i` 耗时中位数由 27.962 ms 降到 0.599 ms，后续候选按键每轮 P95 的中位数由 9.082 ms 降到 0.270 ms。计时覆盖 Rust 会话处理和候选窗提交入口。原生 Windows 的 TSF 写锁耗时与候选首帧仍待测量。
 
 目前随 DLL 提供小型全拼词典，支持标准桌面 TSF 场景。需要应用托管候选 UI 的 TSF 模式和安全桌面留待后续接入。

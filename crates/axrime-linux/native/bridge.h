@@ -3,11 +3,12 @@
 #include <cstdint>
 
 struct Input;
-struct SoftwarePanel;
+struct Renderer;
+struct PanelFrame;
 // Text is borrowed until the next key or until its session is freed.
 struct Text { const uint8_t *bytes; size_t len; };
-// The frame is borrowed until the next draw or until its panel is freed.
-struct Frame { const uint8_t *pixels; uint32_t width, height; };
+// Pixels are borrowed until the owning frame is freed.
+struct Pixels { const uint8_t *pixels; uint32_t width, height; };
 
 extern "C" {
 Input *axrime_linux_session_new();
@@ -21,8 +22,13 @@ size_t axrime_linux_selected(const Input *);
 bool axrime_linux_has_previous(const Input *);
 bool axrime_linux_has_next(const Input *);
 
-SoftwarePanel *axrime_linux_panel_new(const char *locale);
-void axrime_linux_panel_free(SoftwarePanel *);
-Frame axrime_linux_panel_draw(SoftwarePanel *, const Input *);
-bool axrime_linux_panel_click(const SoftwarePanel *, Input *, float x, float y);
+Renderer *axrime_linux_panel_new(const char *locale);
+void axrime_linux_panel_free(Renderer *);
+int axrime_linux_panel_fd(const Renderer *);
+bool axrime_linux_panel_submit(const Renderer *, const Input *);
+void axrime_linux_panel_clear(const Renderer *);
+PanelFrame *axrime_linux_panel_take_frame(const Renderer *);
+void axrime_linux_frame_free(PanelFrame *);
+Pixels axrime_linux_frame_pixels(const PanelFrame *);
+bool axrime_linux_frame_click(const PanelFrame *, Input *, float x, float y);
 }

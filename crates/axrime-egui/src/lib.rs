@@ -12,11 +12,15 @@ use fluent_bundle::FluentArgs;
 mod fonts;
 mod locale;
 #[cfg(feature = "software")]
+mod renderer;
+#[cfg(feature = "software")]
 mod software;
 pub use fonts::set_system_fonts;
 pub use locale::Locale;
 #[cfg(feature = "software")]
-pub use software::SoftwarePanel;
+pub use renderer::PanelRenderer;
+#[cfg(feature = "software")]
+pub use software::{PanelFrame, SoftwarePanel};
 
 pub const WIDTH: f32 = 252.0;
 const INSET: f32 = 6.0;

@@ -114,6 +114,33 @@ impl SoftwarePanel {
     pub fn hit_regions(&self) -> &[(Rect, PanelAction)] {
         &self.regions
     }
+
+    pub(crate) fn take_frame(&mut self) -> PanelFrame {
+        PanelFrame {
+            size: self.size,
+            pixels: std::mem::take(&mut self.pixels),
+            regions: std::mem::take(&mut self.regions),
+            scale: self.scale,
+        }
+    }
+}
+
+/// Pixels and hit regions from the same completed draw, owned by the presenter.
+pub struct PanelFrame {
+    size: [u32; 2],
+    pixels: Vec<[u8; 4]>,
+    regions: Vec<(Rect, PanelAction)>,
+    scale: f32,
+}
+
+impl PanelFrame {
+    pub fn pixels(&self) -> ([u32; 2], &[u8]) {
+        (self.size, self.pixels.as_flattened())
+    }
+
+    pub fn click(&self, x: f32, y: f32) -> Option<PanelAction> {
+        crate::action_at(&self.regions, Pos2::new(x, y) / self.scale)
+    }
 }
 
 #[cfg(test)]
