@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleDisplayName</key><string>AxRime</string>
     <key>CFBundleExecutable</key><string>AxRime</string>
-    <key>CFBundleIdentifier</key><string>im.axrime.inputmethod</string>
+    <key>CFBundleIdentifier</key><string>im.axrime.inputmethod.AxRime</string>
     <key>CFBundleName</key><string>AxRime</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>2</string>
@@ -15,16 +15,16 @@
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
-    <key>TISInputSourceID</key><string>im.axrime.inputmethod</string>
+    <key>TISInputSourceID</key><string>im.axrime.inputmethod.AxRime</string>
     <key>TISIntendedLanguage</key><string>zh-Hans</string>
     <key>tsInputMethodCharacterRepertoireKey</key><array><string>Hans</string></array>
     <key>ComponentInputModeDict</key>
     <dict>
         <key>tsInputModeListKey</key>
         <dict>
-            <key>im.axrime.inputmethod.Pinyin</key>
+            <key>im.axrime.inputmethod.AxRime.Pinyin</key>
             <dict>
-                <key>TISInputSourceID</key><string>im.axrime.inputmethod.Pinyin</string>
+                <key>TISInputSourceID</key><string>im.axrime.inputmethod.AxRime.Pinyin</string>
                 <key>TISIntendedLanguage</key><string>zh-Hans</string>
                 <key>tsInputModeCharacterRepertoireKey</key><array><string>Hans</string></array>
                 <key>tsInputModeDefaultStateKey</key><integer>1</integer>
@@ -34,7 +34,7 @@
             </dict>
         </dict>
         <key>tsVisibleInputModeOrderedArrayKey</key>
-        <array><string>im.axrime.inputmethod.Pinyin</string></array>
+        <array><string>im.axrime.inputmethod.AxRime.Pinyin</string></array>
     </dict>
 </dict>
 </plist>

@@ -8,12 +8,12 @@ static int registerInputSource(NSBundle *bundle) {
         fprintf(stderr, "TISRegisterInputSource: %d\n", (int)status);
         return 1;
     }
-    NSDictionary *filter = @{(__bridge NSString *)kTISPropertyInputSourceID:
-        @"im.axrime.inputmethod.Pinyin"};
+    NSString *sourceID = [bundle.bundleIdentifier stringByAppendingString:@".Pinyin"];
+    NSDictionary *filter = @{(__bridge NSString *)kTISPropertyInputSourceID: sourceID};
     CFArrayRef sources = TISCreateInputSourceList((__bridge CFDictionaryRef)filter, true);
     if (!sources || CFArrayGetCount(sources) != 1) {
         if (sources) { CFRelease(sources); }
-        fprintf(stderr, "AxRime Pinyin input source unavailable\n");
+        fprintf(stderr, "AxRime input source unavailable: %s\n", sourceID.UTF8String);
         return 1;
     }
     TISInputSourceRef source = (TISInputSourceRef)CFArrayGetValueAtIndex(sources, 0);
@@ -23,7 +23,7 @@ static int registerInputSource(NSBundle *bundle) {
         fprintf(stderr, "TISEnableInputSource: %d\n", (int)status);
         return 1;
     }
-    puts("Enabled im.axrime.inputmethod.Pinyin");
+    printf("Enabled %s\n", sourceID.UTF8String);
     return 0;
 }
 

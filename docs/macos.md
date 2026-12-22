@@ -25,4 +25,4 @@ ditto target/AxRime.app "$HOME/Library/Input Methods/AxRime.app"
 
 AxRime 激活时，从菜单栏的输入菜单选 **AxRime 设置…**，在默认浏览器修改设置。点击网页的 **完成** 或 **保存并完成** 后，设置服务退出。
 
-在本机 macOS 15.7.7 上，应用包构建、签名检查与原生冒烟测试通过。复制到当前用户目录后，`TISRegisterInputSource` 返回成功，但系统未枚举出 `im.axrime.inputmethod.Pinyin`，因此 TextEdit 和浏览器回放尚未通过。原型内置测试用小词典，词条范围见 [mini_pinyin.dict.yaml](../crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml)。
+在本机 macOS 15.7.7 上，安装到当前用户目录后，系统枚举出简体中文输入源 `im.axrime.inputmethod.AxRime.Pinyin`，并报告其已启用且可选。TextEdit 和浏览器中的端到端回放仍待验收。默认构建内置测试用小词典，词条范围见 [mini_pinyin.dict.yaml](../crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml)。
