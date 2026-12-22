@@ -3,6 +3,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 sh scripts/build-macos.sh
+codesign --verify --strict --deep target/AxRime.app
 
 native=crates/axrime-macos/native
 export MACOSX_DEPLOYMENT_TARGET=13.0

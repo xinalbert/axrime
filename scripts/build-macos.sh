@@ -36,5 +36,20 @@ xcrun clang -fobjc-arc -Wall -Wextra -Werror \
 codesign --force --sign "${AXRIME_CODESIGN_IDENTITY:--}" "$app/Contents/MacOS/axrime-settings"
 codesign --sign "${AXRIME_CODESIGN_IDENTITY:--}" "$app"
 codesign --verify --strict --deep "$app"
-ditto "$app" "$target_dir/AxRime.app"
-printf '%s\n' "$target_dir/AxRime.app"
+
+output_app="$target_dir/AxRime.app"
+previous_app="$stage/previous.app"
+# Replace the bundle as a unit so obsolete resources cannot invalidate its signature.
+if [ -e "$output_app" ] || [ -L "$output_app" ]; then
+    mv "$output_app" "$previous_app"
+fi
+if ! mv "$app" "$output_app"; then
+    if [ -e "$previous_app" ] || [ -L "$previous_app" ]; then
+        if ! mv "$previous_app" "$output_app"; then
+            trap - EXIT
+            printf 'Previous bundle preserved at %s\n' "$previous_app" >&2
+        fi
+    fi
+    exit 1
+fi
+printf '%s\n' "$output_app"

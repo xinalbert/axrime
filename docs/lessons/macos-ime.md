@@ -8,4 +8,6 @@
 
 输入源菜单和键盘设置用 PDF 的原始尺寸布局。一次将应用图标直接导出为菜单 PDF 后，AppKit 读到 768 × 768 点，整个输入源列表被单行撑高。菜单、调色板和输入法图标键使用单独的 16 × 16 点 PDF，`scripts/check-macos.sh` 用 AppKit 检查成品中的图标尺寸。
 
+用 `ditto` 将已签名的应用复制到已有的 `target/AxRime.app` 时，旧版资源会留在目标目录，导致最终成品的签名校验失败。构建脚本在签名后整体替换应用包，`scripts/check-macos.sh` 校验最终成品。向已有包里加入额外资源后重建，可以验证该资源被清除且签名恢复有效。
+
 macOS 候选窗曾在透明的 `NSPanel` 中显示不透明的矩形底色。只给 `CAMetalLayer` 设置圆角时，窗口截图中四角的 alpha 仍为 255。让 egui 绘制圆角填充，Metal 以透明色清屏，并用 `PostMultiplied` 配置启用合成后，无阴影窗口截图中四角的 alpha 为 0，窗内底色仍为 255。原生冒烟测试检查 `NSPanel` 和 Metal 层均允许透明。
