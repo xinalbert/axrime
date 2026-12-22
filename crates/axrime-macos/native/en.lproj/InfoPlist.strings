@@ -1,1 +1,3 @@
-"im.axrime.inputmethod.AxRime.Pinyin" = "AxRime";
+"CFBundleName" = "AxRime";
+"CFBundleDisplayName" = "AxRime";
+"im.axrime.inputmethod.AxRime.Pinyin" = "AxRime - Pinyin";

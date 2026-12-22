@@ -21,8 +21,10 @@ ditto target/AxRime.app "$HOME/Library/Input Methods/AxRime.app"
 "$HOME/Library/Input Methods/AxRime.app/Contents/MacOS/AxRime" --register
 ```
 
-系统识别输入源后，从输入菜单选择 AxRime。在 TextEdit 的新文档键入 `nihao`，确认输入位置显示预编辑、候选窗显示「你好」，按空格提交。再键入 `hao`，用鼠标点选「好」。切换到浏览器的空白输入框，确认预编辑从空状态开始，Command-A 等快捷键仍由当前应用处理。对未完成的拼音，本原型在离开输入焦点或收到系统结束组字请求时取消。
+系统识别输入源后，在「系统设置 → 键盘 → 输入源 → 编辑 → ＋ → 简体中文」添加 **AxRime - Pinyin**（**AxRime 拼音**），点击 **完成** 保存，然后从输入菜单选择 AxRime。在 TextEdit 的新文档键入 `nihao`，确认输入位置显示预编辑、候选窗显示「你好」，按空格提交。再键入 `hao`，用鼠标点选「好」。切换到浏览器的空白输入框，确认预编辑从空状态开始，Command-A 等快捷键仍由当前应用处理。对未完成的拼音，本原型在离开输入焦点或收到系统结束组字请求时取消。
 
 AxRime 激活时，从菜单栏的输入菜单选 **AxRime 设置…**，在默认浏览器修改设置。点击网页的 **完成** 或 **保存并完成** 后，设置服务退出。
 
-在本机 macOS 15.7.7 上，安装到当前用户目录后，系统枚举出简体中文输入源 `im.axrime.inputmethod.AxRime.Pinyin`，并报告其已启用且可选。TextEdit 和浏览器中的端到端回放仍待验收。默认构建内置测试用小词典，词条范围见 [mini_pinyin.dict.yaml](../crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml)。
+在本机 macOS 15.7.7 上，从当前用户目录安装时，系统能枚举 `im.axrime.inputmethod.AxRime.Pinyin`。一次桌面会话验证中，即使拼音模式报告已启用且可选，父输入源仍处于禁用状态，实际切换返回 `-50`。从系统目录安装并在键盘设置里添加、保存后，已确认可以切换。用 `--register-only` 可单独检查系统是否枚举到输入源，`--register` 还会重新查询应用和拼音模式的启用状态。
+
+默认构建内置测试用小词典，词条范围见 [mini_pinyin.dict.yaml](../crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml)。

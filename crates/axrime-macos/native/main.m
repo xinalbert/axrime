@@ -2,25 +2,61 @@
 #import <Carbon/Carbon.h>
 #import <InputMethodKit/InputMethodKit.h>
 
-static int registerInputSource(NSBundle *bundle) {
+static CFArrayRef copySources(NSString *sourceID, bool includeDisabled) {
+    NSDictionary *filter = @{(__bridge NSString *)kTISPropertyInputSourceID: sourceID};
+    return TISCreateInputSourceList((__bridge CFDictionaryRef)filter, includeDisabled);
+}
+
+static bool hasSource(NSString *sourceID, bool includeDisabled) {
+    CFArrayRef sources = copySources(sourceID, includeDisabled);
+    bool found = sources && CFArrayGetCount(sources) == 1;
+    if (sources) {
+        CFRelease(sources);
+    }
+    return found;
+}
+
+static bool enableSource(NSString *sourceID) {
+    CFArrayRef sources = copySources(sourceID, true);
+    if (!sources || CFArrayGetCount(sources) != 1) {
+        if (sources) {
+            CFRelease(sources);
+        }
+        fprintf(stderr, "AxRime input source unavailable: %s\n", sourceID.UTF8String);
+        return false;
+    }
+    TISInputSourceRef source = (TISInputSourceRef)CFArrayGetValueAtIndex(sources, 0);
+    OSStatus status = TISEnableInputSource(source);
+    CFRelease(sources);
+    if (status != noErr) {
+        fprintf(stderr, "TISEnableInputSource(%s): %d\n", sourceID.UTF8String, (int)status);
+        return false;
+    }
+    return true;
+}
+
+static int registerInputSource(NSBundle *bundle, bool enable) {
     OSStatus status = TISRegisterInputSource((__bridge CFURLRef)bundle.bundleURL);
     if (status != noErr) {
         fprintf(stderr, "TISRegisterInputSource: %d\n", (int)status);
         return 1;
     }
-    NSString *sourceID = [bundle.bundleIdentifier stringByAppendingString:@".Pinyin"];
-    NSDictionary *filter = @{(__bridge NSString *)kTISPropertyInputSourceID: sourceID};
-    CFArrayRef sources = TISCreateInputSourceList((__bridge CFDictionaryRef)filter, true);
-    if (!sources || CFArrayGetCount(sources) != 1) {
-        if (sources) { CFRelease(sources); }
-        fprintf(stderr, "AxRime input source unavailable: %s\n", sourceID.UTF8String);
+    NSString *bundleID = bundle.bundleIdentifier;
+    NSString *sourceID = [bundleID stringByAppendingString:@".Pinyin"];
+    if (!hasSource(bundleID, true) || !hasSource(sourceID, true)) {
+        fprintf(stderr, "AxRime input source was not discovered: %s\n", sourceID.UTF8String);
         return 1;
     }
-    TISInputSourceRef source = (TISInputSourceRef)CFArrayGetValueAtIndex(sources, 0);
-    status = TISEnableInputSource(source);
-    CFRelease(sources);
-    if (status != noErr) {
-        fprintf(stderr, "TISEnableInputSource: %d\n", (int)status);
+    if (!enable) {
+        printf("Registered %s\n", sourceID.UTF8String);
+        return 0;
+    }
+    if (!enableSource(bundleID) || !enableSource(sourceID)) {
+        return 1;
+    }
+    if (!hasSource(bundleID, false) || !hasSource(sourceID, false)) {
+        fprintf(stderr, "AxRime input source was registered but is still disabled: %s\n",
+            sourceID.UTF8String);
         return 1;
     }
     printf("Enabled %s\n", sourceID.UTF8String);
@@ -31,7 +67,10 @@ int main(int argc, const char **argv) {
     @autoreleasepool {
         NSBundle *bundle = NSBundle.mainBundle;
         if (argc == 2 && strcmp(argv[1], "--register") == 0) {
-            return registerInputSource(bundle);
+            return registerInputSource(bundle, true);
+        }
+        if (argc == 2 && strcmp(argv[1], "--register-only") == 0) {
+            return registerInputSource(bundle, false);
         }
         NSApplication *app = NSApplication.sharedApplication;
         IMKServer *server = [[IMKServer alloc]

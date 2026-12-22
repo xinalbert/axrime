@@ -47,8 +47,12 @@ static NSWindow *visibleCandidatePanel(void) {
     return nil;
 }
 
-int main(void) {
+int main(int argc, const char *argv[]) {
     @autoreleasepool {
+        NSCAssert(argc == 2, @"pass the path to the bundled input source icon");
+        NSImage *icon = [[NSImage alloc] initWithContentsOfFile:@(argv[1])];
+        NSCAssert(NSEqualSizes(icon.size, NSMakeSize(16, 16)),
+                  @"the input source icon must fit a standard menu row");
         [NSApplication sharedApplication];
         NSCAssert(NSScreen.mainScreen, @"the test needs a macOS window server");
         AxrimeInputController *controller = [AxrimeInputController alloc];
