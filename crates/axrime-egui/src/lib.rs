@@ -20,6 +20,7 @@ pub use software::SoftwarePanel;
 
 pub const WIDTH: f32 = 252.0;
 const INSET: f32 = 6.0;
+const PANEL_RADIUS: u8 = 10;
 const ROW_HEIGHT: f32 = 23.0;
 const ROW_GAP: f32 = 2.0;
 const FOOTER_HEIGHT: f32 = 28.0;
@@ -157,17 +158,23 @@ pub fn candidates(
     locale: &Locale,
     appearance: Appearance,
     system_dark: bool,
+    transparent_corners: bool,
 ) -> Vec<(Rect, PanelAction)> {
     let mut regions = Vec::with_capacity(page.candidates.len() + 2);
     let colors = Palette::new(appearance, system_dark);
     egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(colors.background))
+        .frame(egui::Frame::NONE)
         .show(context, |ui| {
             let bounds = ui.max_rect();
             let painter = ui.painter();
+            painter.rect_filled(
+                bounds,
+                if transparent_corners { PANEL_RADIUS } else { 0 },
+                colors.background,
+            );
             painter.rect_stroke(
                 bounds,
-                10,
+                PANEL_RADIUS,
                 Stroke::new(1.0_f32, colors.border),
                 StrokeKind::Inside,
             );

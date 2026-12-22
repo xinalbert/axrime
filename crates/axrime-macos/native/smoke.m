@@ -1,4 +1,5 @@
 #import <Carbon/Carbon.h>
+#import <QuartzCore/CALayer.h>
 
 #import "controller.h"
 
@@ -86,8 +87,11 @@ int main(int argc, const char *argv[]) {
                   @"pass punctuation through outside composition");
         type(one, @"nihao");
         NSCAssert([first.marked isEqualToString:@"nihao"], @"show pinyin as marked text");
-        NSCAssert(visibleCandidatePanel(), @"draw and show the egui panel over Metal");
-        const CGFloat verticalHeight = NSHeight(visibleCandidatePanel().frame);
+        NSWindow *verticalPanel = visibleCandidatePanel();
+        NSCAssert(verticalPanel, @"draw and show the egui panel over Metal");
+        NSCAssert(!verticalPanel.isOpaque && !verticalPanel.contentView.layer.isOpaque,
+                  @"the window and Metal layer must preserve the rounded corners' alpha");
+        const CGFloat verticalHeight = NSHeight(verticalPanel.frame);
         if (argc == 3) {
             NSString *horizontal = @"version: 1\ninput: {candidate_count: 2}\n"
                                     @"appearance: {theme: dark, layout: horizontal, background: '#182018', highlight: '#ccddbb'}\n";

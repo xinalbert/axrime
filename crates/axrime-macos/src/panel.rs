@@ -37,6 +37,7 @@ impl Panel {
         let mut config = surface
             .get_default_config(&adapter, 1, 1)
             .ok_or("missing Metal surface configuration")?;
+        config.alpha_mode = wgpu::CompositeAlphaMode::PostMultiplied;
         if surface
             .get_capabilities(&adapter)
             .formats
@@ -100,8 +101,14 @@ impl Panel {
                 egui::Visuals::light()
             });
         let output = self.context.run(input, |context| {
-            self.regions =
-                axrime_egui::candidates(context, page, &self.locale, session.appearance, dark);
+            self.regions = axrime_egui::candidates(
+                context,
+                page,
+                &self.locale,
+                session.appearance,
+                dark,
+                true,
+            );
         });
         let primitives = self
             .context
@@ -130,7 +137,7 @@ impl Panel {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                         store: wgpu::StoreOp::Store,
                     },
                 })],

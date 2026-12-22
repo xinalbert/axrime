@@ -61,7 +61,8 @@ impl SoftwarePanel {
                 egui::Visuals::light()
             });
         let output = self.context.run(input, |context| {
-            self.regions = crate::candidates(context, page, &self.locale, appearance, system_dark);
+            self.regions =
+                crate::candidates(context, page, &self.locale, appearance, system_dark, false);
         });
         let primitives = self
             .context
