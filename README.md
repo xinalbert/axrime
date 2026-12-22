@@ -69,3 +69,7 @@ AxRime 绘制的候选窗使用独立的 `axrime-egui` crate、Fluent 分页文�
 - [librime 源码与样例索引](docs/librime-reference.md)
 - [项目约束与 skills 入口](AGENTS.md)
 - [实现经验索引](docs/lessons/README.md)
+
+## 许可证
+
+AxRime 采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。第三方依赖和材料适用各自的许可证。
