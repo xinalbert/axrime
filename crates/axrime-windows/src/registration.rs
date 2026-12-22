@@ -1,4 +1,5 @@
 use std::ffi::c_void;
+use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::ptr;
 
@@ -112,8 +113,20 @@ fn registration(install: bool) -> Result<()> {
             write_registry()?;
             let register = || {
                 let description: Vec<_> = "AxRime Pinyin".encode_utf16().collect();
+                let icon = icon_path()
+                    .ok()
+                    .filter(|path| path.is_file())
+                    .map(|path| path.as_os_str().encode_wide().collect::<Vec<_>>())
+                    .unwrap_or_default();
                 profiles.Register(&SERVICE)?;
-                profiles.AddLanguageProfile(&SERVICE, LANGUAGE, &PROFILE, &description, &[], 0)?;
+                profiles.AddLanguageProfile(
+                    &SERVICE,
+                    LANGUAGE,
+                    &PROFILE,
+                    &description,
+                    &icon,
+                    0,
+                )?;
                 for category in &TIP_CATEGORIES {
                     categories.RegisterCategory(&SERVICE, category, &SERVICE)?;
                 }
@@ -171,6 +184,10 @@ pub(crate) fn module_path() -> Result<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
 
     Ok(std::ffi::OsString::from_wide(&module_file_name()?).into())
+}
+
+pub(crate) fn icon_path() -> Result<PathBuf> {
+    Ok(module_path()?.with_file_name("axrime.ico"))
 }
 
 fn write_registry() -> Result<()> {

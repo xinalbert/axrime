@@ -12,7 +12,7 @@ npm --prefix apps/settings run build
 cargo build --release --locked -p axrime-windows -p axrime-settings
 ```
 
-把 `target\release\axrime_windows.dll` 与 `target\release\axrime-settings.exe` 复制到同一个固定目录。把 `apps\settings\dist` 复制为这个目录下的 `settings`，确保其中有 `settings\index.html` 和 `settings\assets`。用管理员 PowerShell 注册该位置的 DLL。
+把 `target\release\axrime_windows.dll`、`target\release\axrime-settings.exe` 和 `assets\icons\axrime.ico` 复制到同一个固定目录。把 `apps\settings\dist` 复制为这个目录下的 `settings`，确保其中有 `settings\index.html` 和 `settings\assets`。用管理员 PowerShell 注册该位置的 DLL。
 
 ```powershell
 regsvr32.exe 'C:\AxRime\axrime_windows.dll'

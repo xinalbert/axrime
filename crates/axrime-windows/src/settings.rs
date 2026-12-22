@@ -1,3 +1,4 @@
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::ptr;
@@ -5,10 +6,13 @@ use std::ptr;
 use windows::Win32::Foundation::{E_FAIL, E_POINTER, POINT, RECT};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::UI::TextServices::*;
-use windows::Win32::UI::WindowsAndMessaging::{CopyIcon, HICON, IDI_APPLICATION, LoadIconW};
-use windows_core::{BOOL, BSTR, Error, Interface, Ref, Result, implement};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CopyIcon, GetSystemMetrics, HICON, IDI_APPLICATION, IMAGE_ICON, LR_LOADFROMFILE, LoadIconW,
+    LoadImageW, SM_CXSMICON, SM_CYSMICON,
+};
+use windows_core::{BOOL, BSTR, Error, Interface, PCWSTR, Ref, Result, implement};
 
-use crate::registration::{SERVICE, module_path};
+use crate::registration::{SERVICE, icon_path, module_path};
 
 pub(crate) fn launch() -> Result<()> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -111,7 +115,23 @@ impl ITfLangBarItemButton_Impl for SettingsMenu_Impl {
     }
 
     fn GetIcon(&self) -> Result<HICON> {
-        unsafe { CopyIcon(LoadIconW(None, IDI_APPLICATION)?) }
+        icon_path()
+            .and_then(|path| {
+                let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+                // The filename stays live for the call. Without LR_SHARED the caller owns the icon.
+                unsafe {
+                    LoadImageW(
+                        None,
+                        PCWSTR(name.as_ptr()),
+                        IMAGE_ICON,
+                        GetSystemMetrics(SM_CXSMICON),
+                        GetSystemMetrics(SM_CYSMICON),
+                        LR_LOADFROMFILE,
+                    )
+                }
+                .map(|handle| HICON(handle.0))
+            })
+            .or_else(|_| unsafe { CopyIcon(LoadIconW(None, IDI_APPLICATION)?) })
     }
 
     fn GetText(&self) -> Result<BSTR> {
