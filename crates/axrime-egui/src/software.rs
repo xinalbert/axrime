@@ -170,8 +170,9 @@ impl PanelFrame {
 
 #[cfg(test)]
 mod tests {
-    use axrime_config::{CandidateLayout, Theme};
+    use axrime_config::{CandidateLayout, NumberAlignment, Theme};
     use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, TableDictionary};
+    use egui::emath::Rangef;
 
     use super::*;
 
@@ -331,6 +332,7 @@ mod tests {
             layout: CandidateLayout::Horizontal,
             background: Some("#112233".to_owned().try_into().unwrap()),
             highlight: Some("#fedcba".to_owned().try_into().unwrap()),
+            ..Appearance::default()
         };
         panel.draw(page, 2.0, appearance, false);
 
@@ -341,6 +343,82 @@ mod tests {
         assert_eq!(panel.click(26.0, 40.0), Some(PanelAction::Select(0)));
         let second = panel.click(126.0, 40.0).and_then(PanelAction::key).unwrap();
         assert_eq!(session.process_key(second), KeyOutcome::Commit("乙".into()));
+    }
+
+    #[test]
+    fn candidate_numbers_align_with_the_first_line_of_text() {
+        let long = "你是谁 ".repeat(14);
+        let source = format!(
+            "name: alignment\nversion: 1\n...\n你是\ta\t3\n你是的缩水\ta\t2\n{long}\ta\t1\n"
+        );
+        let mut session = Engine::new(TableDictionary::parse(&source).unwrap(), 3)
+            .unwrap()
+            .new_session();
+        session.process_key(KeyEvent::Char('a'));
+        let mut panel = SoftwarePanel::new(&["zh-CN"]);
+        let alignments = [
+            NumberAlignment::Top,
+            NumberAlignment::Center,
+            NumberAlignment::Bottom,
+        ];
+        let render_cases = [CandidateLayout::Horizontal, CandidateLayout::Vertical]
+            .into_iter()
+            .flat_map(|layout| alignments.map(|alignment| (layout, alignment)));
+        for (layout, number_alignment) in render_cases {
+            panel.draw_compact(
+                session.view().page.unwrap(),
+                2.0,
+                Appearance {
+                    layout,
+                    number_alignment,
+                    theme: Theme::Dark,
+                    ..Appearance::default()
+                },
+                true,
+                232.0,
+            );
+            let ([width, _], pixels) = panel.frame();
+            let pixels = pixels.as_chunks::<4>().0;
+            let regions = panel.hit_regions();
+            assert_eq!(regions.len(), 3);
+            assert!(regions[2].0.height() > crate::ROW_HEIGHT);
+            for (index, &(row, _)) in regions.iter().enumerate() {
+                let top = (row.top() * 2.0) as usize;
+                let bottom = (row.bottom() * 2.0) as usize;
+                let left = (row.left() * 2.0) as usize;
+                let right = (row.right() * 2.0) as usize;
+                let split = ((row.left() + crate::LABEL_LEFT) * 2.0) as usize;
+                let first_line_bounds = |left, right| {
+                    let mut lines = (top..bottom).map(|y| {
+                        let start = y * width as usize;
+                        (
+                            y,
+                            pixels[start + left..start + right]
+                                .iter()
+                                .any(|pixel| pixel[1] > 145 && pixel[2] > 120),
+                        )
+                    });
+                    let first = lines.find(|&(_, visible)| visible).unwrap().0;
+                    let last = lines
+                        .take_while(|&(_, visible)| visible)
+                        .last()
+                        .map_or(first, |(y, _)| y);
+                    Rangef::new(first as f32, last as f32)
+                };
+                let number = first_line_bounds(left, split);
+                let text = first_line_bounds(split, right);
+                let difference = match number_alignment {
+                    NumberAlignment::Top => number.min - text.min,
+                    NumberAlignment::Center => number.center() - text.center(),
+                    NumberAlignment::Bottom => number.max - text.max,
+                };
+                assert!(
+                    difference.abs() <= 3.0,
+                    "{layout:?} {number_alignment:?} candidate {}: number {number:?}, text {text:?}",
+                    index + 1
+                );
+            }
+        }
     }
 
     #[test]

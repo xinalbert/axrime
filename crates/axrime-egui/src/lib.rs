@@ -4,11 +4,11 @@
 
 use std::sync::Arc;
 
-use axrime_config::{Appearance, CandidateLayout, HexColor};
+use axrime_config::{Appearance, CandidateLayout, HexColor, NumberAlignment};
 use axrime_core::CandidatePage;
 use egui::{
     Align2, Color32, Context, FontId, LayerId, Painter, Pos2, Rect, Rgba, Stroke, StrokeKind,
-    TextureId, Vec2, pos2, text::Galley, vec2,
+    TextureId, Vec2, emath::Rangef, pos2, text::Galley, vec2,
 };
 use fluent_bundle::FluentArgs;
 
@@ -45,19 +45,31 @@ enum CellContent {
 impl CellContent {
     fn size(&self) -> Vec2 {
         match self {
-            Self::Text(galley) => galley.size(),
+            Self::Text(galley) => vec2(
+                galley.rect.width(),
+                galley.rect.height().max(galley.mesh_bounds.height()),
+            ),
             Self::Emoji(_) => EMOJI_SIZE,
         }
     }
 
-    fn paint(self, painter: &Painter, anchor: Pos2, text_color: Color32) {
+    /// Paint the candidate and return the vertical bounds of its first visible line.
+    fn paint(self, painter: &Painter, anchor: Pos2, text_color: Color32) -> Rangef {
         match self {
             Self::Text(galley) if galley.mesh_bounds.is_positive() => {
-                painter.galley(
-                    pos2(anchor.x, anchor.y - galley.rect.center().y),
-                    galley,
-                    text_color,
-                );
+                let top = anchor.y - galley.mesh_bounds.center().y;
+                let first_line = galley
+                    .rows
+                    .iter()
+                    .find(|line| line.visuals.mesh_bounds.is_positive());
+                let bounds = first_line.map_or(Rangef::point(anchor.y), |line| {
+                    line.visuals
+                        .mesh_bounds
+                        .translate(vec2(0.0, top + line.pos.y))
+                        .y_range()
+                });
+                painter.galley(pos2(anchor.x, top), galley, text_color);
+                bounds
             }
             Self::Emoji(texture) => {
                 let rect = Rect::from_min_size(anchor - vec2(0.0, EMOJI_SIZE.y / 2.0), EMOJI_SIZE);
@@ -67,8 +79,9 @@ impl CellContent {
                     Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
+                rect.y_range()
             }
-            Self::Text(_) => {}
+            Self::Text(_) => Rangef::point(anchor.y),
         }
     }
 }
@@ -294,29 +307,39 @@ fn candidates_with_style(
                 );
             }
         }
-        if number_keys {
-            painter.text(
-                pos2(row.left() + 14.0, row.center().y),
-                Align2::CENTER_CENTER,
-                index + 1,
-                FontId::monospace(11.0),
-                if selected {
-                    colors.accent
-                } else {
-                    colors.secondary
-                },
-            );
-        }
         let text_color = if selected {
             colors.selected_text
         } else {
             colors.text
         };
-        content.paint(
+        let line = content.paint(
             &painter,
             pos2(row.left() + label_left, row.center().y),
             text_color,
         );
+        if number_keys {
+            let number = painter.layout_no_wrap(
+                (index + 1).to_string(),
+                FontId::monospace(11.0),
+                Color32::PLACEHOLDER,
+            );
+            let bounds = number.mesh_bounds.y_range();
+            let number_y = match appearance.number_alignment {
+                NumberAlignment::Top => line.min - bounds.min,
+                NumberAlignment::Center => line.center() - bounds.center(),
+                NumberAlignment::Bottom => line.max - bounds.max,
+            };
+            let origin = pos2(
+                row.left() + label_left / 2.0 - number.rect.center().x,
+                number_y,
+            );
+            let color = if selected {
+                colors.accent
+            } else {
+                colors.secondary
+            };
+            painter.galley(origin, number, color);
+        }
         regions.push((row, PanelAction::Select(index)));
     }
     if show_pager {

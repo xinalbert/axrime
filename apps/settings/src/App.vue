@@ -22,7 +22,9 @@ const snapshot = ref<SettingsSnapshot>();
 const field = ref<IntegerField>();
 const draft = ref<number | string>('');
 const learning = ref(false);
-const defaultAppearance: Appearance = { theme: 'system', layout: 'vertical', background: null, highlight: null };
+const defaultAppearance: Appearance = {
+  theme: 'system', layout: 'vertical', number_alignment: 'center', background: null, highlight: null,
+};
 const appearance = ref<Appearance>({ ...defaultAppearance });
 const colorFields = ['background', 'highlight'] as const;
 const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -43,6 +45,7 @@ const finished = ref(false);
 let lastActivity = -Infinity;
 function sameAppearance(left: Appearance, right: Appearance) {
   return left.theme === right.theme && left.layout === right.layout
+    && left.number_alignment === right.number_alignment
     && left.background === right.background && left.highlight === right.highlight;
 }
 const dirty = computed(() => {
@@ -291,6 +294,14 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
           <select id="candidate-layout" v-model="appearance.layout" :disabled="!!action">
             <option value="vertical">{{ t('layout-vertical') }}</option>
             <option value="horizontal">{{ t('layout-horizontal') }}</option>
+          </select>
+        </div>
+        <div class="setting">
+          <label for="number-alignment">{{ t('number-alignment') }}</label>
+          <select id="number-alignment" v-model="appearance.number_alignment" :disabled="!!action">
+            <option value="top">{{ t('number-alignment-top') }}</option>
+            <option value="center">{{ t('number-alignment-center') }}</option>
+            <option value="bottom">{{ t('number-alignment-bottom') }}</option>
           </select>
         </div>
         <div v-for="color in colorFields" :key="color" class="setting">

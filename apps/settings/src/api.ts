@@ -1,6 +1,7 @@
 export interface Appearance {
   theme: 'system' | 'light' | 'dark';
   layout: 'vertical' | 'horizontal';
+  number_alignment: 'top' | 'center' | 'bottom';
   background: string | null;
   highlight: string | null;
 }

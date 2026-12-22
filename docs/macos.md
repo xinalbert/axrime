@@ -35,6 +35,8 @@ ditto target/AxRime.app "$HOME/Library/Input Methods/AxRime.app"
 
 AxRime 激活时，从菜单栏的输入菜单选 **打开 AxRime 设置…**，在默认浏览器修改设置。点击网页的 **完成** 或 **保存并完成** 后，设置服务退出。
 
+在候选窗外观中可以调整编号与候选文字的垂直对齐，默认居中。候选换行时，编号与第一行对齐。保存后的设置在下一次开始输入时生效。
+
 在本机 macOS 15.7.7 上，从当前用户目录安装时，系统能枚举 `im.axrime.inputmethod.AxRime.Pinyin`。一次桌面会话验证中，即使拼音模式报告已启用且可选，父输入源仍处于禁用状态，实际切换返回 `-50`。从系统目录安装并在键盘设置里添加、保存后，已确认可以切换。用 `--register-only` 可单独检查系统是否枚举到输入源，`--register` 还会重新查询应用和拼音模式的启用状态。
 
 默认构建内置测试用小词典，词条范围见 [mini_pinyin.dict.yaml](../crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml)。

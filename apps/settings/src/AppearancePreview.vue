@@ -42,7 +42,7 @@ const colors = computed(() => {
   <div class="preview-area">
     <div
       class="candidate-panel"
-      :class="[appearance.layout, { dark, paginated, 'custom-background': appearance.background, 'custom-highlight': appearance.highlight }]"
+      :class="[appearance.layout, `number-${appearance.number_alignment}`, { dark, paginated, 'custom-background': appearance.background, 'custom-highlight': appearance.highlight }]"
       :style="colors"
     >
       <ol class="candidate-list" lang="zh-CN">
@@ -69,6 +69,7 @@ const colors = computed(() => {
   --panel-secondary: #586378;
   --panel-control: #edf0f6;
   --panel-disabled: #979fae;
+  --number-offset: 2px;
   display: inline-block;
   max-width: min(100%, 688px);
   box-sizing: border-box;
@@ -93,6 +94,8 @@ const colors = computed(() => {
 }
 .vertical { width: 252px; }
 .horizontal.paginated { min-width: 152px; }
+.number-top { --number-offset: 0px; }
+.number-bottom { --number-offset: 4px; }
 .candidate-list {
   display: flex;
   flex-direction: column;
@@ -101,22 +104,23 @@ const colors = computed(() => {
   padding: 0;
   margin: 0;
 }
-.horizontal .candidate-list { flex-flow: row wrap; }
+.horizontal .candidate-list { flex-flow: row wrap; align-items: flex-start; }
 .candidate-list li {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   min-height: 23px;
   max-width: 100%;
   box-sizing: border-box;
-  padding-right: 8px;
+  padding: 4px 8px 4px 0;
   border-radius: 6px;
   overflow-wrap: anywhere;
 }
 .candidate-list li span:first-child {
   width: 28px;
+  margin-top: var(--number-offset);
   flex-shrink: 0;
   text-align: center;
-  font: 11px monospace;
+  font: 11px/1 monospace;
   color: var(--panel-secondary);
 }
 .candidate-list .selected {

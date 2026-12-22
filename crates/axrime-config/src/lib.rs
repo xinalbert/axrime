@@ -101,6 +101,7 @@ impl Default for Input {
 pub struct Appearance {
     pub theme: Theme,
     pub layout: CandidateLayout,
+    pub number_alignment: NumberAlignment,
     pub background: Option<HexColor>,
     pub highlight: Option<HexColor>,
 }
@@ -130,6 +131,15 @@ pub enum CandidateLayout {
     #[default]
     Vertical,
     Horizontal,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NumberAlignment {
+    Top,
+    #[default]
+    Center,
+    Bottom,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, Serialize, PartialEq, Eq)]
@@ -481,7 +491,13 @@ fn edit_yaml(source: &str, current: Settings, settings: Settings) -> Result<Stri
             let old = serde_yaml_ng::to_value(current.appearance)?;
             let new = serde_yaml_ng::to_value(settings.appearance)?;
             let appearance = section(&root, "appearance")?;
-            for key in ["theme", "layout", "background", "highlight"] {
+            for key in [
+                "theme",
+                "layout",
+                "number_alignment",
+                "background",
+                "highlight",
+            ] {
                 if new[key] != old[key] {
                     appearance.set(key, new[key].as_str());
                     expected["appearance"][key] = new[key].clone();

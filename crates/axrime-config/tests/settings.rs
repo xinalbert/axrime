@@ -1,6 +1,8 @@
 use std::fs;
 
-use axrime_config::{Appearance, CandidateLayout, Error, Settings, SettingsStore, Theme};
+use axrime_config::{
+    Appearance, CandidateLayout, Error, NumberAlignment, Settings, SettingsStore, Theme,
+};
 use axrime_core::{Engine, KeyEvent, PinyinDictionary};
 
 #[test]
@@ -142,6 +144,7 @@ fn saves_and_resets_appearance_without_discarding_unmanaged_content() {
     let custom = Appearance {
         theme: Theme::Dark,
         layout: CandidateLayout::Horizontal,
+        number_alignment: NumberAlignment::Top,
         background: Some("#112233".to_owned().try_into().unwrap()),
         highlight: Some("#22CCFF".to_owned().try_into().unwrap()),
     };
@@ -150,7 +153,12 @@ fn saves_and_resets_appearance_without_discarding_unmanaged_content() {
     assert_eq!(saved.appearance, custom);
     assert_eq!(store.read().unwrap(), saved);
     let source = fs::read_to_string(&path).unwrap();
-    for line in ["# Keep", "extra: true # Keep", "plugin: other"] {
+    for line in [
+        "# Keep",
+        "extra: true # Keep",
+        "plugin: other",
+        "number_alignment: top",
+    ] {
         assert!(source.contains(line), "{source}");
     }
     assert!(matches!(

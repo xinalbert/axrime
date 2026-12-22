@@ -139,7 +139,7 @@ async fn browser_saves_valid_config_and_detects_a_stale_draft() {
 async fn settings_backup_round_trips_through_a_draft_and_save() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("config.yaml");
-    let original = "version: 1\ninput:\n  candidate_count: 2\nappearance:\n  layout: horizontal\n  background: '#123456'\nprivate_extension: true\n";
+    let original = "version: 1\ninput:\n  candidate_count: 2\nappearance:\n  layout: horizontal\n  number_alignment: bottom\n  background: '#123456'\nprivate_extension: true\n";
     std::fs::write(&target, original).unwrap();
     let app = test_router(dir.path());
     let snapshot = SettingsStore::new(target.clone()).read().unwrap();
@@ -204,6 +204,7 @@ async fn settings_backup_round_trips_through_a_draft_and_save() {
     let contents = std::fs::read_to_string(&target).unwrap();
     assert!(contents.contains("# Keep this comment"));
     assert!(contents.contains("future_option: true"));
+    assert!(contents.contains("number_alignment: bottom"));
     assert_eq!(SettingsStore::new(target).read().unwrap(), snapshot);
 }
 
@@ -216,6 +217,7 @@ async fn rejects_invalid_settings_backups_without_writing() {
         "version: 2\ninput: {}\n",
         "version: 1\ninput: {candidate_count: 10}\n",
         "version: 1\nappearance: { background: broken }\n",
+        "version: 1\nappearance: { number_alignment: unknown }\n",
         "version: 1\ninput: [",
     ] {
         let response = app.clone().oneshot(import(yaml, ORIGIN)).await.unwrap();
