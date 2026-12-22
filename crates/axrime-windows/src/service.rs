@@ -206,20 +206,25 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         Ok(())
     }
 
-    fn OnTestKeyDown(&self, context: Ref<'_, ITfContext>, key: WPARAM, _: LPARAM) -> Result<BOOL> {
+    fn OnTestKeyDown(
+        &self,
+        context: Ref<'_, ITfContext>,
+        key: WPARAM,
+        flags: LPARAM,
+    ) -> Result<BOOL> {
         let accepts = context
             .as_ref()
-            .zip(key_event(key))
+            .zip(key_event(key, flags))
             .is_some_and(|(context, key)| {
                 accepts_key(&self.state, key) && !keyboard_disabled(context)
             });
         Ok(accepts.into())
     }
 
-    fn OnKeyDown(&self, context: Ref<'_, ITfContext>, key: WPARAM, _: LPARAM) -> Result<BOOL> {
+    fn OnKeyDown(&self, context: Ref<'_, ITfContext>, key: WPARAM, flags: LPARAM) -> Result<BOOL> {
         let eaten = context
             .as_ref()
-            .zip(key_event(key))
+            .zip(key_event(key, flags))
             .is_some_and(|(context, key)| dispatch(&self.state, context, key));
         Ok(eaten.into())
     }
@@ -235,22 +240,47 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     }
 }
 
-fn key_event(key: WPARAM) -> Option<KeyEvent> {
-    if [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
+fn key_event(key: WPARAM, flags: LPARAM) -> Option<KeyEvent> {
+    if [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
         .iter()
         .any(|modifier| unsafe { GetKeyState(modifier.0.into()) } < 0)
     {
         return None;
     }
-    Some(match VIRTUAL_KEY(key.0.try_into().ok()?) {
+    let virtual_key = VIRTUAL_KEY(key.0.try_into().ok()?);
+    let shifted = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
+    if matches!(
+        virtual_key,
+        VK_OEM_1
+            | VK_OEM_2
+            | VK_OEM_3
+            | VK_OEM_4
+            | VK_OEM_5
+            | VK_OEM_6
+            | VK_OEM_7
+            | VK_OEM_8
+            | VK_OEM_102
+            | VK_OEM_COMMA
+            | VK_OEM_PERIOD
+            | VK_OEM_MINUS
+            | VK_OEM_PLUS
+    ) || (shifted && (VK_0.0..=VK_9.0).contains(&virtual_key.0))
+    {
+        return punctuation_key(virtual_key, flags);
+    }
+    if shifted {
+        return matches!(virtual_key.0 as u8, b'A'..=b'F')
+            .then_some(KeyEvent::Char(char::from(virtual_key.0 as u8)));
+    }
+    Some(match virtual_key {
         VIRTUAL_KEY(code) if (VK_A.0..=VK_Z.0).contains(&code) => {
             KeyEvent::Char(char::from(key.0 as u8 + (b'a' - b'A')))
         }
-        VIRTUAL_KEY(code) if (VK_1.0..=VK_9.0).contains(&code) => {
+        VIRTUAL_KEY(code) if (VK_0.0..=VK_9.0).contains(&code) => {
             KeyEvent::Char(char::from(key.0 as u8))
         }
-        VIRTUAL_KEY(code) if (VK_NUMPAD1.0..=VK_NUMPAD9.0).contains(&code) => {
-            KeyEvent::Char(char::from(b'1' + (key.0 - VK_NUMPAD1.0 as usize) as u8))
+        VIRTUAL_KEY(code) if (VK_NUMPAD0.0..=VK_NUMPAD9.0).contains(&code) => {
+            KeyEvent::Char(char::from(b'0' + (code - VK_NUMPAD0.0) as u8))
         }
         VK_SPACE => KeyEvent::Space,
         VK_RETURN => KeyEvent::Enter,
@@ -260,11 +290,28 @@ fn key_event(key: WPARAM) -> Option<KeyEvent> {
         VK_DOWN => KeyEvent::Down,
         VK_PRIOR => KeyEvent::PageUp,
         VK_NEXT => KeyEvent::PageDown,
-        VK_OEM_7 => KeyEvent::Char('\''),
-        VK_OEM_MINUS => KeyEvent::Char('-'),
-        VK_OEM_PLUS => KeyEvent::Char('='),
         _ => return None,
     })
+}
+
+fn punctuation_key(key: VIRTUAL_KEY, flags: LPARAM) -> Option<KeyEvent> {
+    let mut keyboard = [0; 256];
+    unsafe { GetKeyboardState(&mut keyboard) }.ok()?;
+    let scan_code = ((flags.0 >> 16) & 0xff) as u32;
+    let mut utf16 = [0; 8];
+    // This path also runs during OnTestKeyDown, so leave dead-key state untouched.
+    let count = unsafe {
+        ToUnicodeEx(
+            key.0.into(),
+            scan_code,
+            &keyboard,
+            &mut utf16,
+            4,
+            Some(GetKeyboardLayout(0)),
+        )
+    };
+    let ch = char::from_u32(utf16[0].into())?;
+    (count == 1 && ch.is_ascii_punctuation()).then_some(KeyEvent::Char(ch))
 }
 
 fn accepts_key(state: &StateRef, key: KeyEvent) -> bool {
@@ -274,13 +321,10 @@ fn accepts_key(state: &StateRef, key: KeyEvent) -> bool {
     }
     let view = state.session.view();
     match key {
-        KeyEvent::Char('a'..='z') => true,
-        KeyEvent::Char('-' | '=') => view.page.is_some_and(|page| page.is_paginated()),
-        KeyEvent::Char('\'')
-        | KeyEvent::Backspace
-        | KeyEvent::Escape
-        | KeyEvent::Space
-        | KeyEvent::Enter => !view.preedit.is_empty(),
+        KeyEvent::Char(ch) => state.session.accepts_char(ch),
+        KeyEvent::Backspace | KeyEvent::Escape | KeyEvent::Space | KeyEvent::Enter => {
+            !view.preedit.is_empty()
+        }
         _ => view.page.is_some(),
     }
 }
@@ -532,7 +576,7 @@ fn candidate_anchor(context: &ITfContext, cookie: u32, range: &ITfRange) -> Resu
 fn cancel(state: &StateRef) {
     let (active, client, panel) = {
         let mut state = state.borrow_mut();
-        let _ = state.session.process_key(KeyEvent::Escape);
+        state.session.reset();
         (
             state.active.take(),
             state

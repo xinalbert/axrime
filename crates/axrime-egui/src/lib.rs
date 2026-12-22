@@ -52,9 +52,7 @@ impl PanelAction {
     pub fn key(self) -> Option<axrime_core::KeyEvent> {
         use axrime_core::KeyEvent;
         match self {
-            Self::Select(index) => b"123456789"
-                .get(index)
-                .map(|&digit| KeyEvent::Char(digit.into())),
+            Self::Select(index) => (index < 9).then_some(KeyEvent::SelectCandidate(index)),
             Self::PreviousPage => Some(KeyEvent::PageUp),
             Self::NextPage => Some(KeyEvent::PageDown),
         }
@@ -139,9 +137,10 @@ fn layout_cells(
     layout: CandidateLayout,
     max_width: f32,
     show_pager: bool,
+    label_left: f32,
 ) -> (Vec2, Vec<(Rect, Arc<Galley>)>) {
     let content_width = max_width - 2.0 * INSET;
-    let label_width = content_width - LABEL_LEFT - LABEL_RIGHT;
+    let label_width = content_width - label_left - LABEL_RIGHT;
     let mut rows = Vec::with_capacity(page.candidates.len());
     let mut left = INSET;
     let mut top = INSET;
@@ -155,7 +154,7 @@ fn layout_cells(
             Color32::PLACEHOLDER,
             label_width,
         );
-        let width = (LABEL_LEFT + galley.size().x.ceil() + LABEL_RIGHT).clamp(51.0, content_width);
+        let width = (label_left + galley.size().x.ceil() + LABEL_RIGHT).clamp(51.0, content_width);
         let height = ROW_HEIGHT.max(galley.size().y.ceil() + 4.0);
         if left > INSET && left + width > INSET + content_width {
             left = INSET;
@@ -209,12 +208,15 @@ fn candidates_with_style(
     let colors = Palette::new(appearance, system_dark);
     let painter = context.layer_painter(LayerId::background());
     let show_pager = style.show_pager && page.is_paginated();
+    let number_keys = page.uses_number_keys();
+    let label_left = if number_keys { LABEL_LEFT } else { LABEL_RIGHT };
     let (size, rows) = layout_cells(
         &painter,
         page,
         appearance.layout,
         style.max_width,
         show_pager,
+        label_left,
     );
     let bounds = Rect::from_min_size(Pos2::ZERO, size);
     let content = bounds.shrink(INSET);
@@ -250,17 +252,19 @@ fn candidates_with_style(
                 );
             }
         }
-        painter.text(
-            pos2(row.left() + 14.0, row.center().y),
-            Align2::CENTER_CENTER,
-            index + 1,
-            FontId::monospace(11.0),
-            if selected {
-                colors.accent
-            } else {
-                colors.secondary
-            },
-        );
+        if number_keys {
+            painter.text(
+                pos2(row.left() + 14.0, row.center().y),
+                Align2::CENTER_CENTER,
+                index + 1,
+                FontId::monospace(11.0),
+                if selected {
+                    colors.accent
+                } else {
+                    colors.secondary
+                },
+            );
+        }
         let text_color = if selected {
             colors.selected_text
         } else {
@@ -268,7 +272,7 @@ fn candidates_with_style(
         };
         if galley.mesh_bounds.is_positive() {
             let top = row.center().y - galley.rect.center().y;
-            painter.galley(pos2(row.left() + LABEL_LEFT, top), galley, text_color);
+            painter.galley(pos2(row.left() + label_left, top), galley, text_color);
         }
         regions.push((row, PanelAction::Select(index)));
     }

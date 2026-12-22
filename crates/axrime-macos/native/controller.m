@@ -414,7 +414,7 @@ static BOOL englishMode;
     _pendingShiftKey = NSNotFound;
     _shiftDown = NO;
     if (_session) {
-        axrime_session_key(_session, 0x1b);
+        axrime_session_reset(_session);
     }
     [candidatePanel hideFor:self];
     [modePanel hideFor:self];
@@ -478,7 +478,8 @@ static BOOL englishMode;
     }
     NSEventModifierFlags shortcuts = NSEventModifierFlagCommand | NSEventModifierFlagControl |
                                      NSEventModifierFlagOption;
-    if (event.modifierFlags & shortcuts) {
+    if ((event.modifierFlags & shortcuts) ||
+        (event.keyCode == kVK_ANSI_KeypadDecimal && !axrime_session_accepts_utility_input(_session, '.'))) {
         return NO;
     }
     NSString *characters = event.characters;

@@ -114,11 +114,38 @@ extern "C" fn axrime_linux_key(input: &mut Input, keysym: u32) -> bool {
         0xff54 => KeyEvent::Down,
         0xff55 => KeyEvent::PageUp,
         0xff56 => KeyEvent::PageDown,
-        0xffb1..=0xffb9 => KeyEvent::Char(char::from(b'1' + (keysym - 0xffb1) as u8)),
+        0xffb0..=0xffb9 => KeyEvent::Char(char::from(b'0' + (keysym - 0xffb0) as u8)),
+        0xffaa..=0xffaf => {
+            let ch = char::from(b"*+,-./"[(keysym - 0xffaa) as usize]);
+            if !input.session.accepts_utility_input(ch) {
+                return false;
+            }
+            KeyEvent::Char(ch)
+        }
         0x21..=0x7e => KeyEvent::Char(char::from(keysym as u8)),
         _ => return false,
     };
     process(input, key)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_linux_select(input: &mut Input, index: usize) -> bool {
+    process(input, KeyEvent::SelectCandidate(index))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_linux_number_keys(input: &Input) -> bool {
+    input
+        .session
+        .view()
+        .page
+        .is_some_and(|page| page.uses_number_keys())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_linux_reset(input: &mut Input) {
+    input.commit.clear();
+    input.session.reset();
 }
 
 #[unsafe(no_mangle)]

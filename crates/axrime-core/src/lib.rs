@@ -10,6 +10,7 @@ mod key_event;
 mod learning;
 mod menu;
 mod personal_dictionary;
+mod punctuation;
 mod session;
 mod spelling;
 mod translator;

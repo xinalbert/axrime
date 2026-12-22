@@ -8,10 +8,255 @@ const CORRECTION: &str = concat!(
     "name: correction\nversion: 1\n...\n",
     "中\tzhong\t80\n重\tzhong\t30\n你\tni\t50\n好\thao\t50\n",
 );
+const SHORTCUTS: &str = concat!(
+    "name: shortcuts\nversion: 1\n...\n",
+    "皮\tpi\t20\n批\tpi\t10\nπ\tpi\t1\n摄氏度\tshe shi du\t20\n你\tni\t20\n",
+);
 
 fn new_session(source: &str) -> Session {
     let dictionary = PinyinDictionary::parse(source).unwrap();
     Engine::new_pinyin(dictionary, 5).unwrap().new_session()
+}
+
+#[test]
+fn utility_modes_keep_digits_as_input_and_commit_the_displayed_result() {
+    let mut session = new_session(SHORTCUTS);
+    session.set_learning(Some(std::sync::Arc::default()));
+    for (code, key, expected) in [
+        ("v123.45", KeyEvent::Space, "壹佰贰拾叁元肆角伍分"),
+        (
+            "v-100010001.05",
+            KeyEvent::Space,
+            "负壹亿零壹万零壹元零伍分",
+        ),
+        ("v0", KeyEvent::Space, "零元整"),
+        ("v.05", KeyEvent::Space, "伍分"),
+        ("v=0.1+0.2", KeyEvent::Space, "0.3"),
+        ("v=(2+3)*4", KeyEvent::SelectCandidate(0), "20"),
+        ("v=10%-3+12/3/2", KeyEvent::Space, "3"),
+        ("u+03B2", KeyEvent::Space, "β"),
+        ("u+1F600", KeyEvent::SelectCandidate(0), "😀"),
+    ] {
+        for ch in code.chars() {
+            assert!(session.accepts_char(ch), "{code} {ch}");
+            assert_eq!(session.process_key(KeyEvent::Char(ch)), KeyOutcome::Handled);
+        }
+        let view = session.view();
+        assert_eq!(view.preedit, code);
+        assert_eq!(view.caret_byte, code.len());
+        let page = view.page.unwrap();
+        assert!(!page.uses_number_keys());
+        assert_eq!(page.candidates.len(), 1);
+        assert_eq!(page.candidates[0].match_kind, MatchKind::Utility);
+        assert_eq!(page.candidates[0].input_range, 0..code.len());
+        assert_eq!(page.candidates[0].text.as_ref(), expected);
+        assert_eq!(
+            session.process_key(key),
+            KeyOutcome::Commit(expected.into())
+        );
+        assert!(session.take_selected_candidates().is_empty());
+        assert_eq!(session.view().preedit, "");
+    }
+}
+
+#[test]
+fn utility_input_can_be_edited_canceled_or_committed_verbatim() {
+    let mut session = new_session(SHORTCUTS);
+    for code in [
+        "v1.234",
+        "v10000000000000000",
+        "v=2+",
+        "v=1/0",
+        "v=1%0",
+        "v=(2+3",
+        "v=79228162514264337593543950335+1",
+        "u+110000",
+        "u+D800",
+        "u+0000",
+    ] {
+        type_code(&mut session, code);
+        assert!(session.view().page.is_none(), "{code}");
+        assert_eq!(
+            session.process_key(KeyEvent::Enter),
+            KeyOutcome::Commit(code.into())
+        );
+    }
+    type_code(&mut session, "v=1/0");
+    assert_eq!(
+        session.process_key(KeyEvent::Backspace),
+        KeyOutcome::Handled
+    );
+    type_code(&mut session, "2");
+    assert_eq!(
+        session.view().page.unwrap().candidates[0].text.as_ref(),
+        "0.5"
+    );
+    assert_eq!(
+        session.process_key(KeyEvent::Enter),
+        KeyOutcome::Commit("v=1/2".into())
+    );
+
+    type_code(&mut session, "u+");
+    assert!(!session.accepts_char('g'));
+    assert_eq!(
+        session.process_key(KeyEvent::Char('g')),
+        KeyOutcome::Unhandled
+    );
+    assert_eq!(session.process_key(KeyEvent::Escape), KeyOutcome::Handled);
+    type_code(&mut session, "v=");
+    assert_eq!(
+        session.process_key(KeyEvent::Backspace),
+        KeyOutcome::Handled
+    );
+    type_code(&mut session, "help");
+    assert!(session.view().page.unwrap().uses_number_keys());
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(session.view().preedit, "vsx");
+
+    session.set_sensitive(true);
+    type_code(&mut session, "v");
+    assert!(!session.accepts_char('='));
+    assert_eq!(
+        session.process_key(KeyEvent::Char('=')),
+        KeyOutcome::Unhandled
+    );
+}
+
+#[test]
+fn symbol_shortcuts_preserve_the_first_dictionary_match_and_skip_learning() {
+    let mut session = new_session(SHORTCUTS);
+    session.set_learning(Some(std::sync::Arc::default()));
+
+    type_code(&mut session, "pi");
+    let page = session.view().page.unwrap();
+    let texts: Vec<_> = page
+        .candidates
+        .iter()
+        .map(|item| item.text.as_ref())
+        .collect();
+    assert_eq!(texts, ["皮", "π", "Π", "批"]);
+    assert_eq!(page.candidates[1].match_kind, MatchKind::Shortcut);
+    assert_eq!(page.candidates[1].input_range, 0..2);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Commit("π".into())
+    );
+    assert!(session.take_selected_candidates().is_empty());
+    assert_eq!(session.view().preedit, "");
+
+    for (code, key, expected) in [
+        ("beta", KeyEvent::Space, "β"),
+        ("beta", KeyEvent::Char('2'), "Β"),
+        ("gamma", KeyEvent::Char('2'), "Γ"),
+        ("gamma", KeyEvent::Enter, "gamma"),
+        ("sheshidu", KeyEvent::Space, "摄氏度"),
+        ("sheshidu", KeyEvent::Char('2'), "℃"),
+        ("sheshidu", KeyEvent::Char('3'), "°C"),
+        ("celsius", KeyEvent::Space, "℃"),
+        ("huashidu", KeyEvent::Space, "℉"),
+        ("fahrenheit", KeyEvent::Char('2'), "°F"),
+    ] {
+        type_code(&mut session, code);
+        assert_eq!(session.view().preedit, code);
+        assert_eq!(
+            session.process_key(key),
+            KeyOutcome::Commit(expected.into())
+        );
+    }
+}
+
+#[test]
+fn symbol_help_opens_groups_and_pages_without_committing_its_labels() {
+    let mut session = new_session(SHORTCUTS);
+    type_code(&mut session, "vhelp");
+    let help = session.view().page.unwrap();
+    assert_eq!(help.candidates[0].text.as_ref(), "vsx 数学");
+    assert_eq!(help.candidates[1].text.as_ref(), "vdw 单位");
+    assert_eq!(session.process_key(KeyEvent::Space), KeyOutcome::Handled);
+    assert_eq!(session.view().preedit, "vsx");
+    let page = session.view().page.unwrap();
+    assert_eq!(page.candidates[0].text.as_ref(), "±");
+    assert_eq!(page.candidates[4].text.as_ref(), "≈");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('=')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(
+        session.view().page.unwrap().candidates[4].text.as_ref(),
+        "∑"
+    );
+    assert_eq!(
+        session.process_key(KeyEvent::Char('5')),
+        KeyOutcome::Commit("∑".into())
+    );
+    assert!(session.view().page.is_none());
+
+    type_code(&mut session, "vhelp");
+    session.process_key(KeyEvent::PageDown);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(session.view().preedit, "vxld");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Commit("Β".into())
+    );
+    type_code(&mut session, "vhelp");
+    assert_eq!(
+        session.process_key(KeyEvent::Enter),
+        KeyOutcome::Commit("vhelp".into())
+    );
+    type_code(&mut session, "vhelp");
+    assert_eq!(
+        session.process_key(KeyEvent::Char(',')),
+        KeyOutcome::Commit("vhelp，".into())
+    );
+    assert!(session.view().page.is_none());
+}
+
+#[test]
+fn date_shortcut_can_be_paged_and_committed_from_the_visible_candidates() {
+    let engine = Engine::new_pinyin(PinyinDictionary::parse(SHORTCUTS).unwrap(), 2).unwrap();
+    let mut session = engine.new_session();
+    session.set_learning(Some(std::sync::Arc::default()));
+
+    type_code(&mut session, "rq");
+    assert_eq!(session.view().preedit, "rq");
+    let page = session.view().page.unwrap();
+    let date = page.candidates[0].text.to_string();
+    assert_eq!(date.len(), 10);
+    assert_eq!(page.candidates[1].text.as_ref(), date.replace('-', "/"));
+    assert_eq!(
+        session.process_key(KeyEvent::Char('=')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(
+        session.view().page.unwrap().candidates[0].text.as_ref(),
+        date.replace('-', ".")
+    );
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Commit(date.replace('-', ""))
+    );
+    assert!(session.take_selected_candidates().is_empty());
+
+    type_code(&mut session, "nirq");
+    let page = session.view().page.unwrap();
+    assert_eq!(page.candidates[0].text.as_ref(), "你");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(session.view().preedit, "你rq");
+    assert!(session.view().page.is_none());
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("你rq".into())
+    );
 }
 
 #[test]
@@ -278,6 +523,110 @@ fn keeps_ambiguous_paths_and_honors_an_explicit_separator() {
 }
 
 #[test]
+fn pinyin_commits_chinese_punctuation_and_clears_preedit() {
+    let mut session = new_session(PINYIN);
+    for (key, expected) in [
+        (',', "，"),
+        ('.', "。"),
+        ('\\', "、"),
+        (';', "；"),
+        (':', "："),
+        ('?', "？"),
+        ('!', "！"),
+        ('(', "（"),
+        (')', "）"),
+        ('[', "【"),
+        (']', "】"),
+        ('{', "「"),
+        ('}', "」"),
+        ('<', "《"),
+        ('>', "》"),
+        ('^', "……"),
+        ('_', "——"),
+        ('|', "·"),
+        ('"', "“"),
+        ('"', "”"),
+        ('\'', "‘"),
+        ('\'', "’"),
+    ] {
+        assert_eq!(
+            session.process_key(KeyEvent::Char(key)),
+            KeyOutcome::Commit(expected.into())
+        );
+        assert!(session.view().page.is_none());
+    }
+    for key in ['/', '-', '=', '+', '@', '%', '0', '。'] {
+        assert_eq!(
+            session.process_key(KeyEvent::Char(key)),
+            KeyOutcome::Unhandled
+        );
+    }
+    for (code, key, expected) in [
+        ("nihao", ',', "你好，"),
+        ("qqqq", '.', "qqqq。"),
+        ("niqqqq", '!', "niqqqq！"),
+    ] {
+        type_code(&mut session, code);
+        assert_eq!(
+            session.process_key(KeyEvent::Char(key)),
+            KeyOutcome::Commit(expected.into())
+        );
+        assert!(session.view().preedit.is_empty());
+        assert!(session.view().page.is_none());
+    }
+}
+
+#[test]
+fn punctuation_uses_the_highlighted_complete_candidate_and_keeps_confirmed_segments() {
+    let mut session = new_session(PINYIN);
+    session.set_learning(Some(std::sync::Arc::default()));
+    type_code(&mut session, "ni");
+    session.process_key(KeyEvent::Down);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('?')),
+        KeyOutcome::Commit("妮？".into())
+    );
+    type_code(&mut session, "nihao");
+    let page = session.view().page.unwrap();
+    let partial = page
+        .candidates
+        .iter()
+        .position(|candidate| candidate.text.as_ref() == "你")
+        .unwrap();
+    let digit = char::from_digit(partial as u32 + 1, 10).unwrap();
+    assert_eq!(
+        session.process_key(KeyEvent::Char(digit)),
+        KeyOutcome::Handled
+    );
+    assert_eq!(session.view().preedit, "你hao");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('.')),
+        KeyOutcome::Commit("你好。".into())
+    );
+    assert!(session.take_selected_candidates().is_empty());
+}
+
+#[test]
+fn quotation_state_is_local_and_clears_on_client_reset() {
+    let mut first = new_session(PINYIN);
+    let mut second = new_session(PINYIN);
+    let quote = KeyEvent::Char('"');
+    assert_eq!(first.process_key(quote), KeyOutcome::Commit("“".into()));
+    assert_eq!(second.process_key(quote), KeyOutcome::Commit("“".into()));
+    first.reset();
+    assert_eq!(first.process_key(quote), KeyOutcome::Commit("“".into()));
+    type_code(&mut second, "nihao");
+    assert_eq!(
+        second.process_key(quote),
+        KeyOutcome::Commit("你好”".into())
+    );
+    first.set_sensitive(true);
+    assert_eq!(first.process_key(quote), KeyOutcome::Unhandled);
+    first.set_sensitive(false);
+    assert_eq!(first.process_key(quote), KeyOutcome::Commit("“".into()));
+}
+
+#[test]
 fn keeps_both_changan_paths_and_edits_the_separator() {
     let mut session = new_session(PINYIN);
     type_code(&mut session, "changan");
@@ -285,7 +634,7 @@ fn keeps_both_changan_paths_and_edits_the_separator() {
     session.process_key(KeyEvent::Escape);
     assert_eq!(
         session.process_key(KeyEvent::Char('\'')),
-        KeyOutcome::Unhandled
+        KeyOutcome::Commit("‘".into())
     );
 
     type_code(&mut session, "chan'");

@@ -54,17 +54,18 @@ private:
 class Page final : public fcitx::CandidateList, public fcitx::PageableCandidateList {
 public:
     using Turn = std::function<void(bool)>;
-    Page(Input &input, std::function<void(fcitx::InputContext *, uint32_t)> key, Turn turn)
+    Page(Input &input, std::function<void(fcitx::InputContext *, size_t)> select, Turn turn)
         : selected_(static_cast<int>(axrime_linux_selected(&input))),
           previous_(axrime_linux_has_previous(&input)), next_(axrime_linux_has_next(&input)),
           turn_(std::move(turn)) {
         setPageable(this);
+        const bool numberKeys = axrime_linux_number_keys(&input);
         for (uint32_t index = 0; index < 9; ++index) {
             Text text = axrime_linux_candidate(&input, index);
             if (!text.len) break;
-            labels_.emplace_back(std::to_string(index + 1) + ". ");
+            labels_.emplace_back(numberKeys ? std::to_string(index + 1) + ". " : "");
             words_.push_back(std::make_unique<Candidate>(copy(text),
-                [key, index](fcitx::InputContext *context) { key(context, '1' + index); }));
+                [select, index](fcitx::InputContext *context) { select(context, index); }));
         }
     }
     const fcitx::Text &label(int index) const override { return labels_.at(index); }
@@ -112,9 +113,11 @@ public:
     void keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &event) override {
         using fcitx::KeyState;
         const fcitx::KeyStates shortcut{KeyState::Ctrl, KeyState::Alt, KeyState::Super,
-                                       KeyState::Meta, KeyState::Shift};
-        if (!event.isRelease() && !event.key().states().testAny(shortcut) &&
-            apply(event.inputContext(), event.key().sym()))
+                                       KeyState::Meta};
+        const auto &key = event.key();
+        if (!event.isRelease() && !key.states().testAny(shortcut) &&
+            (!key.states().testAny(KeyState::Shift) || acceptsShiftedKey(key.sym())) &&
+            apply(event.inputContext(), key.sym()))
             event.filterAndAccept();
     }
 
@@ -215,7 +218,13 @@ private:
         if (state.panel) state.panel->hide();
         if (state.input && axrime_linux_candidate(state.input.get(), 0).len) {
             context->inputPanel().setCandidateList(std::make_unique<Page>(*state.input,
-                [this](fcitx::InputContext *ic, uint32_t key) { apply(ic, key); },
+                [this](fcitx::InputContext *ic, size_t index) {
+                    auto &state = *ic->propertyFor(&factory_);
+                    if (ic->hasFocus() && !disabled(ic) && state.input &&
+                        axrime_linux_select(state.input.get(), index)) {
+                        update(ic, state);
+                    }
+                },
                 [this, context](bool next) { apply(context, next ? 0xff56 : 0xff55); }));
         }
         context->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);

@@ -1,6 +1,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyEvent {
     Char(char),
+    SelectCandidate(usize),
     Backspace,
     Escape,
     Space,

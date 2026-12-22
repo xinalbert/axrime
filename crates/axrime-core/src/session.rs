@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use crate::engine::{EngineDictionary, validate_page_size};
 use crate::menu::Menu;
-use crate::translator::{mixed, script, table};
+use crate::punctuation::{Punctuation, Quotes};
+use crate::translator::{mixed, script, shortcut, table, utility::Mode};
 use crate::{
     Candidate, CandidatePage, KeyEvent, KeyOutcome, LearnedFrequencies, MatchKind, PinyinDictionary,
 };
@@ -27,6 +28,7 @@ pub struct Session {
     confirmed: Vec<Candidate>,
     preedit: String,
     menu: Menu,
+    quotes: Quotes,
 }
 
 impl Session {
@@ -48,6 +50,7 @@ impl Session {
             confirmed: Vec::new(),
             preedit: String::new(),
             menu: Menu::new(page_size),
+            quotes: Quotes::default(),
         }
     }
 
@@ -79,11 +82,48 @@ impl Session {
     /// Discard composition and contextual state when moving into or out of sensitive input.
     pub fn set_sensitive(&mut self, sensitive: bool) {
         if sensitive != self.sensitive {
-            self.clear();
+            self.reset();
             self.previous_word = None;
-            self.selected_candidates.clear();
             self.sensitive = sensitive;
         }
+    }
+
+    /// Discard composition and punctuation state when the input client is reset.
+    pub fn reset(&mut self) {
+        self.clear();
+        self.quotes = Quotes::default();
+        self.selected_candidates.clear();
+    }
+
+    /// Whether the character extends a utility composition instead of selecting a candidate.
+    pub fn accepts_utility_input(&self, key: char) -> bool {
+        self.can_use_utility()
+            && self.utility_mode().map_or_else(
+                || Mode::starts_with(&self.input, key),
+                |mode| mode.accepts(key),
+            )
+    }
+
+    /// Whether a printable key would be handled, without modifying the session.
+    pub fn accepts_char(&self, ch: char) -> bool {
+        if self.accepts_utility_input(ch) {
+            return true;
+        }
+        self.utility_mode().is_none()
+            && (self.extends_spelling(ch)
+                || match ch {
+                    '1'..='9' => self.menu.page().is_some(),
+                    '-' | '=' => self.menu.page().is_some_and(|page| page.is_paginated()),
+                    ' ' => !self.input.is_empty(),
+                    _ => self.punctuation(ch).is_some(),
+                })
+    }
+
+    /// Whether this character would be consumed as punctuation in the current session.
+    pub fn accepts_punctuation(&self, key: char) -> bool {
+        self.utility_mode().is_none()
+            && !self.accepts_utility_input(key)
+            && self.punctuation(key).is_some()
     }
 
     /// Consume feedback for the most recent complete dictionary selection.
@@ -113,9 +153,11 @@ impl Session {
 
     pub fn process_key(&mut self, key: KeyEvent) -> KeyOutcome {
         self.selected_candidates.clear();
+        let utility_mode = self.utility_mode();
         match key {
             KeyEvent::Char(ch)
-                if ch.is_ascii_lowercase() || (ch == '\'' && self.accepts_separator()) =>
+                if (utility_mode.is_none() && self.extends_spelling(ch))
+                    || self.accepts_utility_input(ch) =>
             {
                 self.input.push(ch);
                 self.refresh();
@@ -136,7 +178,10 @@ impl Session {
                     None => self.commit_preedit(),
                 };
             }
-            KeyEvent::Char(digit @ '1'..='9') => return self.select(digit as usize - '1' as usize),
+            KeyEvent::SelectCandidate(index) => return self.select(index),
+            KeyEvent::Char(digit @ '1'..='9') if utility_mode.is_none() => {
+                return self.select(digit as usize - '1' as usize);
+            }
             KeyEvent::Up | KeyEvent::Down if self.menu.selected().is_some() => {
                 self.menu.move_selection(key == KeyEvent::Down);
             }
@@ -147,6 +192,13 @@ impl Session {
                 if self.menu.page().is_some_and(|page| page.is_paginated()) =>
             {
                 self.menu.move_page(ch == '=');
+            }
+            KeyEvent::Char(ch) if utility_mode.is_none() => {
+                let Some(punctuation) = self.punctuation(ch) else {
+                    return KeyOutcome::Unhandled;
+                };
+                let text = self.quotes.insert(punctuation);
+                return self.finish_preedit(Some(text));
             }
             _ => return KeyOutcome::Unhandled,
         }
@@ -167,6 +219,12 @@ impl Session {
         debug_assert_eq!(candidate.input_range.start, self.confirmed_end());
         debug_assert!(!candidate.input_range.is_empty());
         debug_assert!(candidate.input_range.end <= self.input.len());
+        if candidate.match_kind == MatchKind::ShortcutCategory {
+            self.input.clear();
+            self.input.push_str(&candidate.code);
+            self.refresh();
+            return KeyOutcome::Handled;
+        }
         self.confirmed.push(candidate);
         if self.confirmed_end() == self.input.len() {
             if !self.sensitive
@@ -182,7 +240,7 @@ impl Session {
                         .cloned(),
                 );
             }
-            return self.finish_preedit();
+            return self.finish_preedit(None);
         }
         self.refresh();
         KeyOutcome::Handled
@@ -191,20 +249,50 @@ impl Session {
     /// Commit confirmed segments followed by the remaining input, without selecting a candidate.
     pub fn commit_preedit(&mut self) -> KeyOutcome {
         self.selected_candidates.clear();
-        self.finish_preedit()
+        self.finish_preedit(None)
     }
 
-    fn finish_preedit(&mut self) -> KeyOutcome {
-        if self.input.is_empty() {
+    fn finish_preedit(&mut self, punctuation: Option<&str>) -> KeyOutcome {
+        if self.input.is_empty() && punctuation.is_none() {
             return KeyOutcome::Unhandled;
         }
         let mut text = String::new();
         for candidate in &self.confirmed {
             text.push_str(&candidate.text);
         }
-        text.push_str(&self.input[self.confirmed_end()..]);
+        let remaining = &self.input[self.confirmed_end()..];
+        let candidate = self.menu.selected().filter(|candidate| {
+            punctuation.is_some()
+                && candidate.input_range.end == self.input.len()
+                && candidate.match_kind != MatchKind::ShortcutCategory
+        });
+        text.push_str(candidate.map_or(remaining, |candidate| candidate.text.as_ref()));
+        text.push_str(punctuation.unwrap_or_default());
         self.clear();
         KeyOutcome::Commit(text)
+    }
+
+    fn punctuation(&self, key: char) -> Option<Punctuation> {
+        if self.sensitive || !matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. }) {
+            return None;
+        }
+        // During composition the apostrophe belongs to the pinyin spelling.
+        if key == '\'' && !self.input.is_empty() {
+            return None;
+        }
+        Punctuation::from_key(key)
+    }
+
+    fn can_use_utility(&self) -> bool {
+        !self.sensitive
+            && self.confirmed.is_empty()
+            && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. })
+    }
+
+    fn utility_mode(&self) -> Option<Mode> {
+        self.can_use_utility()
+            .then(|| Mode::for_input(&self.input))
+            .flatten()
     }
 
     fn clear(&mut self) {
@@ -224,7 +312,16 @@ impl Session {
             && !self.input.ends_with('\'')
     }
 
+    fn extends_spelling(&self, key: char) -> bool {
+        key.is_ascii_lowercase() || (key == '\'' && self.accepts_separator())
+    }
+
     fn refresh(&mut self) {
+        if let Some(mode) = self.utility_mode() {
+            self.menu
+                .replace(mode.translate(&self.input).into_iter().collect());
+            return;
+        }
         let start = self.confirmed_end();
         let suffix = &self.input[start..];
         let mut candidates = match self.dictionary.as_ref() {
@@ -264,6 +361,9 @@ impl Session {
                 candidates.partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
             learning.rank_exact(&mut candidates[..personal_count]);
             learning.rank_exact(&mut candidates[personal_count..exact_count]);
+        }
+        if start == 0 && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. }) {
+            shortcut::insert(suffix, &mut candidates);
         }
         self.preedit.clear();
         if !self.confirmed.is_empty() {

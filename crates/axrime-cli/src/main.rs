@@ -17,7 +17,8 @@ const USAGE: &str = "Usage: axrime [--pinyin [--bigram MODEL.tsv [--previous-wor
 
 Enter lowercase codes or digits, and use <Space>, <Enter>, <Backspace>, <Esc>,
 <Up>, <Down>, <PageUp> and <PageDown> for special keys. Separate tokens
-with whitespace. In pinyin mode, ' separates syllables. End input to exit.";
+with whitespace. In pinyin mode, punctuation is converted and ' separates
+syllables during composition. End input to exit.";
 
 struct Arguments {
     path: PathBuf,
@@ -106,12 +107,15 @@ fn render_key(
             } else {
                 ' '
             };
+            let label = if page.uses_number_keys() {
+                format!("{}. ", index + 1)
+            } else {
+                String::new()
+            };
             writeln!(
                 output,
-                "{marker}{}. {} [{}]",
-                index + 1,
-                candidate.text,
-                candidate.code
+                "{marker}{label}{} [{}]",
+                candidate.text, candidate.code
             )?;
         }
     }
@@ -135,7 +139,7 @@ fn run_session(
                 "<Down>" => KeyEvent::Down,
                 "<PageUp>" => KeyEvent::PageUp,
                 "<PageDown>" => KeyEvent::PageDown,
-                _ if token.starts_with('<') => {
+                _ if token.len() > 1 && token.starts_with('<') => {
                     writeln!(output, "unknown key {token:?}")?;
                     continue;
                 }

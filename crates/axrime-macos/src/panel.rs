@@ -5,7 +5,7 @@ use axrime_core::{Candidate, CandidatePage};
 use axrime_egui::{PanelAction, SoftwarePanel};
 use egui::{Pos2, Rect};
 
-use crate::{InputSession, Text, axrime_session_key};
+use crate::{InputSession, Text, process_key};
 
 struct PanelPage {
     number: usize,
@@ -115,13 +115,7 @@ extern "C" fn axrime_panel_click(
     x: f32,
     y: f32,
 ) -> bool {
-    let Some(action) = axrime_egui::action_at(&hits.0, Pos2::new(x, y)) else {
-        return false;
-    };
-    let scalar = match action {
-        PanelAction::Select(index) => '1' as u32 + index as u32,
-        PanelAction::PreviousPage => 0xf72c,
-        PanelAction::NextPage => 0xf72d,
-    };
-    axrime_session_key(session, scalar)
+    axrime_egui::action_at(&hits.0, Pos2::new(x, y))
+        .and_then(PanelAction::key)
+        .is_some_and(|key| process_key(session, key))
 }

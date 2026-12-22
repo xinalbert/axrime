@@ -199,6 +199,37 @@ int main(int argc, const char *argv[]) {
         NSCAssert(!visibleCandidatePanel(), @"hide the panel on commit");
 
         type(one, @"nihao");
+        NSCAssert(key(one, @",", 0) && [first.committed isEqualToString:@"你好，"] &&
+                  first.marked.length == 0 && !visibleCandidatePanel(),
+                  @"commit the current candidate and punctuation together");
+        NSCAssert(!keyEvent(one, NSEventTypeKeyDown, kVK_ANSI_KeypadDecimal, @".",
+                           NSEventModifierFlagNumericPad), @"preserve the keypad decimal");
+        NSCAssert(key(one, @"<", NSEventModifierFlagShift) && [first.committed isEqualToString:@"《"],
+                  @"convert shifted punctuation in Chinese mode");
+        NSCAssert(!key(one, @",", NSEventModifierFlagCommand) &&
+                  !key(one, @".", NSEventModifierFlagControl) &&
+                  !key(one, @"?", NSEventModifierFlagOption),
+                  @"preserve application punctuation shortcuts");
+
+        type(one, @"v123");
+        NSCAssert(keyEvent(one, NSEventTypeKeyDown, kVK_ANSI_KeypadDecimal, @".",
+                           NSEventModifierFlagNumericPad), @"edit an amount with the keypad decimal");
+        type(one, @"45");
+        NSCAssert(key(one, @" ", 0) && [first.committed isEqualToString:@"壹佰贰拾叁元肆角伍分"],
+                  @"commit an amount after typing all of its digits");
+        type(one, @"v=(");
+        type(one, @"2+3)*4");
+        NSCAssert(key(one, @" ", 0) && [first.committed isEqualToString:@"20"],
+                  @"commit a calculator result");
+        type(one, @"u+1");
+        NSCAssert(key(one, @"F", NSEventModifierFlagShift), @"type uppercase hex in a Unicode code");
+        type(one, @"600");
+        NSCAssert(waitForCandidateFrameAfter(nil), @"render the Unicode candidate");
+        [one selectAtPoint:NSMakePoint(20, 16)];
+        NSCAssert([first.committed isEqualToString:@"😀"] && first.marked.length == 0,
+                  @"click the candidate while digits remain assigned to Unicode input");
+
+        type(one, @"nihao");
         NSCAssert(key(one, @"\r", 0) && [first.committed isEqualToString:@"nihao"] && first.marked.length == 0,
                   @"Return commits the typed letters even when Chinese candidates are available");
         type(one, @"python");
@@ -246,7 +277,8 @@ int main(int argc, const char *argv[]) {
         NSCAssert([visibleModeLabel() isEqualToString:@"A"], @"show A for English mode");
         NSCAssert(([controller recognizedEvents:nil] & NSEventMaskFlagsChanged) != 0,
                   @"subscribe to modifier events through InputMethodKit");
-        NSCAssert(!key(one, @"n", 0) && !key(one, @"-", 0) && !key(one, @" ", 0),
+        NSCAssert(!key(one, @"n", 0) && !key(one, @",", 0) && !key(one, @"?", NSEventModifierFlagShift)
+                  && !key(one, @"-", 0) && !key(one, @" ", 0),
                   @"pass English text and punctuation through to the client");
 
         [one deactivate];

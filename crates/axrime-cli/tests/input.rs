@@ -115,6 +115,43 @@ fn selects_a_completion_on_the_second_page_and_clears_preedit() {
 }
 
 #[test]
+fn pinyin_replays_utility_input_through_commit() {
+    let stdout = replay(
+        "mini_pinyin.dict.yaml",
+        &["--pinyin"],
+        "nl <Space> v123.45 <Space> v=0.1+0.2 <Space> u+03B2 <Space> v=(2+3)*4 <Enter> ni 1\n",
+    );
+    let commits: Vec<_> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("commit="))
+        .collect();
+    assert!(commits[0].starts_with("农历"), "{stdout}");
+    assert_eq!(
+        commits[1..],
+        ["壹佰贰拾叁元肆角伍分", "0.3", "β", "v=(2+3)*4", "你"]
+    );
+    assert!(stdout.contains("\n>β [u+03B2]\n"), "{stdout}");
+    assert!(!stdout.contains("unhandled="), "{stdout}");
+}
+
+#[test]
+fn pinyin_replays_punctuation_with_and_without_composition() {
+    let stdout = replay(
+        "mini_pinyin.dict.yaml",
+        &["--pinyin"],
+        "nihao, < xi'an > ? ^ _\n",
+    );
+    let commits: Vec<_> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("commit="))
+        .collect();
+    assert_eq!(commits, ["你好，", "《", "西安》", "？", "……", "——"]);
+    assert!(!stdout.contains("unhandled="), "{stdout}");
+    assert!(!stdout.contains("unknown key"), "{stdout}");
+    assert!(stdout.ends_with("commit=——\npreedit=\"\" caret=0\n"));
+}
+
+#[test]
 fn pinyin_keeps_ambiguous_paths_until_an_explicit_separator() {
     let stdout = replay(
         "mini_pinyin.dict.yaml",

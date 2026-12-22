@@ -1,4 +1,4 @@
-use crate::Candidate;
+use crate::{Candidate, MatchKind};
 
 #[derive(Debug, Clone, Copy)]
 pub struct CandidatePage<'a> {
@@ -11,6 +11,12 @@ pub struct CandidatePage<'a> {
 }
 
 impl CandidatePage<'_> {
+    pub fn uses_number_keys(self) -> bool {
+        self.candidates
+            .first()
+            .is_some_and(|candidate| candidate.match_kind != MatchKind::Utility)
+    }
+
     pub fn is_paginated(self) -> bool {
         self.number > 0 || !self.is_last
     }

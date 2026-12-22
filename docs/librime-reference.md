@@ -21,3 +21,9 @@
 - **自建小码表**用来明确验收行为。举例设 `a → 甲、乙`，`ab → 丙`，每页两项。输入 `a` 时第一页显示甲和乙，下一页显示丙。选中后提交丙并清空预编辑。用不同权重验证组内排序，用两个会话验证输入隔离。
 - **`data/minimal/cangjie5.*`** 可对照上游真实码表。词典声明了 `text/code/stem`、`use_preset_vocabulary` 和组词编码规则。该词典文件头标注 GPL，留在本地参考仓库，首版验收使用自建数据。
 - **`data/minimal/luna_pinyin.*`** 可用来选取真实拼音词条与规则，并核对 `speller.algebra`、带命名空间的组件和方案依赖。上游精确行为的差分测试可固定参考提交与输入文件，回放同一组按键并比较预编辑、候选页和上屏文本。
+
+## 中文标点对照
+
+源码对照读取参考提交的 `src/rime/gear/punctuator.cc` 和本机 Squirrel 自带的 `punctuation.yaml`。运行对照用 Squirrel 所带 librime 1.16.0 的 C API，直接装载其内置 `luna_pinyin_simp`，以临时用户目录和新会话回放每条输入。设置 `ascii_mode=false`、`ascii_punct=false` 和 `full_shape=false`。AxRime 通过 CLI 用仓库的 `mini_pinyin.dict.yaml` 回放，两个词典各自提供词条。
+
+两边的 `nihao,`、`nihao?`、`"nihao"`、`?`、`!`、`:`、`;`、`^`、`_` 上屏文本一致。对照方案回放 `nihao.` 时保留拼音预编辑，AxRime 上屏「你好。」。AxRime 的翻页键为 `-`、`=` 或 PageUp、PageDown。

@@ -7,7 +7,9 @@ use crate::{Candidate, MatchKind};
 pub(crate) mod mixed;
 pub(crate) mod script;
 mod sentence;
+pub(crate) mod shortcut;
 pub(crate) mod table;
+pub(crate) mod utility;
 
 fn ordered_candidates<'a>(
     matches: impl IntoIterator<Item = (MatchKind, usize, &'a Entry)>,

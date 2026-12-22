@@ -96,7 +96,6 @@ unsafe extern "C" fn axrime_session_free(session: *mut InputSession) {
 
 #[unsafe(no_mangle)]
 extern "C" fn axrime_session_key(session: &mut InputSession, scalar: u32) -> bool {
-    session.commit.clear();
     let Some(ch) = char::from_u32(scalar) else {
         return false;
     };
@@ -111,6 +110,16 @@ extern "C" fn axrime_session_key(session: &mut InputSession, scalar: u32) -> boo
         '\u{f72d}' => KeyEvent::PageDown,
         _ => KeyEvent::Char(ch),
     };
+    process_key(session, key)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_session_accepts_utility_input(session: &InputSession, scalar: u32) -> bool {
+    char::from_u32(scalar).is_some_and(|ch| session.session.accepts_utility_input(ch))
+}
+
+fn process_key(session: &mut InputSession, key: KeyEvent) -> bool {
+    session.commit.clear();
     let settings = session.settings.as_ref();
     let first_key =
         session.session.view().preedit.is_empty() && matches!(key, KeyEvent::Char('a'..='z'));
@@ -135,6 +144,12 @@ extern "C" fn axrime_session_key(session: &mut InputSession, scalar: u32) -> boo
             true
         }
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_session_reset(session: &mut InputSession) {
+    session.commit.clear();
+    session.session.reset();
 }
 
 #[unsafe(no_mangle)]

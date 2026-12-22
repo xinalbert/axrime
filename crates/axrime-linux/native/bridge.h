@@ -11,12 +11,21 @@ struct Text { const uint8_t *bytes; size_t len; };
 // Pixels are borrowed until the owning frame is freed.
 struct Pixels { const uint8_t *pixels; uint32_t width, height; };
 
+constexpr bool acceptsShiftedKey(uint32_t keysym) {
+    return (keysym >= '!' && keysym <= '/') || (keysym >= ':' && keysym <= '@') ||
+           (keysym >= '[' && keysym <= '`') || (keysym >= '{' && keysym <= '~') ||
+           (keysym >= 'A' && keysym <= 'F');
+}
+
 extern "C" {
 InputEngine *axrime_linux_engine_new();
 void axrime_linux_engine_free(InputEngine *);
 Input *axrime_linux_session_new(const InputEngine *);
 void axrime_linux_session_free(Input *);
 bool axrime_linux_key(Input *, uint32_t keysym);
+bool axrime_linux_select(Input *, size_t index);
+bool axrime_linux_number_keys(const Input *);
+void axrime_linux_reset(Input *);
 Text axrime_linux_preedit(const Input *);
 Text axrime_linux_commit(const Input *);
 Text axrime_linux_candidate(const Input *, size_t index);

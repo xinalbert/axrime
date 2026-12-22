@@ -11,6 +11,12 @@ pub enum MatchKind {
     Sentence,
     /// A full match after correcting one spelling error in a pinyin syllable.
     Correction,
+    /// A date, time or symbol produced by a full shortcut code.
+    Shortcut,
+    /// A shortcut menu entry that opens a symbol group.
+    ShortcutCategory,
+    /// A conversion result whose composition uses the digit keys.
+    Utility,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

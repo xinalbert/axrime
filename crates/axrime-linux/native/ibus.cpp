@@ -37,18 +37,12 @@ void hide(IBusEngine *engine) {
 
 void reset(IBusEngine *engine) {
     if (auto *input = instance(engine)->input) {
-        axrime_linux_key(input, IBUS_KEY_Escape);
+        axrime_linux_reset(input);
     }
     hide(engine);
 }
 
-bool key(IBusEngine *engine, guint keyval) {
-    const auto *self = instance(engine);
-    auto *input = self->input;
-    if (!input || self->sensitive || !axrime_linux_key(input, keyval)) {
-        return false;
-    }
-
+void update(IBusEngine *engine, Input *input) {
     const auto commit = axrime_linux_commit(input);
     if (commit.len) {
         ibus_engine_commit_text(engine, text(commit));
@@ -56,7 +50,7 @@ bool key(IBusEngine *engine, guint keyval) {
     const auto preedit = axrime_linux_preedit(input);
     if (!preedit.len) {
         hide(engine);
-        return true;
+        return;
     }
 
     auto *preeditText = text(preedit);
@@ -66,7 +60,7 @@ bool key(IBusEngine *engine, guint keyval) {
 
     if (!axrime_linux_candidate(input, 0).len) {
         ibus_engine_hide_lookup_table(engine);
-        return true;
+        return;
     }
     auto *table = ibus_lookup_table_new(axrime_linux_page_size(input),
                                        axrime_linux_selected(input), TRUE, FALSE);
@@ -76,22 +70,35 @@ bool key(IBusEngine *engine, guint keyval) {
             break;
         }
         ibus_lookup_table_append_candidate(table, text(candidate));
+        if (!axrime_linux_number_keys(input)) {
+            ibus_lookup_table_append_label(table, ibus_text_new_from_static_string(""));
+        }
     }
     ibus_engine_update_lookup_table(engine, table, TRUE);
+}
+
+bool key(IBusEngine *engine, guint keyval) {
+    const auto *self = instance(engine);
+    auto *input = self->input;
+    if (!input || self->sensitive || !axrime_linux_key(input, keyval)) {
+        return false;
+    }
+    update(engine, input);
     return true;
 }
 
 gboolean processKey(IBusEngine *engine, guint keyval, guint, guint modifiers) {
     constexpr guint shortcuts = IBUS_RELEASE_MASK | IBUS_CONTROL_MASK | IBUS_MOD1_MASK |
-                                IBUS_SUPER_MASK | IBUS_META_MASK | IBUS_HYPER_MASK |
-                                IBUS_SHIFT_MASK;
-    return !(modifiers & shortcuts) && key(engine, keyval);
+                                IBUS_SUPER_MASK | IBUS_META_MASK | IBUS_HYPER_MASK;
+    return !(modifiers & shortcuts) &&
+           (!(modifiers & IBUS_SHIFT_MASK) || acceptsShiftedKey(keyval)) && key(engine, keyval);
 }
 
 void click(IBusEngine *engine, guint index, guint button, guint) {
-    auto *input = instance(engine)->input;
-    if (input && button == 1 && index < axrime_linux_page_size(input)) {
-        key(engine, IBUS_KEY_1 + index);
+    const auto *self = instance(engine);
+    if (self->input && !self->sensitive && button == 1 &&
+        index < axrime_linux_page_size(self->input) && axrime_linux_select(self->input, index)) {
+        update(engine, self->input);
     }
 }
 

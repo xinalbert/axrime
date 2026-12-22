@@ -24,6 +24,8 @@ typedef struct {
 AxrimeSession *axrime_session_new(void);
 void axrime_session_free(AxrimeSession *session);
 bool axrime_session_key(AxrimeSession *session, uint32_t scalar);
+bool axrime_session_accepts_utility_input(const AxrimeSession *session, uint32_t scalar);
+void axrime_session_reset(AxrimeSession *session);
 void axrime_session_set_sensitive(AxrimeSession *session, bool sensitive);
 void axrime_session_finish_selection(AxrimeSession *session, bool sensitive);
 bool axrime_session_commit_preedit(AxrimeSession *session);

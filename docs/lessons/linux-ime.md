@@ -18,6 +18,10 @@ AxRime 给客户端预编辑设置 `TextFormatFlag::DontCommit`，只在 Rust �
 
 核对入口见 [Fcitx 5 适配器](../../crates/axrime-linux/native/addon.cpp)和 [Linux 安装与回放](../linux.md)。
 
+## Shift 组合产生的标点
+
+IBus 和 Fcitx 5 的入口原先整体跳过 Shift 组合键，导致 `?`、`<`、`>` 无法到达 Rust 会话。现在按键产生 ASCII 标点时由会话决定是否消费，应用快捷键仍按修饰键过滤。在 Debian 12 arm64 容器中，用 Xvfb 和同一个 GTK 输入框对两种适配器分别回放 `nihao`、逗号、Shift 加斜杠、Shift 加逗号和 Shift 加句点，均收到「你好，？《》」并清空预编辑。
+
 ## X11 候选窗和按键延迟
 
 首次出现候选时，Fcitx 5 在按键回调内连接 X server 并加载字体。后续按键在同一回调内栅格化候选页，再调用 Xlib 提交像素。现在 Fcitx 事件循环在回调结束后创建窗口并提交像素，后台线程负责字体与栅格化。请求最多保留正在绘制的一页和最新待绘制的一页。换页或取消会立即清除旧点击区域，X11 事件序列号用于识别画面更新前已经排队的点击。
