@@ -533,6 +533,50 @@ fn learns_a_name_after_one_segmented_commit() {
     assert!(restarted.take_personal_phrase().is_none());
 }
 
+#[test]
+fn deleting_a_candidate_refreshes_the_unconfirmed_suffix() {
+    use std::sync::Arc;
+
+    let mut session = new_session(PINYIN);
+    let mut personal = PersonalDictionary::default();
+    personal.insert("妮", "ni").unwrap();
+    personal.insert("浩", "hao").unwrap();
+    session.set_personal_dictionary(PinyinDictionary::from_personal(&personal).map(Arc::new));
+
+    type_code(&mut session, "nihao");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Handled
+    );
+    assert_eq!(session.view().preedit, "你hao");
+    let selected = session.selected_dictionary_candidate().unwrap();
+    assert_eq!(selected.text.as_ref(), "浩");
+    assert_eq!(selected.input_range, 2..5);
+    assert!(personal.remove(&selected.text, &selected.code));
+    session.refresh_user_candidates(
+        PinyinDictionary::from_personal(&personal).map(Arc::new),
+        None,
+    );
+    assert_eq!(session.view().preedit, "你hao");
+    assert_eq!(session.view().caret_byte, 6);
+    assert_eq!(
+        session
+            .selected_dictionary_candidate()
+            .unwrap()
+            .text
+            .as_ref(),
+        "好"
+    );
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("你好".into())
+    );
+
+    session.set_sensitive(true);
+    type_code(&mut session, "ni");
+    assert!(session.selected_dictionary_candidate().is_none());
+}
+
 fn type_code(session: &mut Session, code: &str) {
     for key in code.chars() {
         assert_eq!(

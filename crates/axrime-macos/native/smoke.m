@@ -137,6 +137,27 @@ static void checkPersonalPhrase(AxrimeClientSession *session, TestClient *client
     NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"妮好"],
               @"show the personal phrase on the next composition in an existing session");
 
+    secureEventInput = true;
+    type(session, @"nihao");
+    NSCAssert(!keyEvent(session, NSEventTypeKeyDown, kVK_ForwardDelete, @"\x7f", NSEventModifierFlagControl),
+              @"secure event input passes Control-Delete to the app");
+    NSCAssert(key(session, @"\x1b", 0), @"cancel secure preedit");
+    secureEventInput = false;
+    NSString *secureData = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    NSCAssert([secureData isEqualToString:saved], @"secure input leaves personal words unchanged");
+
+    type(session, @"nihao");
+    NSCAssert(!keyEvent(session, NSEventTypeKeyDown, kVK_ForwardDelete, @"\x7f",
+                       NSEventModifierFlagControl | NSEventModifierFlagShift),
+              @"other modifier combinations still reach the client");
+    NSCAssert(keyEvent(session, NSEventTypeKeyDown, kVK_ForwardDelete, @"\x7f", NSEventModifierFlagControl),
+              @"Control-Delete deletes the highlighted personal phrase");
+    NSCAssert([client.marked isEqualToString:@"nihao"] && [client.committed isEqualToString:@"妮好"],
+              @"deletion keeps preedit and does not insert text");
+    NSString *updated = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    NSCAssert(updated && ![updated containsString:@"text: 妮好"], @"delete the persisted entry");
+    NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"你好"],
+              @"refresh the candidates before the next key");
     checkChineseMode(session, client);
 }
 

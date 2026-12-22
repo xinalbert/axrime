@@ -205,6 +205,27 @@ fn process_key(session: &mut InputSession, key: KeyEvent) -> bool {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn axrime_session_delete_candidate(session: &mut InputSession) {
+    session.commit.clear();
+    let (Some(store), Some(candidate)) = (
+        &session.settings,
+        session.session.selected_dictionary_candidate(),
+    ) else {
+        return;
+    };
+    match store.remove_user_candidate(&candidate.text, &candidate.code) {
+        Ok(true) => session.session.refresh_user_candidates(
+            personal_dictionary(store),
+            learning_for(store, store.read().ok(), false),
+        ),
+        Ok(false) => {}
+        Err(error) => {
+            eprintln!("AxRime: could not remove candidate from user dictionaries: {error}")
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn axrime_session_reset(session: &mut InputSession) {
     session.commit.clear();
     session.session.reset();

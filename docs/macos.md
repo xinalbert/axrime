@@ -27,6 +27,8 @@ ditto target/AxRime.app "$HOME/Library/Input Methods/AxRime.app"
 
 候选超过一页时，用 `-` 或 Page Up 翻上一页，用 `=` 或 Page Down 翻下一页。候选文字超出可用宽度时会换行。
 
+候选窗打开时，用上下方向键高亮词条，再按 Ctrl+Delete 清除该词文和编码对应的个人词条与本机词频。当前拼音和已确认的分段保留，候选即时更新。系统词条仍可选。
+
 有预编辑时，按回车直接上屏已确认文字和剩余原始字母，按空格确认高亮候选。没有预编辑时，回车交给当前应用。
 
 启用中英混输后，可以直接输入 `python` 或 `hello` 选择英文候选，也可以输入 `woyongpythonfenxishuju` 选择「我用 Python 分析数据」。若一个词既未收录为英文，也无法解析成完整拼音，可在句中用两个英文撇号包住它，例如 `woyong'foobar'fenxishuju`。

@@ -75,6 +75,14 @@ impl LearnedFrequencies {
             .map_or(0, |index| self.entries[index].count)
     }
 
+    pub fn remove(&mut self, text: &str, code: &str) -> bool {
+        let Ok(index) = self.entry_index(text, code) else {
+            return false;
+        };
+        self.entries.remove(index);
+        true
+    }
+
     /// Apply feedback from a complete dictionary selection.
     pub fn record(&mut self, candidates: &[Candidate]) {
         for candidate in candidates {

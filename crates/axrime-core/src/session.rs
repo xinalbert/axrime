@@ -86,6 +86,31 @@ impl Session {
         self.personal = dictionary;
     }
 
+    /// The selected dictionary candidate to check for user records. Generated candidates
+    /// and candidates in sensitive input fields are ineligible.
+    pub fn selected_dictionary_candidate(&self) -> Option<&Candidate> {
+        self.menu.selected().filter(|candidate| {
+            !self.sensitive
+                && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. })
+                && matches!(candidate.match_kind, MatchKind::Exact | MatchKind::Partial)
+        })
+    }
+
+    /// Apply an explicit candidate-list edit without changing the composition.
+    pub fn refresh_user_candidates(
+        &mut self,
+        personal: Option<Arc<PinyinDictionary>>,
+        learning: Option<Arc<LearnedFrequencies>>,
+    ) {
+        self.set_personal_dictionary(personal);
+        self.set_learning(learning);
+        if let Some(page) = self.menu.page() {
+            let index = page.number * self.menu.page_size() + page.selected_index;
+            self.refresh();
+            self.menu.select_nearest(index);
+        }
+    }
+
     /// Discard composition and contextual state when moving into or out of sensitive input.
     pub fn set_sensitive(&mut self, sensitive: bool) {
         if sensitive != self.sensitive {

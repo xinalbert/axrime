@@ -52,6 +52,55 @@ fn merges_composed_phrases_with_editable_personal_dictionary() {
 }
 
 #[test]
+fn removes_only_the_selected_spelling_from_both_user_stores() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.yaml");
+    let store = SettingsStore::new(file.clone());
+    let mut personal = PersonalDictionary::default();
+    personal.insert("长安", "chang an").unwrap();
+    personal.insert("长安", "zhang an").unwrap();
+    let saved = store
+        .update_personal_dictionary(personal, &PersonalDictionary::default())
+        .unwrap();
+    let frequencies = axrime_core::LearnedFrequencies::parse(concat!(
+        "version: 1\nentries:\n",
+        "- {text: 长安, code: chang an, count: 2}\n",
+        "- {text: 长安, code: zhang an, count: 3}\n",
+        "- {text: 常安, code: chang an, count: 5}\n",
+    ))
+    .unwrap();
+    store
+        .update_learned_frequencies(frequencies, Default::default())
+        .unwrap();
+    store
+        .update_with_learning(5, Some(5), None, Some((false, true)))
+        .unwrap();
+
+    assert!(store.remove_user_candidate("长安", "chang an").unwrap());
+    assert!(!store.remove_user_candidate("长安", "chang an").unwrap());
+    let reopened = SettingsStore::new(file);
+    let mut remaining = PersonalDictionary::default();
+    remaining.insert("长安", "zhang an").unwrap();
+    assert_eq!(reopened.personal_dictionary().unwrap(), remaining);
+    assert!(matches!(
+        reopened.update_personal_dictionary(saved.clone(), &saved),
+        Err(Error::PersonalDictionaryConflict)
+    ));
+    let learning = reopened.learned_frequencies().unwrap();
+    assert_eq!(learning.count("长安", "chang an"), 0);
+    assert_eq!(learning.count("长安", "zhang an"), 3);
+    assert_eq!(learning.count("常安", "chang an"), 5);
+    assert!(reopened.remove_user_candidate("常安", "chang an").unwrap());
+    assert_eq!(
+        reopened
+            .learned_frequencies()
+            .unwrap()
+            .count("常安", "chang an"),
+        0
+    );
+}
+
+#[test]
 fn learning_defaults_on_and_explicit_opt_out_survives_reopening() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.yaml");

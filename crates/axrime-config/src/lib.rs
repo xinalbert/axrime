@@ -348,6 +348,27 @@ impl SettingsStore {
         Ok(())
     }
 
+    /// Remove a candidate's exact text and code from both user stores.
+    pub fn remove_user_candidate(&self, text: &str, code: &str) -> Result<bool, Error> {
+        let (_, _settings_lock) = self.write_lock()?;
+        let personal_store = SettingsStore::new(self.personal_dictionary_path());
+        let (personal_parent, _personal_lock) = personal_store.write_lock()?;
+        let learning_store = SettingsStore::new(self.learned_frequencies_path());
+        let (learning_parent, _learning_lock) = learning_store.write_lock()?;
+        let mut personal = self.personal_dictionary()?;
+        let mut learning = self.learned_frequencies()?;
+        let personal_removed = personal.remove(text, code);
+        let learning_removed = learning.remove(text, code);
+        // Write frequencies first so a failed personal write leaves the word available to retry.
+        if learning_removed {
+            learning_store.replace_source(learning_parent, &learning.to_yaml()?)?;
+        }
+        if personal_removed {
+            personal_store.replace_source(personal_parent, &personal.to_yaml()?)?;
+        }
+        Ok(personal_removed || learning_removed)
+    }
+
     pub fn read(&self) -> Result<Settings, Error> {
         self.read_source()?
             .as_deref()

@@ -73,6 +73,13 @@ impl PersonalDictionary {
         Ok(self.entries.insert(entry))
     }
 
+    pub fn remove(&mut self, text: &str, code: &str) -> bool {
+        self.entries.remove(&PersonalEntry {
+            text: text.into(),
+            code: code.into(),
+        })
+    }
+
     pub(crate) fn entries(&self) -> &BTreeSet<PersonalEntry> {
         &self.entries
     }

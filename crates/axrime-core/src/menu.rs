@@ -78,6 +78,10 @@ impl Menu {
         };
     }
 
+    pub(crate) fn select_nearest(&mut self, index: usize) {
+        self.selected = index.min(self.candidates.len().saturating_sub(1));
+    }
+
     pub(crate) fn move_page(&mut self, forward: bool) {
         let Some(page) = self.page() else {
             return;

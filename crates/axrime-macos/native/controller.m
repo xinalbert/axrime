@@ -478,6 +478,15 @@ static BOOL englishMode;
     }
     NSEventModifierFlags shortcuts = NSEventModifierFlagCommand | NSEventModifierFlagControl |
                                      NSEventModifierFlagOption;
+    if ((event.modifierFlags & (shortcuts | NSEventModifierFlagShift)) == NSEventModifierFlagControl &&
+        (event.keyCode == kVK_Delete || event.keyCode == kVK_ForwardDelete) &&
+        !_sensitive && axrime_session_has_candidates(_session)) {
+        if (!event.isARepeat) {
+            axrime_session_delete_candidate(_session);
+            [self updateClient];
+        }
+        return YES;
+    }
     if ((event.modifierFlags & shortcuts) ||
         (event.keyCode == kVK_ANSI_KeypadDecimal && !axrime_session_accepts_utility_input(_session, '.'))) {
         return NO;
