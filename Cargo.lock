@@ -60,6 +60,7 @@ dependencies = [
 name = "axrime-config"
 version = "0.1.0"
 dependencies = [
+ "axrime-core",
  "dirs",
  "fs2",
  "schemars",

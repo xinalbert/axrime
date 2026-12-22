@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+mod snapshot;
+
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -11,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use thiserror::Error;
 use yaml_edit::{Mapping, YamlFile};
+
+pub use snapshot::SettingsSnapshot;
 
 pub const DEFAULT_CANDIDATE_COUNT: usize = 5;
 const MIN_CANDIDATE_COUNT: usize = 1;
@@ -262,6 +266,11 @@ impl SettingsStore {
             Some(source) => edit_yaml(&source, current, settings)?,
             None => settings.to_yaml()?,
         };
+        self.replace_source(parent, &updated)?;
+        Ok(settings)
+    }
+
+    fn replace_source(&self, parent: &Path, updated: &str) -> Result<(), Error> {
         let mut pending =
             tempfile::NamedTempFile::new_in(parent).map_err(|source| self.io_error(source))?;
         if let Ok(metadata) = fs::metadata(&self.path) {
@@ -274,10 +283,25 @@ impl SettingsStore {
             .write_all(updated.as_bytes())
             .and_then(|()| pending.as_file().sync_all())
             .map_err(|source| self.io_error(source))?;
-        pending
-            .persist(&self.path)
-            .map_err(|error| self.io_error(error.error))?;
-        Ok(settings)
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        let mut retries = 4;
+        loop {
+            match pending.persist(&self.path) {
+                Ok(_) => return Ok(()),
+                Err(error)
+                    if cfg!(windows)
+                        && retries > 0
+                        && (error.error.kind() == io::ErrorKind::PermissionDenied
+                            || error.error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)) =>
+                {
+                    // A concurrent reader can briefly prevent replacing the destination.
+                    pending = error.file;
+                    retries -= 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(error) => return Err(self.io_error(error.error)),
+            }
+        }
     }
 
     fn read_source(&self) -> Result<Option<String>, Error> {

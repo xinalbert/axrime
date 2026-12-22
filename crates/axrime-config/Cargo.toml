@@ -14,3 +14,6 @@ serde_yaml_ng = "0.10"
 tempfile = "3"
 thiserror = "2"
 yaml-edit = { version = "0.3.6", default-features = false }
+
+[dev-dependencies]
+axrime-core = { path = "../axrime-core" }

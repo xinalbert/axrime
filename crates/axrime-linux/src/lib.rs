@@ -4,15 +4,20 @@ use std::ffi::{CStr, c_char};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixDatagram;
 use std::ptr;
-use std::sync::OnceLock;
+use std::sync::Arc;
 
-use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsStore};
+use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsSnapshot};
 use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session};
 use axrime_egui::{PanelFrame, PanelRenderer};
 
+struct InputEngine {
+    engine: Engine,
+    settings: Option<Arc<SettingsSnapshot>>,
+}
+
 struct Input {
     session: Session,
-    settings: Option<SettingsStore>,
+    settings: Option<Arc<SettingsSnapshot>>,
     appearance: Appearance,
     commit: String,
 }
@@ -45,18 +50,27 @@ struct Renderer {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn axrime_linux_session_new() -> *mut Input {
-    static ENGINE: OnceLock<Engine> = OnceLock::new();
-    let engine = ENGINE.get_or_init(|| {
-        let dictionary = PinyinDictionary::parse(include_str!(
-            "../../axrime-core/tests/fixtures/mini_pinyin.dict.yaml"
-        ))
-        .expect("bundled pinyin dictionary");
-        Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).expect("valid page size")
-    });
+extern "C" fn axrime_linux_engine_new() -> *mut InputEngine {
+    let settings = SettingsSnapshot::for_user();
+    let dictionary = PinyinDictionary::parse(include_str!(
+        "../../axrime-core/tests/fixtures/mini_pinyin.dict.yaml"
+    ))
+    .expect("bundled pinyin dictionary");
+    let engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).expect("valid page size");
+    Box::into_raw(Box::new(InputEngine { engine, settings }))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn axrime_linux_engine_free(engine: *mut InputEngine) {
+    // SAFETY: The native frontend owns the handle created by axrime_linux_engine_new.
+    drop(unsafe { Box::from_raw(engine) });
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_linux_session_new(engine: &InputEngine) -> *mut Input {
     Box::into_raw(Box::new(Input {
-        session: engine.new_session(),
-        settings: SettingsStore::for_user().ok(),
+        session: engine.engine.new_session(),
+        settings: engine.settings.clone(),
         appearance: Appearance::default(),
         commit: String::new(),
     }))
@@ -71,7 +85,7 @@ unsafe extern "C" fn axrime_linux_session_free(input: *mut Input) {
 fn process(input: &mut Input, key: KeyEvent) -> bool {
     input.commit.clear();
     match input.session.process_key_with_page_size(key, || {
-        let settings = input.settings.as_ref()?.read().ok()?;
+        let settings = input.settings.as_ref()?.current()?;
         input.appearance = settings.appearance;
         Some(settings.input.candidate_count)
     }) {

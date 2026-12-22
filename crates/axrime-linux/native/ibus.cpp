@@ -1,5 +1,6 @@
 #include "bridge.h"
 #include <ibus.h>
+#include <memory>
 
 struct AxRimeIBus {
     IBusEngine parent;
@@ -13,6 +14,7 @@ namespace {
 constexpr auto engineName = "axrime";
 constexpr auto serviceName = "org.freedesktop.IBus.AxRime";
 constexpr auto settingsProperty = "axrime-settings";
+InputEngine *inputEngine;
 
 AxRimeIBus *instance(IBusEngine *engine) {
     return reinterpret_cast<AxRimeIBus *>(engine);
@@ -128,7 +130,7 @@ void finalize(GObject *object) {
 }
 
 static void axrime_ibus_init(AxRimeIBus *self) {
-    self->input = axrime_linux_session_new();
+    self->input = axrime_linux_session_new(inputEngine);
 }
 
 static void axrime_ibus_class_init(AxRimeIBusClass *klass) {
@@ -155,6 +157,9 @@ int main() {
         return 1;
     }
     g_signal_connect(bus, "disconnected", G_CALLBACK(+[](IBusBus *, gpointer) { ibus_quit(); }), nullptr);
+    const std::unique_ptr<InputEngine, decltype(&axrime_linux_engine_free)> engine{
+        axrime_linux_engine_new(), axrime_linux_engine_free};
+    inputEngine = engine.get();
     auto *factory = ibus_factory_new(ibus_bus_get_connection(bus));
     ibus_factory_add_engine(factory, engineName, axrime_ibus_get_type());
     const auto ownership = ibus_bus_request_name(bus, serviceName, 0);

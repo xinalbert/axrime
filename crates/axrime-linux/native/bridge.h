@@ -3,6 +3,7 @@
 #include <cstdint>
 
 struct Input;
+struct InputEngine;
 struct Renderer;
 struct PanelFrame;
 // Text is borrowed until the next key or until its session is freed.
@@ -11,7 +12,9 @@ struct Text { const uint8_t *bytes; size_t len; };
 struct Pixels { const uint8_t *pixels; uint32_t width, height; };
 
 extern "C" {
-Input *axrime_linux_session_new();
+InputEngine *axrime_linux_engine_new();
+void axrime_linux_engine_free(InputEngine *);
+Input *axrime_linux_session_new(const InputEngine *);
 void axrime_linux_session_free(Input *);
 bool axrime_linux_key(Input *, uint32_t keysym);
 Text axrime_linux_preedit(const Input *);

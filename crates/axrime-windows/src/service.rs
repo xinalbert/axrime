@@ -2,9 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::mem::ManuallyDrop;
 use std::ptr;
 use std::rc::{Rc, Weak};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsStore};
+use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsSnapshot};
 use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session};
 use windows::Win32::Foundation::{E_NOINTERFACE, E_POINTER, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -37,7 +37,7 @@ struct Composition {
 struct State {
     activation: Option<Activation>,
     session: Session,
-    settings: Option<SettingsStore>,
+    settings: Option<Arc<SettingsSnapshot>>,
     appearance: Appearance,
     active: Option<Composition>,
     panel: Option<Rc<Panel>>,
@@ -102,7 +102,7 @@ pub(crate) fn text_service() -> ITfTextInputProcessorEx {
         state: Rc::new(RefCell::new(State {
             activation: None,
             session: engine.new_session(),
-            settings: SettingsStore::for_user().ok(),
+            settings: SettingsSnapshot::for_user(),
             appearance: Appearance::default(),
             active: None,
             panel: None,
@@ -384,7 +384,7 @@ fn dispatch(state: &StateRef, context: &ITfContext, key: KeyEvent) -> bool {
                 ..
             } = &mut *state;
             session.process_key_with_page_size(key, || {
-                let settings = settings.as_ref()?.read().ok()?;
+                let settings = settings.as_ref()?.current()?;
                 *appearance = settings.appearance;
                 Some(settings.input.candidate_count)
             })

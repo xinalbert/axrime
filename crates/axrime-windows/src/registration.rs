@@ -61,7 +61,7 @@ unsafe extern "system" fn DllGetClassObject(
 
 #[unsafe(no_mangle)]
 extern "system" fn DllCanUnloadNow() -> HRESULT {
-    // The registered window class and a finishing candidate draw can
+    // The registered window class and finishing candidate or settings work can
     // still use this module after the apartment has released its text service.
     S_FALSE
 }
