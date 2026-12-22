@@ -1,9 +1,12 @@
 use std::fs;
 
 use axrime_config::{
-    Appearance, CandidateLayout, Error, NumberAlignment, Settings, SettingsStore, Theme,
+    Appearance, CandidateLayout, Error, LearningCache, NumberAlignment, Settings, SettingsStore,
+    Theme,
 };
-use axrime_core::{Engine, KeyEvent, PersonalDictionary, PinyinDictionary};
+use axrime_core::{
+    Engine, KeyEvent, LearnedEntry, LearnedFrequencies, PersonalDictionary, PinyinDictionary,
+};
 
 #[test]
 fn merges_composed_phrases_with_editable_personal_dictionary() {
@@ -153,6 +156,87 @@ fn learning_defaults_on_and_explicit_opt_out_survives_reopening() {
         }
     });
     assert_eq!(reopened.learned_frequencies().unwrap().count("你", "ni"), 5);
+}
+
+#[test]
+fn migrates_large_legacy_frequency_files_and_updates_live_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SettingsStore::new(dir.path().join("config.yaml"));
+    let mut entries: Vec<_> = (0..20_000)
+        .map(|index| LearnedEntry {
+            text: format!("测试词条{index}"),
+            code: "ni".into(),
+            count: 1,
+        })
+        .collect();
+    entries.push(LearnedEntry {
+        text: "你".into(),
+        code: "ni".into(),
+        count: 4,
+    });
+    let legacy = LearnedFrequencies::from_entries(entries).unwrap();
+    let yaml = legacy.to_yaml().unwrap();
+    fs::write(store.learned_frequencies_path(), &yaml).unwrap();
+
+    let mut cache = LearningCache::default();
+    let before = cache.snapshot(&store).unwrap();
+    assert_eq!(*before, legacy);
+    assert_eq!(before.entries().len(), 20_001);
+    assert!(store.learned_database_path().exists());
+
+    let dictionary = PinyinDictionary::parse("name: test\nversion: 1\n...\n你\tni\t50\n").unwrap();
+    let mut session = Engine::new_pinyin(dictionary, 2).unwrap().new_session();
+    session.set_learning(Some(before.clone()));
+    for key in "ni".chars().map(KeyEvent::Char).chain([KeyEvent::Space]) {
+        session.process_key(key);
+    }
+    store
+        .record_selections(&session.take_selected_candidates())
+        .unwrap();
+    let after = cache.snapshot(&store).unwrap();
+    assert_eq!(before.count("你", "ni"), 4);
+    assert_eq!(after.count("你", "ni"), 5);
+    assert_eq!(after.count("测试词条19999", "ni"), 1);
+    assert_eq!(after.entries().len(), 20_001);
+    assert!(std::sync::Arc::ptr_eq(
+        &after,
+        &cache.snapshot(&store).unwrap()
+    ));
+    assert_eq!(
+        fs::read_to_string(store.learned_frequencies_path()).unwrap(),
+        yaml
+    );
+
+    assert!(matches!(
+        store.update_learned_frequencies(LearnedFrequencies::default(), (*before).clone()),
+        Err(Error::LearningConflict)
+    ));
+    assert!(store.remove_user_candidate("你", "ni").unwrap());
+    let removed = cache.snapshot(&store).unwrap();
+    assert_eq!(removed.count("你", "ni"), 0);
+    assert_eq!(removed.entries().len(), 20_000);
+    store
+        .update_learned_frequencies(legacy.clone(), (*removed).clone())
+        .unwrap();
+    assert_eq!(*cache.snapshot(&store).unwrap(), legacy);
+}
+
+#[test]
+fn a_failed_legacy_migration_can_be_retried_without_losing_the_source() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = SettingsStore::new(directory.path().join("settings.yaml"));
+    let legacy = store.learned_frequencies_path();
+    let invalid = "version: 2\nentries: []\n";
+    fs::write(&legacy, invalid).unwrap();
+    assert!(matches!(
+        store.learned_frequencies(),
+        Err(Error::Learning(_))
+    ));
+    assert_eq!(fs::read_to_string(&legacy).unwrap(), invalid);
+    let repaired = "version: 1\nentries:\n- {text: 妮, code: ni, count: 4}\n";
+    fs::write(&legacy, repaired).unwrap();
+    assert_eq!(store.learned_frequencies().unwrap().count("妮", "ni"), 4);
+    assert_eq!(fs::read_to_string(&legacy).unwrap(), repaired);
 }
 
 #[test]

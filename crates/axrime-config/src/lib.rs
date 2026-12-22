@@ -2,21 +2,21 @@
 
 #![forbid(unsafe_code)]
 
+mod learning;
 mod snapshot;
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use axrime_core::{
-    Candidate, LearnedFrequencies, LearningError, PersonalDictionary, PersonalDictionaryError,
-};
+use axrime_core::{LearningError, PersonalDictionary, PersonalDictionaryError};
 use schemars::{JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use thiserror::Error;
 use yaml_edit::{Mapping, YamlFile};
 
+pub use learning::LearningCache;
 pub use snapshot::SettingsSnapshot;
 
 pub const DEFAULT_CANDIDATE_COUNT: usize = 5;
@@ -194,6 +194,10 @@ pub enum Error {
     PersonalDictionaryConflict,
     #[error(transparent)]
     Learning(#[from] LearningError),
+    #[error("learned frequency database: {0}")]
+    LearningDatabase(#[from] rusqlite::Error),
+    #[error("unsupported learned frequency database version {0}")]
+    LearningDatabaseVersion(i64),
     #[error("learned frequencies or the learning setting changed after they were loaded")]
     LearningConflict,
     #[error(
@@ -296,73 +300,15 @@ impl SettingsStore {
         Ok(())
     }
 
-    pub fn learned_frequencies_path(&self) -> PathBuf {
-        self.path_with_suffix(".learning.yaml")
-    }
-
-    pub fn learned_frequencies(&self) -> Result<LearnedFrequencies, Error> {
-        SettingsStore::new(self.learned_frequencies_path())
-            .read_source()?
-            .as_deref()
-            .map_or_else(
-                || Ok(LearnedFrequencies::default()),
-                |source| Ok(LearnedFrequencies::parse(source)?),
-            )
-    }
-
-    pub fn update_learned_frequencies(
-        &self,
-        frequencies: LearnedFrequencies,
-        expected: LearnedFrequencies,
-    ) -> Result<LearnedFrequencies, Error> {
-        let frequencies = frequencies.validate()?;
-        let expected = expected.validate()?;
-        let store = SettingsStore::new(self.learned_frequencies_path());
-        let (parent, _lock) = store.write_lock()?;
-        let current = self.learned_frequencies()?;
-        if current != expected {
-            return Err(Error::LearningConflict);
-        }
-        if frequencies != current {
-            store.replace_source(parent, &frequencies.to_yaml()?)?;
-        }
-        Ok(frequencies)
-    }
-
-    pub fn record_selections(&self, candidates: &[Candidate]) -> Result<(), Error> {
-        if candidates.is_empty() {
-            return Ok(());
-        }
-        let (_, _settings_lock) = self.write_lock()?;
-        if !self.read()?.input.learn_from_selection {
-            return Ok(());
-        }
-        let store = SettingsStore::new(self.learned_frequencies_path());
-        let (parent, _lock) = store.write_lock()?;
-        let current = self.learned_frequencies()?;
-        let mut updated = current.clone();
-        updated.record(candidates);
-        if updated != current {
-            store.replace_source(parent, &updated.to_yaml()?)?;
-        }
-        Ok(())
-    }
-
     /// Remove a candidate's exact text and code from both user stores.
     pub fn remove_user_candidate(&self, text: &str, code: &str) -> Result<bool, Error> {
         let (_, _settings_lock) = self.write_lock()?;
         let personal_store = SettingsStore::new(self.personal_dictionary_path());
         let (personal_parent, _personal_lock) = personal_store.write_lock()?;
-        let learning_store = SettingsStore::new(self.learned_frequencies_path());
-        let (learning_parent, _learning_lock) = learning_store.write_lock()?;
         let mut personal = self.personal_dictionary()?;
-        let mut learning = self.learned_frequencies()?;
         let personal_removed = personal.remove(text, code);
-        let learning_removed = learning.remove(text, code);
         // Write frequencies first so a failed personal write leaves the word available to retry.
-        if learning_removed {
-            learning_store.replace_source(learning_parent, &learning.to_yaml()?)?;
-        }
+        let learning_removed = self.remove_learned_candidate(text, code)?;
         if personal_removed {
             personal_store.replace_source(personal_parent, &personal.to_yaml()?)?;
         }

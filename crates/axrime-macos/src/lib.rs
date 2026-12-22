@@ -7,11 +7,12 @@ mod panel;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use axrime_config::{Appearance, Settings, SettingsStore};
+use axrime_config::{Appearance, LearningCache, Settings, SettingsStore};
 use axrime_core::{KeyEvent, KeyOutcome, LearnedFrequencies, PinyinDictionary, Session};
 use dictionary::{DictionaryEngine, FileRevision};
 
 static ENGINE: OnceLock<Result<DictionaryEngine, String>> = OnceLock::new();
+static LEARNING: OnceLock<Mutex<LearningCache>> = OnceLock::new();
 static PERSONAL: Mutex<PersonalCache> = Mutex::new(PersonalCache {
     path: None,
     revision: None,
@@ -64,8 +65,16 @@ fn learning_for(
     settings: Option<Settings>,
     sensitive: bool,
 ) -> Option<Arc<LearnedFrequencies>> {
-    (!sensitive && settings.is_some_and(|settings| settings.input.learn_from_selection))
-        .then(|| Arc::new(store.learned_frequencies().unwrap_or_default()))
+    (!sensitive && settings.is_some_and(|settings| settings.input.learn_from_selection)).then(
+        || {
+            LEARNING
+                .get_or_init(Mutex::default)
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .snapshot(store)
+                .unwrap_or_default()
+        },
+    )
 }
 
 struct InputSession {
@@ -208,6 +217,7 @@ extern "C" fn axrime_session_delete_candidate(session: &mut InputSession) {
 extern "C" fn axrime_session_reset(session: &mut InputSession) {
     session.commit.clear();
     session.session.reset();
+    session.session.set_learning(None);
 }
 
 #[unsafe(no_mangle)]
@@ -219,6 +229,7 @@ extern "C" fn axrime_session_set_sensitive(session: &mut InputSession, sensitive
 extern "C" fn axrime_session_finish_selection(session: &mut InputSession, sensitive: bool) {
     let candidates = session.session.take_selected_candidates();
     let phrase = session.session.take_personal_phrase();
+    session.session.set_learning(None);
     if let Some(settings) = session.settings.as_ref().filter(|_| !sensitive) {
         if let Some((text, code)) = phrase
             && let Err(error) = settings.record_personal_phrase(&text, &code)

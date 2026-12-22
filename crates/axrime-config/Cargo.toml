@@ -9,6 +9,7 @@ license-file.workspace = true
 axrime-core = { path = "../axrime-core" }
 dirs = "6"
 fs2 = "0.4"
+rusqlite = { version = "0.38", features = ["bundled"] }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"

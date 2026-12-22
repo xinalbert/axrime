@@ -6,21 +6,20 @@ use serde::{Deserialize, Serialize};
 use crate::{Candidate, MatchKind};
 
 const VERSION: u32 = 1;
-const MAX_ENTRIES: usize = 1_000;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Entry {
-    text: String,
-    code: String,
-    count: u32,
+pub struct LearnedEntry {
+    pub text: String,
+    pub code: String,
+    pub count: u32,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct LearnedFrequencies {
     version: u32,
-    entries: Vec<Entry>,
+    entries: Vec<LearnedEntry>,
 }
 
 impl Default for LearnedFrequencies {
@@ -41,12 +40,31 @@ impl LearnedFrequencies {
         Ok(serde_yaml_ng::to_string(self)?)
     }
 
+    pub fn from_entries(entries: Vec<LearnedEntry>) -> Result<Self, LearningError> {
+        Self {
+            version: VERSION,
+            entries,
+        }
+        .validate()
+    }
+
+    pub fn entries(&self) -> &[LearnedEntry] {
+        &self.entries
+    }
+
+    /// Apply absolute counts to a cached snapshot.
+    pub fn apply_counts(&mut self, updates: Self) {
+        for entry in updates.entries {
+            match self.entry_index(&entry.text, &entry.code) {
+                Ok(index) => self.entries[index].count = entry.count,
+                Err(index) => self.entries.insert(index, entry),
+            }
+        }
+    }
+
     pub fn validate(mut self) -> Result<Self, LearningError> {
         if self.version != VERSION {
             return Err(LearningError::Version(self.version));
-        }
-        if self.entries.len() > MAX_ENTRIES {
-            return Err(LearningError::TooManyEntries);
         }
         self.entries
             .sort_by(|left, right| (&left.text, &left.code).cmp(&(&right.text, &right.code)));
@@ -85,39 +103,29 @@ impl LearnedFrequencies {
 
     /// Apply feedback from a complete dictionary selection.
     pub fn record(&mut self, candidates: &[Candidate]) {
-        for candidate in candidates {
-            let (text, code) = (candidate.text.as_ref(), candidate.code.as_ref());
-            if !matches!(candidate.match_kind, MatchKind::Exact | MatchKind::Partial)
-                || !valid_key(text, code)
-            {
-                continue;
-            }
+        for (text, code) in candidates.iter().filter_map(Self::selection_key) {
             match self.entry_index(text, code) {
                 Ok(index) => {
                     let count = &mut self.entries[index].count;
                     *count = count.saturating_add(1);
                 }
                 Err(index) => {
-                    let entry = Entry {
+                    let entry = LearnedEntry {
                         text: text.into(),
                         code: code.into(),
                         count: 1,
                     };
                     self.entries.insert(index, entry);
-                    if self.entries.len() > MAX_ENTRIES {
-                        let least_used = self
-                            .entries
-                            .iter()
-                            .enumerate()
-                            .filter(|(other, _)| *other != index)
-                            .min_by_key(|(_, entry)| entry.count)
-                            .map(|(index, _)| index)
-                            .expect("a full dictionary has another entry");
-                        self.entries.remove(least_used);
-                    }
                 }
             }
         }
+    }
+
+    pub fn selection_key(candidate: &Candidate) -> Option<(&str, &str)> {
+        let (text, code) = (candidate.text.as_ref(), candidate.code.as_ref());
+        (matches!(candidate.match_kind, MatchKind::Exact | MatchKind::Partial)
+            && valid_key(text, code))
+        .then_some((text, code))
     }
 
     pub(crate) fn rank_exact(&self, candidates: &mut [Candidate]) {
@@ -144,7 +152,6 @@ pub enum LearningError {
     Version(u32),
     InvalidEntry(usize),
     DuplicateEntry,
-    TooManyEntries,
 }
 
 impl From<serde_yaml_ng::Error> for LearningError {
@@ -162,9 +169,6 @@ impl fmt::Display for LearningError {
             }
             Self::InvalidEntry(index) => write!(formatter, "invalid learned entry {index}"),
             Self::DuplicateEntry => write!(formatter, "duplicate learned entry"),
-            Self::TooManyEntries => {
-                write!(formatter, "learning supports up to {MAX_ENTRIES} entries")
-            }
         }
     }
 }

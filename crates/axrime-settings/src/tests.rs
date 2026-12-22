@@ -641,7 +641,7 @@ async fn learned_frequency_backup_round_trips_and_guards_deletions() {
         assert_eq!(response.status(), status);
     }
     let store = SettingsStore::new(dir.path().join("config.yaml"));
-    assert!(!store.learned_frequencies_path().exists());
+    assert!(!store.learned_database_path().exists());
     let empty = json!({"version": 1, "entries": []});
     let learned =
         json!({"version": 1, "entries": [{"text": "试剂", "code": "shi ji", "count": 3}]});

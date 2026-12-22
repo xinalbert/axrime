@@ -15,14 +15,12 @@ pub(super) fn routes() -> Router<Arc<Server>> {
     Router::new()
         .route(
             "/dictionary/learning",
-            get(read)
-                .put(update)
-                .layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+            get(read).put(update).layer(DefaultBodyLimit::disable()),
         )
         .route("/dictionary/learning/export", get(export))
         .route(
             "/dictionary/learning/import",
-            post(preview_import).layer(DefaultBodyLimit::max(1024 * 1024)),
+            post(preview_import).layer(DefaultBodyLimit::disable()),
         )
 }
 

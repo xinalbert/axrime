@@ -1,6 +1,7 @@
 #import <Carbon/Carbon.h>
 #import <QuartzCore/CALayer.h>
 
+#include <sqlite3.h>
 #include <sys/stat.h>
 
 #import "controller.h"
@@ -73,39 +74,54 @@ static void checkChineseMode(AxrimeClientSession *session, TestClient *client) {
               @"compose and commit a Chinese candidate");
 }
 
+static int learnedCount(NSString *path, const char *text) {
+    sqlite3 *database = NULL;
+    NSCAssert(sqlite3_open_v2(path.fileSystemRepresentation, &database, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK,
+              @"read the profile's learning database");
+    sqlite3_stmt *query = NULL;
+    NSCAssert(sqlite3_prepare_v2(database, "SELECT count FROM learned_entries WHERE text = ? AND code = 'ni'",
+                               -1, &query, NULL) == SQLITE_OK &&
+              sqlite3_bind_text(query, 1, text, -1, SQLITE_STATIC) == SQLITE_OK, @"query the selected count");
+    int result = sqlite3_step(query);
+    NSCAssert(result == SQLITE_ROW || result == SQLITE_DONE, @"read the selected count");
+    int count = result == SQLITE_ROW ? sqlite3_column_int(query, 0) : 0;
+    sqlite3_finalize(query);
+    sqlite3_close(database);
+    return count;
+}
+
 static void checkLearning(AxrimeClientSession *session, TestClient *client, NSString *config) {
     NSString *enabled = @"version: 1\ninput: {candidate_count: 2}\n";
     NSCAssert([enabled writeToFile:config atomically:YES encoding:NSUTF8StringEncoding error:NULL],
               @"write a temporary config that relies on the learning default");
-    NSString *path = [config stringByAppendingString:@".learning.yaml"];
+    NSString *path = [config stringByAppendingString:@".learning.sqlite3"];
     type(session, @"ni");
     NSCAssert(key(session, @"2", 0) && [client.committed isEqualToString:@"妮"],
               @"select the less common candidate");
-    NSString *saved = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
-    NSCAssert([saved containsString:@"text: 妮"] && [saved containsString:@"count: 1"],
+    NSCAssert(learnedCount(path, "妮") == 1,
               @"persist a completed selection after inserting text");
 
     secureEventInput = true;
     type(session, @"ni");
     NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"你"],
               @"secure event input bypasses learned ranking");
-    NSString *secureData = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
-    NSCAssert([secureData isEqualToString:saved], @"secure event input leaves learning data unchanged");
+    NSCAssert(learnedCount(path, "妮") == 1 && learnedCount(path, "你") == 0,
+              @"secure event input leaves learning data unchanged");
     secureEventInput = false;
 
     type(session, @"ni");
     NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"妮"],
               @"restore learned ranking for the next composition");
 
-    NSString *learned = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    NSCAssert(learnedCount(path, "妮") == 2, @"one count added for the next selection");
     NSString *disabled = @"version: 1\ninput: {candidate_count: 2, learn_from_selection: false}\n";
     NSCAssert([disabled writeToFile:config atomically:YES encoding:NSUTF8StringEncoding error:NULL],
               @"turn learning off in the temporary config");
     type(session, @"ni");
     NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"你"],
               @"disabling learning restores original ranking for the next composition");
-    NSString *current = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
-    NSCAssert([current isEqualToString:learned], @"disabling learning prevents new records");
+    NSCAssert(learnedCount(path, "妮") == 2 && learnedCount(path, "你") == 0,
+              @"disabling learning prevents new records");
 }
 
 static void selectNewPhrase(AxrimeClientSession *session, TestClient *client) {

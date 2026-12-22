@@ -20,7 +20,7 @@ pub use candidate::{Candidate, MatchKind};
 pub use dict::{DictionaryError, PinyinDictionary, TableDictionary};
 pub use engine::{Engine, InvalidPageSize};
 pub use key_event::{KeyEvent, KeyOutcome};
-pub use learning::{LearnedFrequencies, LearningError};
+pub use learning::{LearnedEntry, LearnedFrequencies, LearningError};
 pub use menu::CandidatePage;
 pub use personal_dictionary::{PersonalDictionary, PersonalDictionaryError, RimePersonalImport};
 pub use session::{Session, SessionView};
