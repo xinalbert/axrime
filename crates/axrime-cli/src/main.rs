@@ -15,7 +15,7 @@ const USAGE: &str = "Usage: axrime [--pinyin [--bigram MODEL.tsv [--previous-wor
        axrime config <get|path|schema|validate|set input.candidate_count COUNT>
        axrime settings <open|serve> [--assets DIST_DIR]
 
-Enter lowercase codes or digits, and use <Space>, <Backspace>, <Esc>,
+Enter lowercase codes or digits, and use <Space>, <Enter>, <Backspace>, <Esc>,
 <Up>, <Down>, <PageUp> and <PageDown> for special keys. Separate tokens
 with whitespace. In pinyin mode, ' separates syllables. End input to exit.";
 
@@ -128,6 +128,7 @@ fn run_session(
         for token in line?.split_whitespace() {
             let special = match token {
                 "<Space>" => KeyEvent::Space,
+                "<Enter>" => KeyEvent::Enter,
                 "<Backspace>" => KeyEvent::Backspace,
                 "<Esc>" => KeyEvent::Escape,
                 "<Up>" => KeyEvent::Up,

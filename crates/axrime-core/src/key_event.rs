@@ -4,6 +4,7 @@ pub enum KeyEvent {
     Backspace,
     Escape,
     Space,
+    Enter,
     Up,
     Down,
     PageUp,

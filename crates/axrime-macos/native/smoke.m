@@ -193,6 +193,15 @@ int main(int argc, const char *argv[]) {
                   @"commit Chinese and clear marked text");
         NSCAssert(!visibleCandidatePanel(), @"hide the panel on commit");
 
+        type(one, @"nihao");
+        NSCAssert(key(one, @"\r", 0) && [first.committed isEqualToString:@"nihao"] && first.marked.length == 0,
+                  @"Return commits the typed letters even when Chinese candidates are available");
+        type(one, @"python");
+        NSCAssert(key(one, @"\x03", NSEventModifierFlagNumericPad) && [first.committed isEqualToString:@"python"],
+                  @"keypad Enter preserves the typed case instead of selecting Python");
+        NSCAssert(!key(one, @"\r", 0) && !key(one, @"\x03", NSEventModifierFlagNumericPad),
+                  @"Return and keypad Enter reach the client when there is no composition");
+
         type(one, @"ni");
         [one deactivate];
         NSCAssert(first.marked.length == 0 && !visibleCandidatePanel(), @"cancel on focus loss");

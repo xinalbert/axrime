@@ -11,7 +11,7 @@ printf 'a <PageDown> 1\n' | cargo run -q -p axrime-cli -- --page-size 2 \
   crates/axrime-core/tests/fixtures/mini_table.dict.yaml
 ```
 
-输入 `a` 后，第一页显示 `甲` 和 `乙`。`<PageDown>` 显示补全候选 `丙`，按 `1` 输出 `commit=丙` 并清空预编辑。直接运行 `cargo run -p axrime-cli -- DICTIONARY` 可交互输入，按回车发送一行。`<Up>` 和 `<Down>` 移动高亮，`<Space>` 提交高亮候选，无候选时提交原编码。`<Backspace>` 删除末尾字母，`<Esc>` 清空编码。默认每页 5 项，可设为 1～9 项。
+输入 `a` 后，第一页显示 `甲` 和 `乙`。`<PageDown>` 显示补全候选 `丙`，按 `1` 输出 `commit=丙` 并清空预编辑。直接运行 `cargo run -p axrime-cli -- DICTIONARY` 可交互输入，按回车发送一行。`<Up>` 和 `<Down>` 移动高亮，`<Space>` 提交高亮候选，无候选时提交原编码。`<Enter>` 提交当前预编辑中的已确认文字和剩余原编码。`<Backspace>` 删除末尾字母，`<Esc>` 清空编码。默认每页 5 项，可设为 1～9 项。
 
 词典采用 UTF-8，YAML 头包含 `name` 和 `version`，由独占一行的 `...` 结尾。后续每行按 Tab 分隔，默认列为 `text`、`code`、`weight`，也可通过 `columns` 调整顺序。编码为 `a–z`，缺省权重为零。数字权重按降序排列，同权按词条顺序排列。设置 `sort: original` 可改为按词条顺序排列。两种模式都把精确匹配排在补全之前。导入表、预置词汇和自动编词属于后续兼容范围，遇到这些配置时加载会报错。
 

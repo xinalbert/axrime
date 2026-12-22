@@ -129,6 +129,7 @@ impl Session {
                 self.refresh();
             }
             KeyEvent::Escape if !self.input.is_empty() => self.clear(),
+            KeyEvent::Enter => return self.commit_preedit(),
             KeyEvent::Space | KeyEvent::Char(' ') if !self.input.is_empty() => {
                 return match self.menu.selected().cloned() {
                     Some(candidate) => self.confirm(candidate),

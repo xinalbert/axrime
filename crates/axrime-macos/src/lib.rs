@@ -103,7 +103,8 @@ extern "C" fn axrime_session_key(session: &mut InputSession, scalar: u32) -> boo
     let key = match ch {
         '\x08' | '\x7f' => KeyEvent::Backspace,
         '\x1b' => KeyEvent::Escape,
-        '\r' | '\x03' | ' ' => KeyEvent::Space,
+        '\r' | '\x03' => KeyEvent::Enter,
+        ' ' => KeyEvent::Space,
         '\u{f700}' => KeyEvent::Up,
         '\u{f701}' => KeyEvent::Down,
         '\u{f72c}' => KeyEvent::PageUp,

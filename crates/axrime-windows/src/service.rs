@@ -252,7 +252,8 @@ fn key_event(key: WPARAM) -> Option<KeyEvent> {
         VIRTUAL_KEY(code) if (VK_NUMPAD1.0..=VK_NUMPAD9.0).contains(&code) => {
             KeyEvent::Char(char::from(b'1' + (key.0 - VK_NUMPAD1.0 as usize) as u8))
         }
-        VK_SPACE | VK_RETURN => KeyEvent::Space,
+        VK_SPACE => KeyEvent::Space,
+        VK_RETURN => KeyEvent::Enter,
         VK_ESCAPE => KeyEvent::Escape,
         VK_BACK => KeyEvent::Backspace,
         VK_UP => KeyEvent::Up,
@@ -275,9 +276,11 @@ fn accepts_key(state: &StateRef, key: KeyEvent) -> bool {
     match key {
         KeyEvent::Char('a'..='z') => true,
         KeyEvent::Char('-' | '=') => view.page.is_some_and(|page| page.is_paginated()),
-        KeyEvent::Char('\'') | KeyEvent::Backspace | KeyEvent::Escape | KeyEvent::Space => {
-            !view.preedit.is_empty()
-        }
+        KeyEvent::Char('\'')
+        | KeyEvent::Backspace
+        | KeyEvent::Escape
+        | KeyEvent::Space
+        | KeyEvent::Enter => !view.preedit.is_empty(),
         _ => view.page.is_some(),
     }
 }

@@ -108,7 +108,8 @@ extern "C" fn axrime_linux_key(input: &mut Input, keysym: u32) -> bool {
     let key = match keysym {
         0xff08 => KeyEvent::Backspace,
         0xff1b => KeyEvent::Escape,
-        0xff0d | 0xff8d | 0x20 => KeyEvent::Space,
+        0xff0d | 0xff8d => KeyEvent::Enter,
+        0x20 => KeyEvent::Space,
         0xff52 => KeyEvent::Up,
         0xff54 => KeyEvent::Down,
         0xff55 => KeyEvent::PageUp,

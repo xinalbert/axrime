@@ -87,7 +87,7 @@ fn learning_uses_completed_dictionary_selections_and_preserves_visible_pages() {
     assert_eq!(restarted.process_key(partial_key), KeyOutcome::Handled);
     assert!(restarted.take_selected_candidates().is_empty());
     assert_eq!(
-        restarted.commit_preedit(),
+        restarted.process_key(KeyEvent::Enter),
         KeyOutcome::Commit("你hao".into())
     );
     assert!(restarted.take_selected_candidates().is_empty());
@@ -366,7 +366,7 @@ fn keeps_a_selectable_prefix_when_the_suffix_is_unknown() {
 #[test]
 fn commits_preedit_with_confirmed_segments_without_selecting_a_candidate() {
     let mut session = new_session(PINYIN);
-    assert_eq!(session.commit_preedit(), KeyOutcome::Unhandled);
+    assert_eq!(session.process_key(KeyEvent::Enter), KeyOutcome::Unhandled);
     type_code(&mut session, "ni'haoshijie");
     assert_eq!(
         session.process_key(KeyEvent::Char('2')),
@@ -375,7 +375,7 @@ fn commits_preedit_with_confirmed_segments_without_selecting_a_candidate() {
     assert_eq!(session.view().preedit, "你haoshijie");
     assert!(session.view().page.is_some());
     assert_eq!(
-        session.commit_preedit(),
+        session.process_key(KeyEvent::Enter),
         KeyOutcome::Commit("你haoshijie".into())
     );
     assert_eq!(session.view().preedit, "");
