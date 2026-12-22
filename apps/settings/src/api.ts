@@ -59,6 +59,11 @@ interface PersonalDictionaryUpdate {
   expected: PersonalDictionary;
 }
 
+interface RimePersonalImport {
+  dictionary: PersonalDictionary;
+  skipped_lines: number[];
+}
+
 export interface LearnedEntry extends PersonalEntry {
   count: number;
 }
@@ -163,6 +168,10 @@ export async function savePersonalDictionary(update: PersonalDictionaryUpdate): 
 
 export async function readPersonalBackup(file: File): Promise<PersonalDictionary> {
   return (await request('/api/dictionary/personal/import', 'POST', file)).json();
+}
+
+export async function readRimePersonalExport(file: File): Promise<RimePersonalImport> {
+  return (await request('/api/dictionary/personal/import-rime', 'POST', file)).json();
 }
 
 export async function exportPersonalDictionary(): Promise<Blob> {

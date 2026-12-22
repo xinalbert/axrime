@@ -27,3 +27,9 @@
 源码对照读取参考提交的 `src/rime/gear/punctuator.cc` 和本机 Squirrel 自带的 `punctuation.yaml`。运行对照用 Squirrel 所带 librime 1.16.0 的 C API，直接装载其内置 `luna_pinyin_simp`，以临时用户目录和新会话回放每条输入。设置 `ascii_mode=false`、`ascii_punct=false` 和 `full_shape=false`。AxRime 通过 CLI 用仓库的 `mini_pinyin.dict.yaml` 回放，两个词典各自提供词条。
 
 两边的 `nihao,`、`nihao?`、`"nihao"`、`?`、`!`、`:`、`;`、`^`、`_` 上屏文本一致。对照方案回放 `nihao.` 时保留拼音预编辑，AxRime 上屏「你好。」。AxRime 的翻页键为 `-`、`=` 或 PageUp、PageDown。
+
+## 用户词典文本导出
+
+参考提交的 `src/rime/lever/user_dict_manager.cc` 中，`UserDictManager::Export` 使用 `src/rime/dict/table_db.cc` 的格式化器写出词文、编码、提交次数三列，用 Tab 分隔。格式化器省略已删除词条。AxRime 在输入文件首行校验导出标记，识别注释及元数据行，按词文和规范化后的编码去重。
+
+用 Squirrel 随附的 librime 1.16.0 和最小 `names_smoke` 方案学出「章易诺」，运行 `rime_dict_manager --export names_smoke names.tsv` 得到 `章易诺 / zhang yi nuo / 1`。用该文件验证 AxRime 设置导入词条，词频迁移留待下一阶段。

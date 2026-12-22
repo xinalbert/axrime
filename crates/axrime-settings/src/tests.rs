@@ -425,6 +425,112 @@ async fn personal_dictionary_round_trip_deduplicates_and_detects_stale_deletions
     );
 }
 
+#[tokio::test]
+async fn imports_a_rime_export_into_the_personal_dictionary_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = test_router(dir.path());
+    let source = concat!(
+        "\u{feff}# Rime user dictionary export\r\n",
+        "#@/db_name\tnames_smoke\r\n",
+        "章易诺\tzhang yi nuo\t1\r\n",
+        "章易诺\tzhang  yi nuo \t2\r\n",
+        "词条\tci tiao\t0\r\n",
+        "已删除\tyi shan chu\t-1\r\n",
+        "坏行\t*\t5\r\n",
+    );
+    let endpoint = "/api/dictionary/personal/import-rime";
+    let store = SettingsStore::new(dir.path().join("config.yaml"));
+    let saved = json!({"version": 1, "entries": [{"text": "星河", "code": "xing he"}]});
+    let empty = json!({"version": 1, "entries": []});
+    let reply = app
+        .clone()
+        .oneshot(save_personal(saved.clone(), empty))
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    for _ in 0..2 {
+        let reply = app
+            .clone()
+            .oneshot(dictionary_request(Method::POST, endpoint, source, ORIGIN))
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let preview: Value =
+            serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(
+            preview,
+            json!({
+                "dictionary": {
+                    "version": 1,
+                    "entries": [
+                        {"text": "章易诺", "code": "zhang yi nuo"},
+                        {"text": "词条", "code": "ci tiao"}
+                    ]
+                },
+                "skipped_lines": [6, 7]
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(store.personal_dictionary().unwrap()).unwrap(),
+            saved
+        );
+    }
+
+    let wrong_format = "# Rime user dictionary snapshot\nzhang yi nuo \t章易诺\tc=1\n";
+    let reply = app
+        .clone()
+        .oneshot(dictionary_request(
+            Method::POST,
+            endpoint,
+            wrong_format,
+            ORIGIN,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        serde_json::to_value(store.personal_dictionary().unwrap()).unwrap(),
+        saved
+    );
+
+    let mut merged =
+        serde_json::from_value::<axrime_core::PersonalDictionary>(saved.clone()).unwrap();
+    let preview = app
+        .clone()
+        .oneshot(dictionary_request(Method::POST, endpoint, source, ORIGIN))
+        .await
+        .unwrap();
+    let body: Value =
+        serde_json::from_slice(&to_bytes(preview.into_body(), 4096).await.unwrap()).unwrap();
+    for entry in body["dictionary"]["entries"].as_array().unwrap() {
+        merged
+            .insert(
+                entry["text"].as_str().unwrap(),
+                entry["code"].as_str().unwrap(),
+            )
+            .unwrap();
+    }
+    let reply = app
+        .oneshot(save_personal(serde_json::to_value(&merged).unwrap(), saved))
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    let reopened = SettingsStore::new(store.path().to_path_buf());
+    let dict = axrime_core::PinyinDictionary::bundled().unwrap();
+    let mut session = axrime_core::Engine::new_pinyin(dict, 5)
+        .unwrap()
+        .with_personal_dictionary(reopened.personal_dictionary().unwrap())
+        .unwrap()
+        .new_session();
+    for key in "zhangyinuo".chars() {
+        session.process_key(axrime_core::KeyEvent::Char(key));
+    }
+    assert_eq!(
+        session.process_key(axrime_core::KeyEvent::Space),
+        axrime_core::KeyOutcome::Commit("章易诺".into())
+    );
+}
+
 fn save_personal(dictionary: Value, expected: Value) -> Request {
     Request::builder()
         .method(Method::PUT)

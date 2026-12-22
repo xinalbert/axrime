@@ -22,5 +22,5 @@ pub use engine::{Engine, InvalidPageSize};
 pub use key_event::{KeyEvent, KeyOutcome};
 pub use learning::{LearnedFrequencies, LearningError};
 pub use menu::CandidatePage;
-pub use personal_dictionary::{PersonalDictionary, PersonalDictionaryError};
+pub use personal_dictionary::{PersonalDictionary, PersonalDictionaryError, RimePersonalImport};
 pub use session::{Session, SessionView};

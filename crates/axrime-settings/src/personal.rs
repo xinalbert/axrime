@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axrime_config::Error as ConfigError;
-use axrime_core::PersonalDictionary;
+use axrime_core::{PersonalDictionary, RimePersonalImport};
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::header;
 use axum::response::IntoResponse;
@@ -21,6 +21,10 @@ pub(super) fn routes() -> Router<Arc<Server>> {
         .route(
             "/dictionary/personal/import",
             post(preview_import).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/dictionary/personal/import-rime",
+            post(preview_rime_import).layer(DefaultBodyLimit::disable()),
         )
 }
 
@@ -51,6 +55,12 @@ async fn update(
 
 async fn preview_import(source: String) -> Result<Json<PersonalDictionary>, ApiError> {
     config_io(move || PersonalDictionary::parse(&source).map_err(ConfigError::from))
+        .await
+        .map(Json)
+}
+
+async fn preview_rime_import(source: String) -> Result<Json<RimePersonalImport>, ApiError> {
+    config_io(move || PersonalDictionary::preview_rime_export(&source).map_err(ConfigError::from))
         .await
         .map(Json)
 }

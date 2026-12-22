@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, watchEffect } from 'vue';
 import {
-  describeError, downloadFile, exportPersonalDictionary, getPersonalDictionary, readPersonalBackup,
+  describeError, downloadFile, exportPersonalDictionary, getPersonalDictionary, readPersonalBackup, readRimePersonalExport,
   savePersonalDictionary, type PersonalDictionary, type PersonalEntry,
 } from './api';
 import { translate, type Locale } from './i18n';
@@ -14,9 +14,10 @@ const entries = ref<PersonalEntry[]>([]);
 const text = ref('');
 const code = ref('');
 const fileInput = ref<HTMLInputElement>();
+const rimeInput = ref<HTMLInputElement>();
 const busy = ref(false);
 const conflict = ref(false);
-const feedback = ref<{ message: string; detail?: string }>();
+const feedback = ref<{ message: string; detail?: string; skipped?: { count: number; first: number } }>();
 const pageSize = 50;
 const page = ref(1);
 const pageCount = computed(() => Math.max(1, Math.ceil(entries.value.length / pageSize)));
@@ -82,14 +83,24 @@ function save() {
   });
 }
 
-function chooseBackup(event: Event) {
+function chooseBackup(event: Event, format: 'axrime' | 'rime') {
   const input = event.currentTarget as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
   return run(async () => {
-    merge((await readPersonalBackup(file)).entries);
-    feedback.value = { message: dirty.value ? 'personal-imported' : 'personal-matches' };
+    const previous = entries.value.length;
+    const preview = format === 'rime'
+      ? await readRimePersonalExport(file)
+      : { dictionary: await readPersonalBackup(file), skipped_lines: [] };
+    merge(preview.dictionary.entries);
+    const [first] = preview.skipped_lines;
+    feedback.value = {
+      message: preview.dictionary.entries.length === 0
+        ? 'personal-import-empty'
+        : entries.value.length > previous ? 'personal-imported' : 'personal-matches',
+      skipped: first === undefined ? undefined : { first, count: preview.skipped_lines.length },
+    };
   });
 }
 
@@ -126,13 +137,19 @@ onMounted(load);
       <span role="status">{{ t('personal-page', { page, pages: pageCount, entries: entries.length }) }}</span>
     </div>
     <div class="backup-actions">
-      <input ref="fileInput" type="file" accept=".yaml,.yml,application/yaml" hidden @change="chooseBackup" />
+      <input ref="fileInput" type="file" accept=".yaml,.yml,application/yaml" hidden @change="chooseBackup($event, 'axrime')" />
+      <input ref="rimeInput" type="file" accept=".txt,.tsv,text/plain,text/tab-separated-values" hidden @change="chooseBackup($event, 'rime')" />
       <button type="button" :disabled="busy || !saved || conflict" @click="fileInput?.click()">{{ t('personal-import') }}</button>
+      <button type="button" :disabled="busy || !saved || conflict" @click="rimeInput?.click()">{{ t('personal-import-rime') }}</button>
       <button type="button" :disabled="busy || !saved" @click="download">{{ t('personal-export') }}</button>
       <button v-if="conflict || !dirty" type="button" :disabled="busy" @click="load">{{ t('personal-reload') }}</button>
       <button v-else-if="dirty" type="button" :disabled="busy" @click="discard">{{ t('personal-discard') }}</button>
       <button type="button" :disabled="busy || !dirty || conflict" @click="save">{{ t('personal-save') }}</button>
     </div>
-    <p v-if="feedback" role="status">{{ t(feedback.message) }} <span v-if="feedback.detail">{{ feedback.detail }}</span></p>
+    <p v-if="feedback" role="status">
+      {{ t(feedback.message) }}
+      <span v-if="feedback.skipped">{{ t('personal-import-skipped', feedback.skipped) }}</span>
+      <span v-if="feedback.detail">{{ feedback.detail }}</span>
+    </p>
   </section>
 </template>

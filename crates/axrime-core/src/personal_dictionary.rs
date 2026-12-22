@@ -34,6 +34,12 @@ pub struct PersonalDictionary {
     entries: BTreeSet<PersonalEntry>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct RimePersonalImport {
+    pub dictionary: PersonalDictionary,
+    pub skipped_lines: Vec<usize>,
+}
+
 impl Default for PersonalDictionary {
     fn default() -> Self {
         Self {
@@ -48,6 +54,45 @@ impl PersonalDictionary {
         serde_yaml_ng::from_str::<Self>(source)
             .map_err(PersonalDictionaryError::Yaml)?
             .validate()
+    }
+
+    /// Preview the TSV produced by `rime_dict_manager --export` for a Pinyin dictionary.
+    pub fn preview_rime_export(
+        source: &str,
+    ) -> Result<RimePersonalImport, PersonalDictionaryError> {
+        let mut lines = source.trim_start_matches('\u{feff}').lines().enumerate();
+        if !lines
+            .find(|(_, line)| !line.trim().is_empty())
+            .is_some_and(|(_, line)| line.trim() == "# Rime user dictionary export")
+        {
+            return Err(PersonalDictionaryError::RimeExportHeader);
+        }
+
+        let mut dictionary = Self::default();
+        let mut skipped_lines = Vec::new();
+        for (index, line) in lines {
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut columns = line.split('\t');
+            let (Some(text), Some(code), Some(count), None) = (
+                columns.next(),
+                columns.next(),
+                columns.next(),
+                columns.next(),
+            ) else {
+                skipped_lines.push(index + 1);
+                continue;
+            };
+            let code = code.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+            if count.parse::<u32>().is_err() || dictionary.insert(text, &code).is_err() {
+                skipped_lines.push(index + 1);
+            }
+        }
+        Ok(RimePersonalImport {
+            dictionary,
+            skipped_lines,
+        })
     }
 
     pub fn to_yaml(&self) -> Result<String, PersonalDictionaryError> {
@@ -91,6 +136,7 @@ pub enum PersonalDictionaryError {
     InvalidText(usize),
     InvalidCode(usize),
     Version(u32),
+    RimeExportHeader,
 }
 
 impl fmt::Display for PersonalDictionaryError {
@@ -108,6 +154,7 @@ impl fmt::Display for PersonalDictionaryError {
                 formatter,
                 "unsupported personal dictionary format version {version}"
             ),
+            Self::RimeExportHeader => write!(formatter, "expected a Rime user dictionary export"),
         }
     }
 }
