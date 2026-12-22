@@ -1,6 +1,6 @@
 # macOS 输入源与原生回放
 
-在 macOS 15.7.7 的本地回放中，`IMKInputController` 的初始化器拒绝直接传入测试用的文本客户端，报 `unexpected client proxy of class TestClient`。让真实的控制器代理 InputMethodKit，把本地会话和候选窗口逻辑放进 `AxrimeClientSession`，即可通过模拟客户端验证同一条按键路径和真实 Metal 面板。复跑用 `sh scripts/check-macos.sh`。
+在 macOS 15.7.7 的本地回放中，`IMKInputController` 的初始化器拒绝直接传入测试用的文本客户端，报 `unexpected client proxy of class TestClient`。让真实的控制器代理 InputMethodKit，把本地会话和候选窗口逻辑放进 `AxrimeClientSession`，即可通过模拟客户端验证同一条按键路径和真实 AppKit 候选窗。复跑用 `sh scripts/check-macos.sh`。
 
 在 macOS 15.7.7 上，用同一个 AxRime 二进制和单一拼音模式做对照。应用标识以 `.inputmethod` 结尾时，`TISRegisterInputSource` 返回成功但枚举为空。在 `.inputmethod` 后加上应用名，使用 `im.axrime.inputmethod.AxRime` 后，系统枚举到应用和简体中文拼音模式。修改应用标识时，一起更新模式 ID 和 `InfoPlist.strings` 的菜单名称键。
 
@@ -10,4 +10,8 @@
 
 用 `ditto` 将已签名的应用复制到已有的 `target/AxRime.app` 时，旧版资源会留在目标目录，导致最终成品的签名校验失败。构建脚本在签名后整体替换应用包，`scripts/check-macos.sh` 校验最终成品。向已有包里加入额外资源后重建，可以验证该资源被清除且签名恢复有效。
 
-macOS 候选窗曾在透明的 `NSPanel` 中显示不透明的矩形底色。只给 `CAMetalLayer` 设置圆角时，窗口截图中四角的 alpha 仍为 255。让 egui 绘制圆角填充，Metal 以透明色清屏，并用 `PostMultiplied` 配置启用合成后，无阴影窗口截图中四角的 alpha 为 0，窗内底色仍为 255。原生冒烟测试检查 `NSPanel` 和 Metal 层均允许透明。
+macOS 候选窗曾在透明的 `NSPanel` 中显示不透明的矩形底色。候选内容需要绘制到透明缓冲区，四角由 egui 留空，并由 AppKit 合成。原生冒烟测试检查候选图像的四角像素 alpha 为 0、内部像素 alpha 为 255。
+
+候选窗原先在按键回调中初始化渲染器，并在连续输入时同步等待 Metal 缓冲区。后台绘制只接收不可变的候选页快照，主线程只展示仍属于当前输入会话的最新画面。旧画面撤下后才接受新画面的点击区域。原生冒烟测试覆盖快速翻页、等待绘制期间的点击与失焦，以及切换客户端之后的上屏。
+
+Apple M4、macOS 15.7.7、Rust 1.99.0 release，使用内置小词典与模拟客户端，以每页两项回放 `nihao → = → - → Space`。按 65 ms 间隔从新进程交替运行三组，每组八轮，首次候选按键回调耗时中位数从 32.8 ms 降至 0.30 ms，后续有候选的按键 P95 三次中位数从 1.26 ms 降至 0.18 ms。后台绘制和 AppKit 发布单独计时，首次画面在 10–53 ms 内交给窗口。无间隔回放 20 轮时，同样口径的回调 P95 从 9.94 ms 降至 0.08 ms。计时截止于回调返回或 AppKit 发布，不含显示器扫描输出。

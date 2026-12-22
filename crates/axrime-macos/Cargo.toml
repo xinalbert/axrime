@@ -11,8 +11,5 @@ crate-type = ["staticlib"]
 [target.'cfg(target_os = "macos")'.dependencies]
 axrime-config = { path = "../axrime-config" }
 axrime-core = { path = "../axrime-core" }
-axrime-egui = { path = "../axrime-egui" }
+axrime-egui = { path = "../axrime-egui", features = ["software"] }
 egui = "0.33.3"
-egui-wgpu = { version = "0.33.3", default-features = false }
-pollster = "0.4"
-wgpu = { version = "27.0.1", default-features = false, features = ["metal", "std", "wgsl"] }

@@ -38,6 +38,27 @@ impl SoftwarePanel {
         appearance: Appearance,
         system_dark: bool,
     ) {
+        self.draw_page(page, scale, appearance, system_dark, false);
+    }
+
+    pub fn draw_with_transparent_corners(
+        &mut self,
+        page: CandidatePage<'_>,
+        scale: f32,
+        appearance: Appearance,
+        system_dark: bool,
+    ) {
+        self.draw_page(page, scale, appearance, system_dark, true);
+    }
+
+    fn draw_page(
+        &mut self,
+        page: CandidatePage<'_>,
+        scale: f32,
+        appearance: Appearance,
+        system_dark: bool,
+        transparent_corners: bool,
+    ) {
         self.scale = scale.clamp(1.0, 4.0);
         let points = crate::size(page, appearance.layout);
         let pixels = (points * self.scale).ceil();
@@ -61,8 +82,14 @@ impl SoftwarePanel {
                 egui::Visuals::light()
             });
         let output = self.context.run(input, |context| {
-            self.regions =
-                crate::candidates(context, page, &self.locale, appearance, system_dark, false);
+            self.regions = crate::candidates(
+                context,
+                page,
+                &self.locale,
+                appearance,
+                system_dark,
+                transparent_corners,
+            );
         });
         let primitives = self
             .context
@@ -81,6 +108,11 @@ impl SoftwarePanel {
 
     pub fn click(&self, x: f32, y: f32) -> Option<PanelAction> {
         crate::action_at(&self.regions, Pos2::new(x, y) / self.scale)
+    }
+
+    /// Hit regions in logical points, paired with the last rendered frame.
+    pub fn hit_regions(&self) -> &[(Rect, PanelAction)] {
+        &self.regions
     }
 }
 
@@ -110,7 +142,7 @@ mod tests {
         let ([width, height], bytes) = panel.frame();
         assert_eq!(width, 2 * crate::WIDTH as u32);
         assert_eq!(bytes.len(), (width * height * 4) as usize);
-        assert!(bytes.chunks_exact(4).any(|pixel| pixel[3] == 255));
+        assert!(bytes.as_chunks::<4>().0.iter().any(|pixel| pixel[3] == 255));
         let second_row = panel.click(80.0, 100.0).and_then(PanelAction::key).unwrap();
         assert_eq!(
             session.process_key(second_row),
@@ -182,16 +214,8 @@ mod tests {
 
         let ([width, height], bytes) = panel.frame();
         assert_eq!([width, height], [304, 126]);
-        assert!(
-            bytes
-                .chunks_exact(4)
-                .any(|pixel| pixel == [0x33, 0x22, 0x11, 255])
-        );
-        assert!(
-            bytes
-                .chunks_exact(4)
-                .any(|pixel| pixel == [0xba, 0xdc, 0xfe, 255])
-        );
+        assert!(bytes.as_chunks::<4>().0.contains(&[0x33, 0x22, 0x11, 255]));
+        assert!(bytes.as_chunks::<4>().0.contains(&[0xba, 0xdc, 0xfe, 255]));
         assert_eq!(panel.click(26.0, 40.0), Some(PanelAction::Select(0)));
         let second = panel.click(126.0, 40.0).and_then(PanelAction::key).unwrap();
         assert_eq!(session.process_key(second), KeyOutcome::Commit("乙".into()));

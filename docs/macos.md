@@ -1,6 +1,6 @@
 # macOS 前端
 
-`axrime-egui` 渲染候选页，并通过 Fluent 选择简体中文或英文分页文案。它按系统首选语言顺序选择第一种受支持的语言，没有匹配时使用英文。macOS 用 InputMethodKit 收发输入事件和标记文本，在不获取键盘焦点的 AppKit 面板中用 Metal 渲染 egui。
+`axrime-egui` 渲染候选页，并通过 Fluent 选择简体中文或英文分页文案。它按系统首选语言顺序选择第一种受支持的语言，没有匹配时使用英文。macOS 用 InputMethodKit 收发输入事件和标记文本。后台串行绘制候选页，AppKit 在主线程将最新画面显示在不获取键盘焦点的面板中。
 
 ## 构建与原生冒烟测试
 

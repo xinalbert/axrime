@@ -1,5 +1,6 @@
 #import <Carbon/Carbon.h>
-#import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/CALayer.h>
+#import <QuartzCore/CATransaction.h>
 
 #include "bridge.h"
 #import "controller.h"
@@ -43,17 +44,9 @@ static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
 
 @interface AxrimeCandidatePanel : NSPanel
 @property(nonatomic, readonly) AxrimePanelView *candidateView;
-@property(nonatomic, readonly) AxrimePanel *renderer;
-- (BOOL)showFor:(AxrimeClientSession *)owner
-        session:(const AxrimeSession *)session
-         anchor:(NSRect)anchor;
-- (void)hideFor:(AxrimeClientSession *)owner;
 @end
 
-@implementation AxrimeCandidatePanel {
-    CAMetalLayer *_metalLayer;
-    BOOL _rendererAttempted;
-}
+@implementation AxrimeCandidatePanel
 
 - (instancetype)init {
     self = [super initWithContentRect:NSMakeRect(0, 0, 1, 1)
@@ -69,9 +62,8 @@ static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
         self.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
                                   NSWindowCollectionBehaviorFullScreenAuxiliary;
         _candidateView = [[AxrimePanelView alloc] initWithFrame:self.contentView.bounds];
-        _metalLayer = [CAMetalLayer layer];
-        _candidateView.layer = _metalLayer;
         _candidateView.wantsLayer = YES;
+        _candidateView.layer.opaque = NO;
         self.contentView = _candidateView;
     }
     return self;
@@ -79,49 +71,211 @@ static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
 
 - (BOOL)canBecomeKeyWindow { return NO; }
 - (BOOL)canBecomeMainWindow { return NO; }
+@end
 
-- (BOOL)showFor:(AxrimeClientSession *)owner
-        session:(const AxrimeSession *)session
-         anchor:(NSRect)anchor {
-    const AxrimePanelSize size = axrime_session_panel_size(session);
-    const CGFloat height = size.height;
-    if (height == 0 || anchor.size.height <= 0) {
-        [self hideFor:owner];
-        return NO;
+@interface AxrimeCandidateFrame : NSObject
+@property(nonatomic, readonly) AxrimePanelPage *page;
+@property(nonatomic, readonly) CGFloat scale;
+@property(nonatomic, readonly) BOOL dark;
+@property(nonatomic, readonly) CGImageRef image;
+@property(nonatomic, readonly) AxrimePanelHits *hits;
+- (instancetype)initWithPage:(AxrimePanelPage *)page scale:(CGFloat)scale dark:(BOOL)dark;
+- (void)renderWith:(AxrimePanel *)renderer;
+@end
+
+@implementation AxrimeCandidateFrame
+
+- (instancetype)initWithPage:(AxrimePanelPage *)page scale:(CGFloat)scale dark:(BOOL)dark {
+    if ((self = [super init])) {
+        _page = page;
+        _scale = scale;
+        _dark = dark;
     }
-    NSScreen *screen = screenForPoint(anchor.origin);
+    return self;
+}
+
+- (void)renderWith:(AxrimePanel *)renderer {
+    const AxrimePanelPixels pixels = axrime_panel_draw(renderer, _page, (float)_scale, _dark);
+    _hits = pixels.hits;
+    const size_t stride = (size_t)pixels.width * 4;
+    NSData *data = [NSData dataWithBytes:pixels.bytes length:stride * pixels.height];
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    if (!provider) {
+        return;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    const CGBitmapInfo format = kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst;
+    _image = CGImageCreate(pixels.width, pixels.height, 8, 32, stride, colorSpace, format,
+        provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colorSpace);
+    CGDataProviderRelease(provider);
+}
+
+- (void)dealloc {
+    if (_image) {
+        CGImageRelease(_image);
+    }
+    if (_hits) {
+        axrime_panel_hits_free(_hits);
+    }
+    axrime_panel_page_free(_page);
+}
+@end
+
+@interface AxrimeCandidatePresenter : NSObject
+- (void)showFor:(AxrimeClientSession *)owner session:(const AxrimeSession *)session anchor:(NSRect)anchor;
+- (void)hideFor:(AxrimeClientSession *)owner;
+- (BOOL)clickFor:(AxrimeClientSession *)owner session:(AxrimeSession *)session point:(NSPoint)point;
+@end
+
+@implementation AxrimeCandidatePresenter {
+    AxrimeCandidatePanel *_panel;
+    dispatch_queue_t _renderQueue;
+    AxrimePanel *_renderer;  // Accessed only on the render queue until deallocation.
+    __weak AxrimeClientSession *_owner;
+    AxrimeCandidateFrame *_requested;
+    AxrimeCandidateFrame *_displayed;
+    NSRect _position;
+    BOOL _rendering;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _renderQueue = dispatch_queue_create("org.axrime.candidates", DISPATCH_QUEUE_SERIAL);
+        dispatch_async(_renderQueue, ^{
+            @autoreleasepool {
+                NSString *languages = [NSLocale.preferredLanguages componentsJoinedByString:@"\n"];
+                NSData *data = [languages dataUsingEncoding:NSUTF8StringEncoding];
+                const uint8_t *bytes = data.length ? data.bytes : (const uint8_t *)"";
+                self->_renderer = axrime_panel_new((AxrimeText){bytes, data.length});
+            }
+        });
+    }
+    return self;
+}
+
+- (void)showFor:(AxrimeClientSession *)owner session:(const AxrimeSession *)session anchor:(NSRect)anchor {
+    NSScreen *screen = NSHeight(anchor) > 0 ? screenForPoint(anchor.origin) : nil;
     if (!screen) {
         [self hideFor:owner];
-        return NO;
+        return;
     }
 
-    [self setFrame:frameNextToCaret(NSMakeSize(size.width, height), anchor, screen.visibleFrame) display:NO];
-    _metalLayer.contentsScale = screen.backingScaleFactor;
-
-    if (!_rendererAttempted) {
-        _rendererAttempted = YES;
-        NSString *languages = [NSLocale.preferredLanguages componentsJoinedByString:@"\n"];
-        NSData *data = [languages dataUsingEncoding:NSUTF8StringEncoding];
-        const uint8_t *bytes = data.length ? data.bytes : (const uint8_t *)"";
-        _renderer = axrime_panel_new((__bridge void *)_metalLayer, (AxrimeText){bytes, data.length});
-    }
-    NSString *appearance = [self.effectiveAppearance bestMatchFromAppearancesWithNames:
+    const CGFloat scale = screen.backingScaleFactor;
+    NSString *appearance = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:
         @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
-    BOOL dark = [appearance isEqualToString:NSAppearanceNameDarkAqua];
-    if (!_renderer || !axrime_panel_draw(_renderer, session, (float)_metalLayer.contentsScale, dark)) {
-        _candidateView.owner = nil;
-        [self orderOut:nil];
-        return NO;
+    const BOOL dark = [appearance isEqualToString:NSAppearanceNameDarkAqua];
+    AxrimeCandidateFrame *request = _requested;
+    if (_owner != owner || !request || request.scale != scale || request.dark != dark ||
+        !axrime_panel_page_matches(request.page, session)) {
+        AxrimePanelPage *page = axrime_panel_page_new(session);
+        if (!page) {
+            [self hideFor:owner];
+            return;
+        }
+        request = [[AxrimeCandidateFrame alloc] initWithPage:page scale:scale dark:dark];
+        _requested = request;
+        _owner = owner;
+        // Candidate slots and click regions must always describe the same page.
+        if (_displayed) {
+            [self clearFrame];
+        }
     }
-    _candidateView.owner = owner;
-    [self orderFrontRegardless];
-    return YES;
+    const AxrimePanelSize size = axrime_panel_page_size(request.page);
+    const NSRect position = frameNextToCaret(NSMakeSize(size.width, size.height), anchor, screen.visibleFrame);
+    const BOOL moved = !NSEqualRects(_position, position);
+    _position = position;
+    if (_displayed == request) {
+        if (moved) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self->_displayed == request) {
+                    [self present:request];
+                }
+            });
+        }
+        return;
+    }
+    [self renderLatest];
+}
+
+- (void)renderLatest {
+    AxrimeCandidateFrame *request = _requested;
+    if (_rendering || !request || request == _displayed) {
+        return;
+    }
+    _rendering = YES;
+    dispatch_async(_renderQueue, ^{
+        @autoreleasepool {
+            [request renderWith:self->_renderer];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_rendering = NO;
+            if (self->_requested == request) {
+                if (request.image && self->_owner) {
+                    [self present:request];
+                } else {
+                    [self hideFor:self->_owner];
+                }
+            }
+            [self renderLatest];
+        });
+    });
+}
+
+- (void)present:(AxrimeCandidateFrame *)request {
+    AxrimeClientSession *owner = _owner;
+    if (!owner) {
+        [self hideFor:nil];
+        return;
+    }
+    if (!_panel) {
+        _panel = [AxrimeCandidatePanel new];
+    }
+    if (!NSEqualRects(_panel.frame, _position)) {
+        [_panel setFrame:_position display:NO];
+    }
+    if (_displayed != request) {
+        CALayer *layer = _panel.candidateView.layer;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        layer.contentsScale = request.scale;
+        layer.contents = (__bridge id)request.image;
+        [CATransaction commit];
+        _panel.candidateView.owner = owner;
+        _panel.ignoresMouseEvents = NO;
+        _displayed = request;
+        [_panel invalidateShadow];
+    }
+    if (!_panel.isVisible) {
+        [_panel orderFrontRegardless];
+    }
+}
+
+- (BOOL)clickFor:(AxrimeClientSession *)owner session:(AxrimeSession *)session point:(NSPoint)point {
+    return _owner == owner && _displayed && _displayed == _requested &&
+        axrime_panel_click(_displayed.hits, session, (float)point.x, (float)point.y);
+}
+
+- (void)clearFrame {
+    _displayed = nil;
+    _panel.candidateView.owner = nil;
+    _panel.ignoresMouseEvents = YES;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _panel.candidateView.layer.contents = nil;
+    [CATransaction commit];
 }
 
 - (void)hideFor:(AxrimeClientSession *)owner {
-    if (_candidateView.owner == owner) {
-        _candidateView.owner = nil;
-        [self orderOut:nil];
+    if (_owner == owner) {
+        _owner = nil;
+        _requested = nil;
+        if (_displayed) {
+            [self clearFrame];
+        }
+        if (_panel.isVisible) {
+            [_panel orderOut:nil];
+        }
     }
 }
 
@@ -207,7 +361,7 @@ static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
 }
 @end
 
-static AxrimeCandidatePanel *candidatePanel;
+static AxrimeCandidatePresenter *candidatePanel;
 static AxrimeModePanel *modePanel;
 // The input mode follows the active input source, while composition belongs to each client.
 static BOOL englishMode;
@@ -225,6 +379,9 @@ static BOOL englishMode;
     if (self) {
         _session = axrime_session_new();
         _pendingShiftKey = NSNotFound;
+        if (!candidatePanel) {
+            candidatePanel = [AxrimeCandidatePresenter new];
+        }
     }
     return self;
 }
@@ -322,8 +479,10 @@ static BOOL englishMode;
 
 - (void)selectAtPoint:(NSPoint)point {
     _pendingShiftKey = NSNotFound;
-    if (_client && _session && candidatePanel.candidateView.owner == self &&
-        axrime_panel_click(candidatePanel.renderer, _session, (float)point.x, (float)point.y)) {
+    if (!_client || !_session) {
+        return;
+    }
+    if ([candidatePanel clickFor:self session:_session point:point]) {
         [self updateClient];
     }
 }
@@ -349,9 +508,6 @@ static BOOL englishMode;
     [modePanel hideFor:self];
     NSRect anchor = NSZeroRect;
     [client attributesForCharacterIndex:0 lineHeightRectangle:&anchor];
-    if (!candidatePanel) {
-        candidatePanel = [[AxrimeCandidatePanel alloc] init];
-    }
     [candidatePanel showFor:self session:_session anchor:anchor];
 }
 @end

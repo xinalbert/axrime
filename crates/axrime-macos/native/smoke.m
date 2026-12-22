@@ -66,6 +66,29 @@ static NSWindow *visibleCandidatePanel(void) {
     return nil;
 }
 
+static NSWindow *waitForCandidateFrame(void) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2];
+    while ([deadline timeIntervalSinceNow] > 0) {
+        NSWindow *panel = visibleCandidatePanel();
+        if (panel.contentView.layer.contents) {
+            return panel;
+        }
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+    }
+    return nil;
+}
+
+static void checkCandidateAlpha(NSWindow *panel) {
+    CGImageRef image = (__bridge CGImageRef)panel.contentView.layer.contents;
+    CFDataRef data = CGDataProviderCopyData(CGImageGetDataProvider(image));
+    const UInt8 *pixels = CFDataGetBytePtr(data);
+    const size_t center = (CGImageGetHeight(image) / 2) * CGImageGetBytesPerRow(image) +
+                          (CGImageGetWidth(image) / 2) * 4;
+    NSCAssert(pixels[3] == 0 && pixels[center + 3] == 255,
+              @"the candidate image has transparent corners and an opaque interior");
+    CFRelease(data);
+}
+
 static NSPanel *visibleModePanel(void) {
     for (NSWindow *window in NSApp.windows) {
         if ([NSStringFromClass(window.class) isEqualToString:@"AxrimeModePanel"] && window.isVisible) {
@@ -104,10 +127,12 @@ int main(int argc, const char *argv[]) {
                   @"pass punctuation through outside composition");
         type(one, @"nihao");
         NSCAssert([first.marked isEqualToString:@"nihao"], @"show pinyin as marked text");
-        NSWindow *verticalPanel = visibleCandidatePanel();
-        NSCAssert(verticalPanel, @"draw and show the egui panel over Metal");
+        NSCAssert(!visibleCandidatePanel(), @"typing returns before the first frame is presented");
+        NSWindow *verticalPanel = waitForCandidateFrame();
+        NSCAssert(verticalPanel, @"publish the rendered candidate frame");
         NSCAssert(!verticalPanel.isOpaque && !verticalPanel.contentView.layer.isOpaque,
-                  @"the window and Metal layer must preserve the rounded corners' alpha");
+                  @"the window and image layer must preserve the rounded corners' alpha");
+        checkCandidateAlpha(verticalPanel);
         const CGFloat verticalHeight = NSHeight(verticalPanel.frame);
         if (argc == 3) {
             NSString *horizontal = @"version: 1\ninput: {candidate_count: 2}\n"
@@ -117,8 +142,13 @@ int main(int argc, const char *argv[]) {
         }
         NSCAssert(!key(one, @"a", NSEventModifierFlagCommand), @"pass through Command-A");
         NSCAssert(!key(one, @"=", NSEventModifierFlagCommand), @"pass through Command-Equals");
-        NSCAssert(key(one, @"=", 0) && key(one, @"-", 0), @"page down and back with = and -");
-        NSCAssert(NSHeight(visibleCandidatePanel().frame) == verticalHeight,
+        NSCAssert(key(one, @"=", 0), @"page down with =");
+        [one selectAtPoint:NSMakePoint(20, 20)];
+        NSCAssert(first.committed.length == 0 && [first.marked isEqualToString:@"nihao"],
+                  @"a click cannot select from the previous frame while the new page is pending");
+        NSCAssert(key(one, @"-", 0), @"page up with - before the pending frame is presented");
+        NSWindow *returned = waitForCandidateFrame();
+        NSCAssert(returned && NSHeight(returned.frame) == verticalHeight,
                   @"paging keeps the appearance in use when composition began");
         NSCAssert([first.marked isEqualToString:@"nihao"], @"paging preserves marked text");
         NSCAssert(key(one, @" ", 0), @"commit the selected candidate");
@@ -132,7 +162,7 @@ int main(int argc, const char *argv[]) {
         [two activate:(id<IMKTextInput>)second];
         type(two, @"hao");
         NSCAssert([second.marked isEqualToString:@"hao"], @"use a separate input session");
-        NSWindow *panel = visibleCandidatePanel();
+        NSWindow *panel = waitForCandidateFrame();
         NSCAssert(panel, @"show candidates for the second client");
         if (argc == 3) {
             NSCAssert(NSHeight(panel.frame) < verticalHeight, @"read horizontal layout for new composition");
@@ -145,6 +175,8 @@ int main(int argc, const char *argv[]) {
         NSCAssert([second.committed isEqualToString:@"好"] && !visibleCandidatePanel(),
                   @"commit the egui candidate at its clicked location");
         [two deactivate];
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        NSCAssert(!visibleCandidatePanel(), @"queued frames cannot reopen the panel after commit or deactivation");
 
         [one activate:(id<IMKTextInput>)first];
         type(one, @"nihao");
@@ -202,6 +234,6 @@ int main(int argc, const char *argv[]) {
         NSCAssert(second.marked.length == 0 && !visibleCandidatePanel(), @"clicking outside marked text cancels it");
         checkChineseMode(two, second);
         [two deactivate];
-        puts("macOS session, egui Metal panel, shortcuts, focus, click and Shift indicators passed");
+        puts("macOS session, candidate panel, shortcuts, focus, click and Shift indicators passed");
     }
 }

@@ -10,7 +10,7 @@ export MACOSX_DEPLOYMENT_TARGET=13.0
 xcrun clang -fobjc-arc -Wall -Wextra -Werror \
     "$native/smoke.m" "$native/controller.m" target/release/libaxrime_macos.a \
     -framework AppKit -framework Carbon -framework CoreGraphics -framework InputMethodKit \
-    -framework Metal -framework QuartzCore -framework Security -liconv \
+    -framework QuartzCore -framework Security -liconv \
     -o target/axrime-macos-smoke
 test_config=$(mktemp -d "${TMPDIR:-/tmp}/axrime-smoke.XXXXXX")
 trap 'rm -rf "$test_config"' EXIT

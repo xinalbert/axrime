@@ -4,6 +4,8 @@
 
 typedef struct AxrimeSession AxrimeSession;
 typedef struct AxrimePanel AxrimePanel;
+typedef struct AxrimePanelPage AxrimePanelPage;
+typedef struct AxrimePanelHits AxrimePanelHits;
 
 typedef struct {
     const uint8_t *bytes;
@@ -15,7 +17,14 @@ typedef struct {
     float height;
 } AxrimePanelSize;
 
-// Handles are used exclusively on the AppKit main thread. Strings returned by
+typedef struct {
+    const uint8_t *bytes;
+    uint32_t width;
+    uint32_t height;
+    AxrimePanelHits *hits;
+} AxrimePanelPixels;
+
+// Sessions are used exclusively on the AppKit main thread. Strings returned by
 // the session stay valid until the next mutation or until the session is freed.
 AxrimeSession *axrime_session_new(void);
 void axrime_session_free(AxrimeSession *session);
@@ -24,10 +33,17 @@ bool axrime_session_commit_preedit(AxrimeSession *session);
 AxrimeText axrime_session_preedit(const AxrimeSession *session);
 AxrimeText axrime_session_commit(const AxrimeSession *session);
 bool axrime_session_has_candidates(const AxrimeSession *session);
-AxrimePanelSize axrime_session_panel_size(const AxrimeSession *session);
 
-// The CAMetalLayer must outlive the returned handle.
-AxrimePanel *axrime_panel_new(void *layer, AxrimeText languages);
+// The page snapshot is immutable and may be shared with the render queue.
+AxrimePanelPage *axrime_panel_page_new(const AxrimeSession *session);
+bool axrime_panel_page_matches(const AxrimePanelPage *page, const AxrimeSession *session);
+AxrimePanelSize axrime_panel_page_size(const AxrimePanelPage *page);
+void axrime_panel_page_free(AxrimePanelPage *page);
+
+// Use the renderer on one serial queue. Pixels stay valid until the next draw
+// or until the renderer is freed. The caller owns the returned hit regions.
+AxrimePanel *axrime_panel_new(AxrimeText languages);
 void axrime_panel_free(AxrimePanel *panel);
-bool axrime_panel_draw(AxrimePanel *panel, const AxrimeSession *session, float scale, bool dark);
-bool axrime_panel_click(const AxrimePanel *panel, AxrimeSession *session, float x, float y);
+AxrimePanelPixels axrime_panel_draw(AxrimePanel *panel, const AxrimePanelPage *page, float scale, bool dark);
+void axrime_panel_hits_free(AxrimePanelHits *hits);
+bool axrime_panel_click(const AxrimePanelHits *hits, AxrimeSession *session, float x, float y);
