@@ -3,6 +3,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::rime_user_dictionary::export_rows;
+
 const VERSION: u32 = 1;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -60,33 +62,14 @@ impl PersonalDictionary {
     pub fn preview_rime_export(
         source: &str,
     ) -> Result<RimePersonalImport, PersonalDictionaryError> {
-        let mut lines = source.trim_start_matches('\u{feff}').lines().enumerate();
-        if !lines
-            .find(|(_, line)| !line.trim().is_empty())
-            .is_some_and(|(_, line)| line.trim() == "# Rime user dictionary export")
-        {
-            return Err(PersonalDictionaryError::RimeExportHeader);
-        }
-
+        let rows = export_rows(source).ok_or(PersonalDictionaryError::RimeExportHeader)?;
         let mut dictionary = Self::default();
         let mut skipped_lines = Vec::new();
-        for (index, line) in lines {
-            if line.trim().is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let mut columns = line.split('\t');
-            let (Some(text), Some(code), Some(count), None) = (
-                columns.next(),
-                columns.next(),
-                columns.next(),
-                columns.next(),
-            ) else {
-                skipped_lines.push(index + 1);
-                continue;
-            };
-            let code = code.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
-            if count.parse::<u32>().is_err() || dictionary.insert(text, &code).is_err() {
-                skipped_lines.push(index + 1);
+        for row in rows {
+            match row {
+                Ok(entry) if dictionary.insert(entry.text, &entry.code).is_ok() => {}
+                Ok(entry) => skipped_lines.push(entry.line),
+                Err(line) => skipped_lines.push(line),
             }
         }
         Ok(RimePersonalImport {

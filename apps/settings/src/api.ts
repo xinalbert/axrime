@@ -78,12 +78,22 @@ interface LearningUpdate {
   expected: LearnedFrequencies;
 }
 
+interface RimeLearningImportRequest {
+  frequencies: LearnedFrequencies;
+  source: string;
+}
+
+interface RimeLearningImport {
+  frequencies: LearnedFrequencies;
+  skipped_lines: number[];
+}
+
 const token = new URLSearchParams(window.location.hash.slice(1)).get('token');
 
 async function request(
   path: string,
   method: 'GET' | 'PUT' | 'POST' = 'GET',
-  body?: ConfigUpdate | PersonalDictionaryUpdate | LearningUpdate | File,
+  body?: ConfigUpdate | PersonalDictionaryUpdate | LearningUpdate | RimeLearningImportRequest | File,
 ): Promise<Response> {
   const headers = new Headers();
   if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -188,6 +198,11 @@ export async function saveLearning(update: LearningUpdate): Promise<LearnedFrequ
 
 export async function readLearningBackup(file: File): Promise<LearnedFrequencies> {
   return (await request('/api/dictionary/learning/import', 'POST', file)).json();
+}
+
+export async function readRimeLearningExport(file: File, frequencies: LearnedFrequencies): Promise<RimeLearningImport> {
+  const source = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+  return (await request('/api/dictionary/learning/import-rime', 'POST', { frequencies, source })).json();
 }
 
 export async function exportLearning(): Promise<Blob> {

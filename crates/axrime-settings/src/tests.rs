@@ -607,6 +607,156 @@ async fn large_personal_backups_can_be_imported_edited_and_exported() {
     assert_eq!(serde_json::to_value(restored).unwrap(), edited);
 }
 
+fn save_learning(frequencies: &Value, expected: &Value) -> Request {
+    Request::builder()
+        .method(Method::PUT)
+        .uri("/api/dictionary/learning")
+        .header(header::HOST, HOST)
+        .header(header::ORIGIN, ORIGIN)
+        .header(header::AUTHORIZATION, AUTHORIZATION)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "frequencies": frequencies, "expected": expected }).to_string(),
+        ))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn rime_learning_preview_merges_exact_keys_and_updates_candidate_order_on_save() {
+    use std::sync::Arc;
+
+    use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = test_router(dir.path());
+    let store = SettingsStore::new(dir.path().join("config.yaml"));
+    let dictionary = PinyinDictionary::parse(concat!(
+        "name: migration\nversion: 1\n...\n",
+        "实际\tshi ji\t100\n试剂\tshi ji\t60\n世纪\tshi ji\t40\n",
+    ))
+    .unwrap();
+    let engine = Engine::new_pinyin(dictionary, 2).unwrap();
+    let replay = |first: &str, second: &str, third: &str| {
+        let mut session = engine.new_session();
+        session.set_learning(Some(Arc::new(store.learned_frequencies().unwrap())));
+        for ch in "shiji".chars() {
+            assert_eq!(session.process_key(KeyEvent::Char(ch)), KeyOutcome::Handled);
+        }
+        assert_eq!(session.view().preedit, "shiji");
+        let page = session.view().page.unwrap();
+        assert_eq!(page.candidates[0].text.as_ref(), first);
+        assert_eq!(page.candidates[1].text.as_ref(), second);
+        assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+        assert_eq!(
+            session.view().page.unwrap().candidates[0].text.as_ref(),
+            third
+        );
+        assert_eq!(session.process_key(KeyEvent::PageUp), KeyOutcome::Handled);
+        assert_eq!(
+            session.process_key(KeyEvent::Char('1')),
+            KeyOutcome::Commit(first.into())
+        );
+        assert!(session.view().preedit.is_empty());
+    };
+
+    let base = json!({ "version": 1, "entries": [
+        { "text": "实际", "code": "shi ji", "count": 3 },
+        { "text": "试剂", "code": "shi ji", "count": 2 }
+    ]});
+    let empty = json!({ "version": 1, "entries": [] });
+    assert_eq!(
+        app.clone()
+            .oneshot(save_learning(&base, &empty))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    replay("实际", "试剂", "世纪");
+
+    let exported = concat!(
+        "\u{feff}# Rime user dictionary export\r\n",
+        "#@/db_name\tmigration\r\n",
+        "世纪\tshi ji\t5\r\n",
+        "世纪\tshi  ji \t2\r\n",
+        "世纪\tshi jie\t1\r\n",
+        "试剂\tshi ji\t1\r\n",
+        "候选\thou xuan\t0\r\n",
+        "无效\twild*\t9\r\n",
+        "已删\tyi shan\t-1\r\n",
+    );
+    let preview = |source: &str, frequencies: &Value| {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/dictionary/learning/import-rime")
+            .header(header::HOST, HOST)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::AUTHORIZATION, AUTHORIZATION)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "source": source, "frequencies": frequencies }).to_string(),
+            ))
+            .unwrap()
+    };
+    let response = app.clone().oneshot(preview(exported, &base)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let draft: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    let merged = json!({ "version": 1, "entries": [
+        { "text": "世纪", "code": "shi ji", "count": 5 },
+        { "text": "世纪", "code": "shi jie", "count": 1 },
+        { "text": "实际", "code": "shi ji", "count": 3 },
+        { "text": "试剂", "code": "shi ji", "count": 2 }
+    ]});
+    assert_eq!(
+        draft,
+        json!({
+            "frequencies": merged,
+            "skipped_lines": [7, 8, 9]
+        })
+    );
+    replay("实际", "试剂", "世纪");
+    assert_eq!(
+        app.clone()
+            .oneshot(save_learning(&draft["frequencies"], &base))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    replay("世纪", "实际", "试剂");
+
+    let repeated = app
+        .clone()
+        .oneshot(preview(exported, &merged))
+        .await
+        .unwrap();
+    assert_eq!(repeated.status(), StatusCode::OK);
+    let repeated: Value =
+        serde_json::from_slice(&to_bytes(repeated.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(repeated, draft);
+    let snapshot = "# Rime user dictionary snapshot\nshi ji \t世纪\tc=4\n";
+    assert_eq!(
+        app.clone()
+            .oneshot(preview(snapshot, &merged))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        app.oneshot(save_learning(&base, &base))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        serde_json::to_value(store.learned_frequencies().unwrap()).unwrap(),
+        merged
+    );
+}
+
 #[tokio::test]
 async fn learned_frequency_backup_round_trips_and_guards_deletions() {
     let dir = tempfile::tempdir().unwrap();
@@ -645,19 +795,6 @@ async fn learned_frequency_backup_round_trips_and_guards_deletions() {
     let empty = json!({"version": 1, "entries": []});
     let learned =
         json!({"version": 1, "entries": [{"text": "试剂", "code": "shi ji", "count": 3}]});
-    let update = |frequencies: &Value, expected: &Value| {
-        Request::builder()
-            .method(Method::PUT)
-            .uri(path)
-            .header(header::HOST, HOST)
-            .header(header::ORIGIN, ORIGIN)
-            .header(header::AUTHORIZATION, AUTHORIZATION)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                json!({"frequencies": frequencies, "expected": expected}).to_string(),
-            ))
-            .unwrap()
-    };
     for (frequencies, expected, status) in [
         (&learned, &empty, StatusCode::OK),
         (&empty, &empty, StatusCode::CONFLICT),
@@ -665,7 +802,7 @@ async fn learned_frequency_backup_round_trips_and_guards_deletions() {
     ] {
         let response = app
             .clone()
-            .oneshot(update(frequencies, expected))
+            .oneshot(save_learning(frequencies, expected))
             .await
             .unwrap();
         assert_eq!(response.status(), status);
@@ -686,7 +823,7 @@ async fn learned_frequency_backup_round_trips_and_guards_deletions() {
         axrime_core::LearnedFrequencies::parse(std::str::from_utf8(&exported).unwrap()).unwrap();
     assert_eq!(data.count("试剂", "shi ji"), 3);
     assert_eq!(
-        app.oneshot(update(&empty, &learned))
+        app.oneshot(save_learning(&empty, &learned))
             .await
             .unwrap()
             .status(),

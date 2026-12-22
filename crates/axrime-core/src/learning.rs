@@ -1,8 +1,10 @@
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::rime_user_dictionary::export_rows;
 use crate::{Candidate, MatchKind};
 
 const VERSION: u32 = 1;
@@ -20,6 +22,12 @@ pub struct LearnedEntry {
 pub struct LearnedFrequencies {
     version: u32,
     entries: Vec<LearnedEntry>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RimeLearningImport {
+    pub frequencies: LearnedFrequencies,
+    pub skipped_lines: Vec<usize>,
 }
 
 impl Default for LearnedFrequencies {
@@ -60,6 +68,40 @@ impl LearnedFrequencies {
                 Err(index) => self.entries.insert(index, entry),
             }
         }
+    }
+
+    /// Merge exported Rime counts into a draft, keeping the larger count per exact key.
+    pub fn preview_rime_export(self, source: &str) -> Result<RimeLearningImport, LearningError> {
+        let rows = export_rows(source).ok_or(LearningError::RimeExportHeader)?;
+        let mut frequencies = self.validate()?;
+        let mut incoming = BTreeMap::<_, u32>::new();
+        let mut skipped_lines = Vec::new();
+        for row in rows {
+            match row {
+                Ok(entry) if entry.count > 0 && valid_key(entry.text, &entry.code) => {
+                    let count = incoming
+                        .entry((entry.text.to_owned(), entry.code))
+                        .or_default();
+                    *count = (*count).max(entry.count);
+                }
+                Ok(entry) => skipped_lines.push(entry.line),
+                Err(line) => skipped_lines.push(line),
+            }
+        }
+        for entry in &mut frequencies.entries {
+            if let Some(count) = incoming.remove(&(entry.text.clone(), entry.code.clone())) {
+                entry.count = entry.count.max(count);
+            }
+        }
+        frequencies.entries.extend(
+            incoming
+                .into_iter()
+                .map(|((text, code), count)| LearnedEntry { text, code, count }),
+        );
+        Ok(RimeLearningImport {
+            frequencies: frequencies.validate()?,
+            skipped_lines,
+        })
     }
 
     pub fn validate(mut self) -> Result<Self, LearningError> {
@@ -152,6 +194,7 @@ pub enum LearningError {
     Version(u32),
     InvalidEntry(usize),
     DuplicateEntry,
+    RimeExportHeader,
 }
 
 impl From<serde_yaml_ng::Error> for LearningError {
@@ -169,8 +212,44 @@ impl fmt::Display for LearningError {
             }
             Self::InvalidEntry(index) => write!(formatter, "invalid learned entry {index}"),
             Self::DuplicateEntry => write!(formatter, "duplicate learned entry"),
+            Self::RimeExportHeader => write!(formatter, "expected a Rime user dictionary export"),
         }
     }
 }
 
 impl std::error::Error for LearningError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rime_import_preserves_existing_entries_beyond_the_old_limit() {
+        let frequencies = LearnedFrequencies {
+            version: VERSION,
+            entries: (0..1_000)
+                .map(|index| LearnedEntry {
+                    text: format!("测试{index}"),
+                    code: "ni".into(),
+                    count: 1,
+                })
+                .collect(),
+        };
+        let source = concat!(
+            "# Rime user dictionary export\n",
+            "甲\tni\t3\n乙\tni\t9\n测试0\tni\t2\n",
+        );
+        let preview = frequencies.preview_rime_export(source).unwrap();
+        assert_eq!(preview.frequencies.entries.len(), 1_002);
+        assert_eq!(preview.frequencies.count("乙", "ni"), 9);
+        assert_eq!(preview.frequencies.count("甲", "ni"), 3);
+        assert_eq!(preview.frequencies.count("测试0", "ni"), 2);
+        assert_eq!(preview.frequencies.count("测试998", "ni"), 1);
+        let repeated = preview
+            .frequencies
+            .clone()
+            .preview_rime_export(source)
+            .unwrap();
+        assert_eq!(repeated.frequencies, preview.frequencies);
+    }
+}

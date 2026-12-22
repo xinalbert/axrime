@@ -13,3 +13,7 @@ Apple M4 上的 Debian 12 arm64 容器中，使用内置小词典和每页 2 个
 GNOME 键盘设置通过 `ibus-setup-<引擎名>.desktop` 打开首选项，IBus 自己的设置工具读取组件 XML 的 `setup`。Fcitx 5 设置工具通过 `fcitx://config/inputmethod/axrime` 取得 `External` 配置项，再启动该项的命令。已用 `gio launch` 检查桌面条目，并在 Fcitx 5 的 Qt 配置窗口点选该项，确认两条路径都启动独立的网页服务。安装入口见 [Linux 系统输入法](../linux.md)。
 
 页面只有收到实际操作才发送活动通知，避免打开未使用的标签页延长会话。模拟时钟测试检查活动延长超时，以及同源鉴权后的完成请求关闭会话。见[设置服务测试](../../crates/axrime-settings/src/tests.rs)。
+
+## Rime 词频迁移
+
+导入 Rime 用户词典导出的词频时按词文与规范化拼音合并，重复键保留较大的次数。预览只更新草稿，保存沿用词频的版本校验与旧值核对。用 librime 1.16.0 导出「妮 / ni / 4」，验证实际设置页导入、保存和重复导入。接口回放另覆盖同文异码、跳过无效行、翻页、选词和过期草稿冲突。见[上游对照](../librime-reference.md#用户词典文本导出)和[设置服务测试](../../crates/axrime-settings/src/tests.rs)。

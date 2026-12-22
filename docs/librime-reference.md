@@ -32,4 +32,6 @@
 
 参考提交的 `src/rime/lever/user_dict_manager.cc` 中，`UserDictManager::Export` 使用 `src/rime/dict/table_db.cc` 的格式化器写出词文、编码、提交次数三列，用 Tab 分隔。格式化器省略已删除词条。AxRime 在输入文件首行校验导出标记，识别注释及元数据行，按词文和规范化后的编码去重。
 
-用 Squirrel 随附的 librime 1.16.0 和最小 `names_smoke` 方案学出「章易诺」，运行 `rime_dict_manager --export names_smoke names.tsv` 得到 `章易诺 / zhang yi nuo / 1`。用该文件验证 AxRime 设置导入词条，词频迁移留待下一阶段。
+用 Squirrel 随附的 librime 1.16.0 和最小 `names_smoke` 方案学出「章易诺」，运行 `rime_dict_manager --export names_smoke names.tsv` 得到 `章易诺 / zhang yi nuo / 1`。用该文件验证 AxRime 设置导入词条。
+
+词频对照使用同一 librime 版本和最小 `migration_smoke` 方案，词典为「你 / ni / 80」和「妮 / ni / 10」，每页两项。依次回放一次 `ni → 2` 和三次 `ni → 1`，四次均上屏「妮」。运行 `rime_dict_manager --export migration_smoke learned.tsv` 得到 `妮 / ni / 4`。在 AxRime 设置页导入时原有「你 / ni / 2」保留，保存后两条计数分别为 2 和 4，再导入同一个文件时草稿保持一致。macOS 原生桥使用包含同样两个词条的内置小词典回放 `ni → 1`，迁移前上屏「你」，迁移后上屏「妮」，安全输入中仍上屏「你」。

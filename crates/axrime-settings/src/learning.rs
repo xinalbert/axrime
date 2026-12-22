@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axrime_config::Error as ConfigError;
-use axrime_core::LearnedFrequencies;
+use axrime_core::{LearnedFrequencies, RimeLearningImport};
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::header;
 use axum::response::IntoResponse;
@@ -22,12 +22,22 @@ pub(super) fn routes() -> Router<Arc<Server>> {
             "/dictionary/learning/import",
             post(preview_import).layer(DefaultBodyLimit::disable()),
         )
+        .route(
+            "/dictionary/learning/import-rime",
+            post(preview_rime_import).layer(DefaultBodyLimit::disable()),
+        )
 }
 
 #[derive(Deserialize)]
 struct Update {
     frequencies: LearnedFrequencies,
     expected: LearnedFrequencies,
+}
+
+#[derive(Deserialize)]
+struct RimeImport {
+    source: String,
+    frequencies: LearnedFrequencies,
 }
 
 async fn read(State(state): State<Arc<Server>>) -> Result<Json<LearnedFrequencies>, ApiError> {
@@ -53,6 +63,19 @@ async fn preview_import(source: String) -> Result<Json<LearnedFrequencies>, ApiE
     config_io(move || LearnedFrequencies::parse(&source).map_err(ConfigError::from))
         .await
         .map(Json)
+}
+
+async fn preview_rime_import(
+    Json(import): Json<RimeImport>,
+) -> Result<Json<RimeLearningImport>, ApiError> {
+    config_io(move || {
+        import
+            .frequencies
+            .preview_rime_export(&import.source)
+            .map_err(ConfigError::from)
+    })
+    .await
+    .map(Json)
 }
 
 async fn export(State(state): State<Arc<Server>>) -> Result<impl IntoResponse, ApiError> {
