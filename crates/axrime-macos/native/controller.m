@@ -369,6 +369,7 @@ static BOOL englishMode;
 @implementation AxrimeClientSession {
     AxrimeSession *_session;
     BOOL _hasMarkedText;
+    BOOL _sensitive;
     BOOL _shiftDown;
     NSUInteger _pendingShiftKey;
     id<IMKTextInput> _client;
@@ -440,10 +441,20 @@ static BOOL englishMode;
     }
 }
 
+- (void)updateInputPrivacy {
+    const BOOL sensitive = IsSecureEventInputEnabled();
+    if (_sensitive != sensitive) {
+        [self cancel];
+        _sensitive = sensitive;
+        axrime_session_set_sensitive(_session, sensitive);
+    }
+}
+
 - (BOOL)handleEvent:(NSEvent *)event {
     if (!_client || !_session) {
         return NO;
     }
+    [self updateInputPrivacy];
     if (event.type == NSEventTypeFlagsChanged) {
         [self handleModifierChange:event];
         return NO;
@@ -482,6 +493,7 @@ static BOOL englishMode;
     if (!_client || !_session) {
         return;
     }
+    [self updateInputPrivacy];
     if ([candidatePanel clickFor:self session:_session point:point]) {
         [self updateClient];
     }
@@ -495,6 +507,7 @@ static BOOL englishMode;
         _hasMarkedText = NO;
         [candidatePanel hideFor:self];
         [client insertText:commit replacementRange:replace];
+        axrime_session_finish_selection(_session, IsSecureEventInputEnabled());
         return;
     }
 

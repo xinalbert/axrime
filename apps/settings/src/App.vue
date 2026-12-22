@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue';
-import { describeError, finishSettings, getCandidateField, getConfig, noteActivity, updateConfig } from './api';
+import {
+  describeError, downloadFile, exportConfig, exportDictionary, finishSettings, getCandidateField,
+  getConfig, hasCustomDictionary, importDictionary, noteActivity, readConfigBackup, resetDictionary,
+  updateConfig,
+} from './api';
 import type { Appearance, IntegerField, SettingsSnapshot } from './api';
 import AppearancePreview from './AppearancePreview.vue';
+import LearningData from './LearningData.vue';
+import PersonalDictionary from './PersonalDictionary.vue';
 import { preferredLocale, translate, type Locale } from './i18n';
 
 const locale = ref<Locale>(preferredLocale());
@@ -15,6 +21,7 @@ watchEffect(() => {
 const snapshot = ref<SettingsSnapshot>();
 const field = ref<IntegerField>();
 const draft = ref<number | string>('');
+const learning = ref(false);
 const defaultAppearance: Appearance = { theme: 'system', layout: 'vertical', background: null, highlight: null };
 const appearance = ref<Appearance>({ ...defaultAppearance });
 const colorFields = ['background', 'highlight'] as const;
@@ -24,7 +31,12 @@ const dark = computed(() => appearance.value.theme === 'dark' || (appearance.val
 const themeColors = computed(() => dark.value
   ? { background: '#1c1e23', highlight: '#27354e' }
   : { background: '#fcfcfe', highlight: '#e6efff' });
-const action = ref<'load' | 'save' | 'finish'>();
+const action = ref<'load' | 'save' | 'finish' | 'import' | 'export' | 'dictionary'>();
+const backupInput = ref<HTMLInputElement>();
+const dictionaryInput = ref<HTMLInputElement>();
+const customDictionary = ref<boolean>();
+const personalPending = ref(false);
+const learningPending = ref(false);
 const feedback = ref<{ message: string; detail?: string }>();
 const conflict = ref(false);
 const finished = ref(false);
@@ -35,9 +47,13 @@ function sameAppearance(left: Appearance, right: Appearance) {
 }
 const dirty = computed(() => {
   const saved = snapshot.value?.config;
-  return !!saved && (draft.value !== saved.input.candidate_count || !sameAppearance(appearance.value, saved.appearance));
+  return !!saved && (
+    draft.value !== saved.input.candidate_count || !sameAppearance(appearance.value, saved.appearance)
+    || learning.value !== saved.input.learn_from_selection
+  );
 });
-const isDefault = computed(() => draft.value === field.value?.defaultValue && sameAppearance(appearance.value, defaultAppearance));
+const isDefault = computed(() => !learning.value && draft.value === field.value?.defaultValue
+  && sameAppearance(appearance.value, defaultAppearance));
 const valid = computed(() => {
   const value = draft.value;
   const limits = field.value;
@@ -52,9 +68,18 @@ async function load(reload = false) {
     snapshot.value = loaded;
     field.value = limits;
     draft.value = loaded.config.input.candidate_count;
+    learning.value = loaded.config.input.learn_from_selection;
     appearance.value = { ...loaded.config.appearance };
     conflict.value = false;
     if (reload) feedback.value = { message: 'reloaded' };
+    if (loaded.can_manage_pinyin_dictionary) {
+      try {
+        customDictionary.value = await hasCustomDictionary();
+      } catch (error) {
+        customDictionary.value = undefined;
+        feedback.value = { message: 'dictionary-error', detail: describeError(error).detail };
+      }
+    }
   } catch (error) {
     feedback.value = { message: 'load-error', detail: describeError(error).detail };
   } finally {
@@ -74,8 +99,12 @@ async function save() {
       candidateCount: count,
       expectedCount: loaded.config.input.candidate_count,
       appearance: { value: appearance.value, expected: loaded.config.appearance },
+      learning: snapshot.value?.can_manage_pinyin_dictionary
+        ? { value: learning.value, expected: loaded.config.input.learn_from_selection }
+        : undefined,
     });
     draft.value = loaded.config.input.candidate_count;
+    learning.value = loaded.config.input.learn_from_selection;
     appearance.value = { ...loaded.config.appearance };
     feedback.value = { message: 'saved' };
     return true;
@@ -92,7 +121,79 @@ async function save() {
 function restoreDefaults() {
   if (!field.value) return;
   draft.value = field.value.defaultValue;
+  if (snapshot.value?.can_manage_pinyin_dictionary) learning.value = false;
   appearance.value = { ...defaultAppearance };
+}
+
+async function importBackup(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  const backup = input.files?.[0];
+  input.value = '';
+  if (!backup || action.value || conflict.value) return;
+
+  action.value = 'import';
+  feedback.value = undefined;
+  try {
+    const settings = await readConfigBackup(backup);
+    draft.value = settings.input.candidate_count;
+    if (snapshot.value?.can_manage_pinyin_dictionary) learning.value = settings.input.learn_from_selection;
+    appearance.value = { ...settings.appearance };
+    feedback.value = { message: dirty.value ? 'backup-loaded' : 'backup-matches' };
+  } catch (error) {
+    feedback.value = { message: 'backup-import-error', detail: describeError(error).detail };
+  } finally {
+    action.value = undefined;
+  }
+}
+
+async function downloadBackup() {
+  if (action.value) return;
+  action.value = 'export';
+  feedback.value = undefined;
+  try {
+    downloadFile(await exportConfig(), 'AxRime-settings.yaml');
+  } catch (error) {
+    feedback.value = { message: 'backup-export-error', detail: describeError(error).detail };
+  } finally {
+    action.value = undefined;
+  }
+}
+
+async function manageDictionary(operation: () => Promise<void>) {
+  if (action.value) return;
+  action.value = 'dictionary';
+  feedback.value = undefined;
+  try {
+    await operation();
+  } catch (error) {
+    feedback.value = { message: 'dictionary-error', detail: describeError(error).detail };
+  } finally {
+    action.value = undefined;
+  }
+}
+
+function chooseDictionary(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  void manageDictionary(async () => {
+    await importDictionary(file);
+    customDictionary.value = true;
+    feedback.value = { message: 'dictionary-changed' };
+  });
+}
+
+function downloadDictionary() {
+  return manageDictionary(async () => downloadFile(await exportDictionary(), 'AxRime-pinyin.dict.yaml'));
+}
+
+function restoreDictionary() {
+  return manageDictionary(async () => {
+    await resetDictionary();
+    customDictionary.value = false;
+    feedback.value = { message: 'dictionary-changed' };
+  });
 }
 
 function setColor(color: typeof colorFields[number], event: Event) {
@@ -100,7 +201,7 @@ function setColor(color: typeof colorFields[number], event: Event) {
 }
 
 async function finish() {
-  if (action.value || (dirty.value && !await save())) return;
+  if (action.value || personalPending.value || learningPending.value || (dirty.value && !await save())) return;
   action.value = 'finish';
   try {
     await finishSettings();
@@ -165,6 +266,14 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
             :disabled="!!action"
           />
         </div>
+        <div v-if="snapshot.can_manage_pinyin_dictionary" class="setting">
+          <div>
+            <label for="learn-from-selection">{{ t('learning-enabled') }}</label>
+            <p id="learning-description">{{ t('learning-description') }}</p>
+          </div>
+          <input id="learn-from-selection" v-model="learning" type="checkbox"
+            aria-describedby="learning-description" :disabled="!!action" />
+        </div>
       </section>
 
       <section class="appearance" aria-labelledby="appearance-heading">
@@ -220,7 +329,34 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
           </div>
           <button type="button" :disabled="!!action" @click="load(true)">{{ t('reload') }}</button>
         </div>
+        <div class="backup">
+          <p id="backup-description">{{ t('backup-description') }}</p>
+          <div class="backup-actions">
+            <input ref="backupInput" type="file" accept=".yaml,.yml,application/yaml" hidden @change="importBackup" />
+            <button type="button" aria-describedby="backup-description" :disabled="!!action || conflict" @click="backupInput?.click()">
+              {{ t('backup-import') }}
+            </button>
+            <button type="button" :disabled="!!action" @click="downloadBackup">{{ t('backup-export') }}</button>
+          </div>
+        </div>
       </section>
+
+      <section v-if="snapshot.can_manage_pinyin_dictionary" aria-labelledby="dictionary-heading">
+        <h2 id="dictionary-heading">{{ t('dictionary-heading') }}</h2>
+        <p v-if="customDictionary !== undefined">{{ t(customDictionary ? 'dictionary-custom' : 'dictionary-default') }}</p>
+        <p id="dictionary-description">{{ t('dictionary-description') }}</p>
+        <div class="backup-actions">
+          <input ref="dictionaryInput" type="file" accept=".yaml,.yml,application/yaml" hidden @change="chooseDictionary" />
+          <button type="button" aria-describedby="dictionary-description" :disabled="!!action" @click="dictionaryInput?.click()">
+            {{ t('dictionary-import') }}
+          </button>
+          <button type="button" :disabled="!!action || !customDictionary" @click="downloadDictionary">{{ t('dictionary-export') }}</button>
+          <button type="button" :disabled="!!action || !customDictionary" @click="restoreDictionary">{{ t('dictionary-reset') }}</button>
+        </div>
+      </section>
+
+      <PersonalDictionary v-if="snapshot.can_manage_pinyin_dictionary" :locale="locale" @pending="personalPending = $event" />
+      <LearningData v-if="snapshot.can_manage_pinyin_dictionary" :locale="locale" @pending="learningPending = $event" />
 
       <div class="actions">
         <button type="button" :disabled="!!action || isDefault" @click="restoreDefaults">
@@ -229,7 +365,7 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
         <button type="submit" :disabled="!!action || !dirty || !valid || conflict">
           {{ t(action === 'save' ? 'saving' : 'save') }}
         </button>
-        <button class="primary" type="button" :disabled="!!action || (dirty && (!valid || conflict))" @click="finish">
+        <button class="primary" type="button" :disabled="!!action || personalPending || learningPending || (dirty && (!valid || conflict))" @click="finish">
           {{ t(dirty ? 'save-and-finish' : 'finish') }}
         </button>
       </div>

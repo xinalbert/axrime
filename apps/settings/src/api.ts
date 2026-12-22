@@ -7,13 +7,14 @@ export interface Appearance {
 
 export interface Settings {
   version: number;
-  input: { candidate_count: number };
+  input: { candidate_count: number; learn_from_selection: boolean };
   appearance: Appearance;
 }
 
 export interface SettingsSnapshot {
   config: Settings;
   path: string;
+  can_manage_pinyin_dictionary: boolean;
 }
 
 interface SchemaNode {
@@ -39,6 +40,36 @@ interface ConfigUpdate {
   candidateCount: number;
   expectedCount: number;
   appearance: { value: Appearance; expected: Appearance };
+  learning?: { value: boolean; expected: boolean };
+}
+
+export interface PersonalEntry {
+  text: string;
+  code: string;
+}
+
+export interface PersonalDictionary {
+  version: number;
+  entries: PersonalEntry[];
+}
+
+interface PersonalDictionaryUpdate {
+  dictionary: PersonalDictionary;
+  expected: PersonalDictionary;
+}
+
+export interface LearnedEntry extends PersonalEntry {
+  count: number;
+}
+
+export interface LearnedFrequencies {
+  version: number;
+  entries: LearnedEntry[];
+}
+
+interface LearningUpdate {
+  frequencies: LearnedFrequencies;
+  expected: LearnedFrequencies;
 }
 
 const token = new URLSearchParams(window.location.hash.slice(1)).get('token');
@@ -46,15 +77,16 @@ const token = new URLSearchParams(window.location.hash.slice(1)).get('token');
 async function request(
   path: string,
   method: 'GET' | 'PUT' | 'POST' = 'GET',
-  update?: ConfigUpdate,
+  body?: ConfigUpdate | PersonalDictionaryUpdate | LearningUpdate | File,
 ): Promise<Response> {
   const headers = new Headers();
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  if (update) headers.set('Content-Type', 'application/json');
+  const file = body instanceof File;
+  if (body) headers.set('Content-Type', file ? 'application/yaml' : 'application/json');
   const response = await fetch(path, {
     method,
     headers,
-    body: update ? JSON.stringify(update) : undefined,
+    body: file ? body : JSON.stringify(body),
   });
   if (!response.ok) {
     const error = await response.json().catch(() => undefined);
@@ -90,6 +122,71 @@ export async function getConfig(): Promise<SettingsSnapshot> {
 
 export async function updateConfig(update: ConfigUpdate): Promise<Settings> {
   return (await request('/api/config', 'PUT', update)).json();
+}
+
+export async function readConfigBackup(file: File): Promise<Settings> {
+  return (await request('/api/config/import', 'POST', file)).json();
+}
+
+export async function exportConfig(): Promise<Blob> {
+  return (await request('/api/config/export')).blob();
+}
+
+export async function hasCustomDictionary(): Promise<boolean> {
+  return (await (await request('/api/dictionary/pinyin')).json()).custom;
+}
+
+export async function importDictionary(file: File): Promise<void> {
+  await request('/api/dictionary/pinyin/import', 'POST', file);
+}
+
+export async function exportDictionary(): Promise<Blob> {
+  return (await request('/api/dictionary/pinyin/export')).blob();
+}
+
+export async function resetDictionary(): Promise<void> {
+  await request('/api/dictionary/pinyin/reset', 'POST');
+}
+
+export async function getPersonalDictionary(): Promise<PersonalDictionary> {
+  return (await request('/api/dictionary/personal')).json();
+}
+
+export async function savePersonalDictionary(update: PersonalDictionaryUpdate): Promise<PersonalDictionary> {
+  return (await request('/api/dictionary/personal', 'PUT', update)).json();
+}
+
+export async function readPersonalBackup(file: File): Promise<PersonalDictionary> {
+  return (await request('/api/dictionary/personal/import', 'POST', file)).json();
+}
+
+export async function exportPersonalDictionary(): Promise<Blob> {
+  return (await request('/api/dictionary/personal/export')).blob();
+}
+
+export async function getLearning(): Promise<LearnedFrequencies> {
+  return (await request('/api/dictionary/learning')).json();
+}
+
+export async function saveLearning(update: LearningUpdate): Promise<LearnedFrequencies> {
+  return (await request('/api/dictionary/learning', 'PUT', update)).json();
+}
+
+export async function readLearningBackup(file: File): Promise<LearnedFrequencies> {
+  return (await request('/api/dictionary/learning/import', 'POST', file)).json();
+}
+
+export async function exportLearning(): Promise<Blob> {
+  return (await request('/api/dictionary/learning/export')).blob();
+}
+
+export function downloadFile(file: Blob, name: string) {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export async function noteActivity(): Promise<void> {

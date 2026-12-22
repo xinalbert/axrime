@@ -4,12 +4,32 @@
 
 mod panel;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+use std::{fs, io};
 
 use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsStore};
-use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session};
+use axrime_core::{Engine, KeyEvent, KeyOutcome, PersonalDictionary, PinyinDictionary, Session};
 
 static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
+
+fn load_dictionary(settings: Option<&SettingsStore>) -> Result<PinyinDictionary, String> {
+    if let Some(settings) = settings {
+        let path = settings.pinyin_dictionary_path();
+        match fs::read_to_string(&path) {
+            Ok(source) => match PinyinDictionary::parse(&source) {
+                Ok(dictionary) if !dictionary.is_empty() => return Ok(dictionary),
+                Ok(_) => eprintln!("AxRime: {}: dictionary has no entries", path.display()),
+                Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
+        }
+    }
+    PinyinDictionary::parse(include_str!(
+        "../../axrime-core/tests/fixtures/mini_pinyin.dict.yaml"
+    ))
+    .map_err(|error| error.to_string())
+}
 
 struct InputSession {
     session: Session,
@@ -35,17 +55,27 @@ impl Text {
 
 #[unsafe(no_mangle)]
 extern "C" fn axrime_session_new() -> *mut InputSession {
+    let settings = SettingsStore::for_user().ok();
     let engine = ENGINE.get_or_init(|| {
-        let dictionary = PinyinDictionary::parse(include_str!(
-            "../../axrime-core/tests/fixtures/mini_pinyin.dict.yaml"
-        ))
-        .map_err(|error| error.to_string())?;
-        Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).map_err(|error| error.to_string())
+        let dictionary = load_dictionary(settings.as_ref())?;
+        let personal = settings
+            .as_ref()
+            .map_or_else(PersonalDictionary::default, |store| {
+                store.personal_dictionary().unwrap_or_else(|error| {
+                    eprintln!("AxRime: {error}");
+                    PersonalDictionary::default()
+                })
+            });
+        Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT)
+            .map_err(|error| error.to_string())?
+            .with_personal_dictionary(personal)
+            .map(Engine::with_mixed_input)
+            .map_err(|error| error.to_string())
     });
     match engine {
         Ok(engine) => Box::into_raw(Box::new(InputSession {
             session: engine.new_session(),
-            settings: SettingsStore::for_user().ok(),
+            settings,
             appearance: Appearance::default(),
             commit: String::new(),
         })),
@@ -80,10 +110,22 @@ extern "C" fn axrime_session_key(session: &mut InputSession, scalar: u32) -> boo
         '\u{f72d}' => KeyEvent::PageDown,
         _ => KeyEvent::Char(ch),
     };
+    let settings = session.settings.as_ref();
+    let first_key =
+        session.session.view().preedit.is_empty() && matches!(key, KeyEvent::Char('a'..='z'));
+    let current = first_key.then(|| settings?.read().ok()).flatten();
+    if first_key {
+        let learning = current
+            .filter(|settings| settings.input.learn_from_selection)
+            .and_then(|_| settings?.learned_frequencies().ok())
+            .map(Arc::new);
+        session.session.set_learning(learning);
+        if let Some(settings) = current {
+            session.appearance = settings.appearance;
+        }
+    }
     match session.session.process_key_with_page_size(key, || {
-        let settings = session.settings.as_ref()?.read().ok()?;
-        session.appearance = settings.appearance;
-        Some(settings.input.candidate_count)
+        current.map(|settings| settings.input.candidate_count)
     }) {
         KeyOutcome::Unhandled => false,
         KeyOutcome::Handled => true,
@@ -91,6 +133,22 @@ extern "C" fn axrime_session_key(session: &mut InputSession, scalar: u32) -> boo
             session.commit = text;
             true
         }
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_session_set_sensitive(session: &mut InputSession, sensitive: bool) {
+    session.session.set_sensitive(sensitive);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_session_finish_selection(session: &mut InputSession, sensitive: bool) {
+    let candidates = session.session.take_selected_candidates();
+    if !sensitive
+        && let Some(settings) = &session.settings
+        && settings.record_selections(&candidates).is_err()
+    {
+        eprintln!("AxRime: could not save learned frequencies");
     }
 }
 

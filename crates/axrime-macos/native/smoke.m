@@ -57,6 +57,35 @@ static void checkChineseMode(AxrimeClientSession *session, TestClient *client) {
               @"compose and commit a Chinese candidate");
 }
 
+static void checkLearning(AxrimeClientSession *session, TestClient *client, NSString *config) {
+    NSString *enabled = @"version: 1\ninput: {candidate_count: 2, learn_from_selection: true}\n";
+    NSCAssert([enabled writeToFile:config atomically:YES encoding:NSUTF8StringEncoding error:NULL],
+              @"enable learning in the temporary config");
+    NSString *path = [config stringByAppendingString:@".learning.yaml"];
+    type(session, @"ni");
+    NSCAssert(key(session, @"2", 0) && [client.committed isEqualToString:@"妮"],
+              @"select the less common candidate");
+    NSString *saved = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    NSCAssert([saved containsString:@"text: 妮"] && [saved containsString:@"count: 1"],
+              @"persist a completed selection after inserting text");
+
+    NSCAssert(EnableSecureEventInput() == noErr, @"enable secure event input");
+    @try {
+        NSCAssert(IsSecureEventInputEnabled(), @"observe secure event input");
+        type(session, @"ni");
+        NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"你"],
+                  @"secure event input bypasses learned ranking");
+        NSString *current = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+        NSCAssert([current isEqualToString:saved], @"secure event input leaves learning data unchanged");
+    } @finally {
+        DisableSecureEventInput();
+    }
+
+    type(session, @"ni");
+    NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"妮"],
+              @"restore learned ranking for the next composition");
+}
+
 static NSWindow *visibleCandidatePanel(void) {
     for (NSWindow *window in NSApp.windows) {
         if ([NSStringFromClass(window.class) isEqualToString:@"AxrimeCandidatePanel"] && window.isVisible) {
@@ -233,7 +262,10 @@ int main(int argc, const char *argv[]) {
         [two mouseDownAtIndex:30];
         NSCAssert(second.marked.length == 0 && !visibleCandidatePanel(), @"clicking outside marked text cancels it");
         checkChineseMode(two, second);
+        if (argc == 3) {
+            checkLearning(two, second, @(argv[2]));
+        }
         [two deactivate];
-        puts("macOS session, candidate panel, shortcuts, focus, click and Shift indicators passed");
+        puts("macOS session, candidate panel, shortcuts, focus, click, Shift and input learning passed");
     }
 }
