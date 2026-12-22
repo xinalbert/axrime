@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary};
 
 use super::script;
@@ -5,12 +7,28 @@ use super::script;
 const ENGLISH_TERMS: &[(&str, &str)] = &[
     ("javascript", "JavaScript"),
     ("typescript", "TypeScript"),
+    ("chatgpt", "ChatGPT"),
     ("python", "Python"),
     ("github", "GitHub"),
     ("docker", "Docker"),
+    ("openai", "OpenAI"),
+    ("apple", "Apple"),
+    ("codex", "Codex"),
+    ("hello", "hello"),
+    ("world", "world"),
+    ("macos", "macOS"),
+    ("code", "code"),
     ("rust", "Rust"),
+    ("test", "test"),
+    ("api", "API"),
     ("git", "Git"),
 ];
+
+struct EnglishSegment<'a> {
+    range: Range<usize>,
+    code: &'a str,
+    text: &'a str,
+}
 
 pub(crate) fn translate(
     dictionary: &PinyinDictionary,
@@ -18,42 +36,36 @@ pub(crate) fn translate(
     model: Option<&BigramModel>,
     previous_word: Option<&str>,
 ) -> Option<Candidate> {
-    if input.ends_with('\'') {
-        return None;
-    }
-    let mut term = next_term(input)?;
+    let mut term = next_term(input, dictionary)?;
     let mut remaining = input;
     let mut words = Vec::new();
     let mut codes = Vec::new();
     let mut context = previous_word;
-    let mut has_chinese = false;
 
     loop {
-        let (start, code, text) = term;
-        let pinyin = remaining[..start].trim_end_matches('\'');
+        let pinyin = remaining[..term.range.start].trim_matches('\'');
         if !pinyin.is_empty() {
             let chinese = chinese_segment(pinyin, dictionary, model, context)?;
             words.push(chinese.text);
             codes.push(chinese.code);
-            has_chinese = true;
         }
-        words.push(text.into());
-        codes.push(code.into());
-        remaining = remaining[start + code.len()..].trim_start_matches('\'');
+        words.push(term.text.into());
+        codes.push(term.code.into());
+        remaining = &remaining[term.range.end..];
         context = None;
-        let Some(next) = next_term(remaining) else {
+        let Some(next) = next_term(remaining, dictionary) else {
             break;
         };
         term = next;
     }
 
-    if !remaining.is_empty() {
-        let chinese = chinese_segment(remaining, dictionary, model, None)?;
+    let pinyin = remaining.trim_start_matches('\'');
+    if !pinyin.is_empty() {
+        let chinese = chinese_segment(pinyin, dictionary, model, None)?;
         words.push(chinese.text);
         codes.push(chinese.code);
-        has_chinese = true;
     }
-    has_chinese.then(|| Candidate {
+    Some(Candidate {
         text: words.join(" ").into(),
         code: codes.join(" ").into(),
         input_range: 0..input.len(),
@@ -61,11 +73,55 @@ pub(crate) fn translate(
     })
 }
 
-fn next_term(input: &str) -> Option<(usize, &'static str, &'static str)> {
-    ENGLISH_TERMS
+fn next_term<'a>(input: &'a str, dictionary: &PinyinDictionary) -> Option<EnglishSegment<'a>> {
+    let known = ENGLISH_TERMS
         .iter()
-        .filter_map(|&(code, text)| Some((input.find(code)?, code, text)))
-        .min_by_key(|&(start, _, _)| start)
+        .filter_map(|&(code, text)| {
+            let start = input.find(code)?;
+            Some(EnglishSegment {
+                range: start..start + code.len(),
+                code,
+                text,
+            })
+        })
+        .min_by_key(|term| term.range.start);
+
+    // A pair of Pinyin separators can delimit a literal when the enclosed input
+    // has no complete Chinese reading. Ordinary separated Pinyin keeps its meaning.
+    let mut separators = input.match_indices('\'').map(|(index, _)| index);
+    if let Some(mut opening) = separators.next() {
+        for closing in separators {
+            if known
+                .as_ref()
+                .is_some_and(|term| term.range.start <= opening)
+            {
+                break;
+            }
+            let code = &input[opening + 1..closing];
+            if let Some(term) = &known
+                && term.range == (opening + 1..closing)
+            {
+                return Some(EnglishSegment {
+                    range: opening..closing + 1,
+                    code,
+                    text: term.text,
+                });
+            }
+            let can_spell_pinyin = dictionary
+                .graph(code)
+                .iter()
+                .any(|edges| edges.iter().any(|edge| edge.end == code.len()));
+            if !code.is_empty() && !can_spell_pinyin {
+                return Some(EnglishSegment {
+                    range: opening..closing + 1,
+                    code,
+                    text: code,
+                });
+            }
+            opening = closing;
+        }
+    }
+    known
 }
 
 fn chinese_segment(

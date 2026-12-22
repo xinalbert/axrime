@@ -224,16 +224,24 @@ fn mixed_pinyin_commits_a_full_sentence_and_preserves_pure_pinyin_pages() {
         baseline.process_key(KeyEvent::Char('1'))
     );
 
-    for code in ["woyongpythonfenxishuju", "woyong'python'fenxishuju"] {
+    for (code, text) in [
+        ("python", "Python"),
+        ("hello", "hello"),
+        ("woyongpythonfenxishuju", "我用 Python 分析数据"),
+        ("wo'yong'python'fenxi'shuju", "我用 Python 分析数据"),
+        ("woyong'foobar'fenxishuju", "我用 foobar 分析数据"),
+        ("woyong'foobartest'", "我用 foobartest"),
+    ] {
         type_code(&mut session, code);
         let view = session.view();
         assert_eq!(view.preedit, code);
         let candidate = &view.page.unwrap().candidates[0];
-        assert_eq!(candidate.input_range, 0..code.len());
+        assert_eq!(candidate.input_range, 0..code.len(), "{code}");
         assert_eq!(candidate.match_kind, MatchKind::Sentence);
+        assert_eq!(candidate.text.as_ref(), text);
         assert_eq!(
             session.process_key(KeyEvent::Space),
-            KeyOutcome::Commit("我用 Python 分析数据".into())
+            KeyOutcome::Commit(text.into())
         );
         assert!(session.view().preedit.is_empty());
     }
