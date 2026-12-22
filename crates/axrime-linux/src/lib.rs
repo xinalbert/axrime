@@ -52,10 +52,7 @@ struct Renderer {
 #[unsafe(no_mangle)]
 extern "C" fn axrime_linux_engine_new() -> *mut InputEngine {
     let settings = SettingsSnapshot::for_user();
-    let dictionary = PinyinDictionary::parse(include_str!(
-        "../../axrime-core/tests/fixtures/mini_pinyin.dict.yaml"
-    ))
-    .expect("bundled pinyin dictionary");
+    let dictionary = PinyinDictionary::bundled().expect("bundled pinyin dictionary");
     let engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).expect("valid page size");
     Box::into_raw(Box::new(InputEngine { engine, settings }))
 }

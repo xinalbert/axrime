@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::engine::{EngineDictionary, validate_page_size};
 use crate::menu::Menu;
 use crate::punctuation::{Punctuation, Quotes};
-use crate::translator::{mixed, script, shortcut, table, utility::Mode};
+use crate::translator::{emoji, mixed, script, shortcut, table, utility::Mode};
 use crate::{
     Candidate, CandidatePage, KeyEvent, KeyOutcome, LearnedFrequencies, MatchKind, PinyinDictionary,
 };
@@ -362,8 +362,13 @@ impl Session {
             learning.rank_exact(&mut candidates[..personal_count]);
             learning.rank_exact(&mut candidates[personal_count..exact_count]);
         }
-        if start == 0 && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. }) {
-            shortcut::insert(suffix, &mut candidates);
+        if matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. }) {
+            if start == 0 {
+                shortcut::insert(suffix, &mut candidates);
+            }
+            if !self.sensitive {
+                emoji::insert(&mut candidates, suffix.len(), self.menu.page_size());
+            }
         }
         self.preedit.clear();
         if !self.confirmed.is_empty() {

@@ -12,10 +12,89 @@ const SHORTCUTS: &str = concat!(
     "name: shortcuts\nversion: 1\n...\n",
     "皮\tpi\t20\n批\tpi\t10\nπ\tpi\t1\n摄氏度\tshe shi du\t20\n你\tni\t20\n",
 );
+const EMOJI: &str = concat!(
+    "name: emoji\nversion: 1\n...\n",
+    "大小\tda xiao\t100\n大笑\tda xiao\t80\n打消\tda xiao\t60\n",
+    "开心\tkai xin\t60\n开新\tkai xin\t50\n😊\tkai xin\t1\n",
+    "大\tda\t100\n猫咪\tmao mi\t50\n",
+);
 
 fn new_session(source: &str) -> Session {
     let dictionary = PinyinDictionary::parse(source).unwrap();
     Engine::new_pinyin(dictionary, 5).unwrap().new_session()
+}
+
+#[test]
+fn emoji_follow_the_full_keyword_without_replacing_the_first_choice() {
+    let mut session = new_session(EMOJI);
+    session.set_learning(Some(std::sync::Arc::default()));
+    type_code(&mut session, "daxiao");
+    let page = session.view().page.unwrap();
+    let texts: Vec<_> = page
+        .candidates
+        .iter()
+        .map(|item| item.text.as_ref())
+        .collect();
+    assert_eq!(texts, ["大小", "大笑", "🤣", "😂", "打消"]);
+    assert_eq!(page.candidates[2].match_kind, MatchKind::Emoji);
+    assert_eq!(page.candidates[2].input_range, 0..6);
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("大小".into())
+    );
+
+    type_code(&mut session, "daxiao");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('3')),
+        KeyOutcome::Commit("🤣".into())
+    );
+    assert!(session.take_selected_candidates().is_empty());
+    assert_eq!(session.view().preedit, "");
+
+    type_code(&mut session, "kaixin");
+    let page = session.view().page.unwrap();
+    let texts: Vec<_> = page
+        .candidates
+        .iter()
+        .map(|item| item.text.as_ref())
+        .collect();
+    assert_eq!(&texts[..4], ["开心", "😄", "开新", "😊"]);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Commit("😄".into())
+    );
+
+    type_code(&mut session, "daxiao");
+    assert_eq!(
+        session.process_key(KeyEvent::Enter),
+        KeyOutcome::Commit("daxiao".into())
+    );
+    session.set_sensitive(true);
+    type_code(&mut session, "daxiao");
+    assert!(
+        session
+            .view()
+            .page
+            .unwrap()
+            .candidates
+            .iter()
+            .all(|item| item.match_kind != MatchKind::Emoji)
+    );
+}
+
+#[test]
+fn emoji_candidate_can_be_selected_on_the_next_page() {
+    let dictionary = PinyinDictionary::parse(EMOJI).unwrap();
+    let mut session = Engine::new_pinyin(dictionary, 2).unwrap().new_session();
+    type_code(&mut session, "daxiao");
+    session.process_key(KeyEvent::PageDown);
+    let page = session.view().page.unwrap();
+    assert_eq!(page.candidates[0].text.as_ref(), "🤣");
+    assert_eq!(page.candidates[1].text.as_ref(), "😂");
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Commit("😂".into())
+    );
 }
 
 #[test]

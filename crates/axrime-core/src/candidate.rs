@@ -17,6 +17,8 @@ pub enum MatchKind {
     ShortcutCategory,
     /// A conversion result whose composition uses the digit keys.
     Utility,
+    /// An emoji suggested after a matching keyword.
+    Emoji,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

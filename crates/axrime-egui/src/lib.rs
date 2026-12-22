@@ -7,11 +7,12 @@ use std::sync::Arc;
 use axrime_config::{Appearance, CandidateLayout, HexColor};
 use axrime_core::CandidatePage;
 use egui::{
-    Align2, Color32, Context, FontId, LayerId, Painter, Pos2, Rect, Rgba, Stroke, StrokeKind, Vec2,
-    pos2, text::Galley, vec2,
+    Align2, Color32, Context, FontId, LayerId, Painter, Pos2, Rect, Rgba, Stroke, StrokeKind,
+    TextureId, Vec2, pos2, text::Galley, vec2,
 };
 use fluent_bundle::FluentArgs;
 
+mod emoji;
 mod fonts;
 mod locale;
 #[cfg(feature = "software")]
@@ -34,6 +35,43 @@ const FOOTER_HEIGHT: f32 = 28.0;
 const MAX_WIDTH: f32 = 688.0;
 const LABEL_LEFT: f32 = 28.0;
 const LABEL_RIGHT: f32 = 8.0;
+const EMOJI_SIZE: Vec2 = vec2(19.0, 19.0);
+
+enum CellContent {
+    Text(Arc<Galley>),
+    Emoji(TextureId),
+}
+
+impl CellContent {
+    fn size(&self) -> Vec2 {
+        match self {
+            Self::Text(galley) => galley.size(),
+            Self::Emoji(_) => EMOJI_SIZE,
+        }
+    }
+
+    fn paint(self, painter: &Painter, anchor: Pos2, text_color: Color32) {
+        match self {
+            Self::Text(galley) if galley.mesh_bounds.is_positive() => {
+                painter.galley(
+                    pos2(anchor.x, anchor.y - galley.rect.center().y),
+                    galley,
+                    text_color,
+                );
+            }
+            Self::Emoji(texture) => {
+                let rect = Rect::from_min_size(anchor - vec2(0.0, EMOJI_SIZE.y / 2.0), EMOJI_SIZE);
+                painter.image(
+                    texture,
+                    rect,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+            Self::Text(_) => {}
+        }
+    }
+}
 
 struct PanelStyle {
     transparent_corners: bool,
@@ -138,7 +176,7 @@ fn layout_cells(
     max_width: f32,
     show_pager: bool,
     label_left: f32,
-) -> (Vec2, Vec<(Rect, Arc<Galley>)>) {
+) -> (Vec2, Vec<(Rect, CellContent)>) {
     let content_width = max_width - 2.0 * INSET;
     let label_width = content_width - label_left - LABEL_RIGHT;
     let mut rows = Vec::with_capacity(page.candidates.len());
@@ -148,14 +186,18 @@ fn layout_cells(
     let mut right = INSET;
 
     for candidate in page.candidates {
-        let galley = painter.layout(
-            candidate.text.to_string(),
-            FontId::proportional(15.0),
-            Color32::PLACEHOLDER,
-            label_width,
-        );
-        let width = (label_left + galley.size().x.ceil() + LABEL_RIGHT).clamp(51.0, content_width);
-        let height = ROW_HEIGHT.max(galley.size().y.ceil() + 4.0);
+        let content = match emoji::texture(painter.ctx(), &candidate.text) {
+            Some(texture) => CellContent::Emoji(texture),
+            None => CellContent::Text(painter.layout(
+                candidate.text.to_string(),
+                FontId::proportional(15.0),
+                Color32::PLACEHOLDER,
+                label_width,
+            )),
+        };
+        let size = content.size().ceil();
+        let width = (label_left + size.x + LABEL_RIGHT).clamp(51.0, content_width);
+        let height = ROW_HEIGHT.max(size.y + 4.0);
         if left > INSET && left + width > INSET + content_width {
             left = INSET;
             top += line_height + ROW_GAP;
@@ -163,7 +205,7 @@ fn layout_cells(
         }
         rows.push((
             Rect::from_min_size(pos2(left, top), vec2(width, height)),
-            galley,
+            content,
         ));
         right = right.max(left + width);
         if layout == CandidateLayout::Vertical {
@@ -236,7 +278,7 @@ fn candidates_with_style(
         Stroke::new(1.0_f32, colors.border),
         StrokeKind::Inside,
     );
-    for (index, (row, galley)) in rows.into_iter().enumerate() {
+    for (index, (row, content)) in rows.into_iter().enumerate() {
         let selected = index == page.selected_index;
         if selected {
             painter.rect_filled(row, 6, colors.selected);
@@ -270,10 +312,11 @@ fn candidates_with_style(
         } else {
             colors.text
         };
-        if galley.mesh_bounds.is_positive() {
-            let top = row.center().y - galley.rect.center().y;
-            painter.galley(pos2(row.left() + label_left, top), galley, text_color);
-        }
+        content.paint(
+            &painter,
+            pos2(row.left() + label_left, row.center().y),
+            text_color,
+        );
         regions.push((row, PanelAction::Select(index)));
     }
     if show_pager {

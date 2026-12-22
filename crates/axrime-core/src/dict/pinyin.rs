@@ -88,6 +88,14 @@ pub struct PinyinDictionary {
 }
 
 impl PinyinDictionary {
+    /// Small default vocabulary for front ends without an installed dictionary.
+    pub fn bundled() -> Result<Self, DictionaryError> {
+        Self::parse(concat!(
+            include_str!("../../tests/fixtures/mini_pinyin.dict.yaml"),
+            include_str!("emoji_keywords.tsv"),
+        ))
+    }
+
     /// Codes contain lowercase syllables separated by single ASCII spaces.
     pub fn parse(source: &str) -> Result<Self, DictionaryError> {
         source::parse(source, validate_pinyin_code).map(Self::from_source)

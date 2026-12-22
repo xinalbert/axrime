@@ -20,6 +20,8 @@ set(AXRIME_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../assets/icons")
 set(AXRIME_IBUS_ICON "${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/256x256/apps/axrime.png")
 install(FILES "${AXRIME_ICON_DIR}/axrime.png" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps")
 install(FILES "${AXRIME_ICON_DIR}/axrime.svg" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps")
+install(FILES "../../axrime-egui/twemoji/NOTICE.txt" "../../axrime-egui/twemoji/LICENSE-GRAPHICS"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/axrime/twemoji")
 install(PROGRAMS "${AXRIME_SETTINGS_BINARY}" DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/axrime" RENAME axrime-settings)
 install(DIRECTORY "${AXRIME_SETTINGS_ASSETS}/" DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/axrime/settings")
 

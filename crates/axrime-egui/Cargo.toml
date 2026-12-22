@@ -16,4 +16,5 @@ egui = "0.33.3"
 egui_software_backend = { version = "0.0.2", default-features = false, features = ["std"], optional = true }
 fluent-bundle = "0.16"
 fontdb = "0.24"
+png = "0.18"
 unic-langid = "0.9"

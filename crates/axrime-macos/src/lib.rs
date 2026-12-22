@@ -25,10 +25,7 @@ fn load_dictionary(settings: Option<&SettingsStore>) -> Result<PinyinDictionary,
             Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
         }
     }
-    PinyinDictionary::parse(include_str!(
-        "../../axrime-core/tests/fixtures/mini_pinyin.dict.yaml"
-    ))
-    .map_err(|error| error.to_string())
+    PinyinDictionary::bundled().map_err(|error| error.to_string())
 }
 
 struct InputSession {

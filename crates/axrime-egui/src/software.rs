@@ -171,7 +171,7 @@ impl PanelFrame {
 #[cfg(test)]
 mod tests {
     use axrime_config::{CandidateLayout, Theme};
-    use axrime_core::{Engine, KeyEvent, KeyOutcome, TableDictionary};
+    use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, TableDictionary};
 
     use super::*;
 
@@ -200,6 +200,51 @@ mod tests {
             session.process_key(second_row),
             KeyOutcome::Commit("乙".into())
         );
+    }
+
+    #[test]
+    fn keyword_emoji_are_drawn_in_color_and_can_be_clicked() {
+        let mut session = Engine::new_pinyin(PinyinDictionary::bundled().unwrap(), 5)
+            .unwrap()
+            .new_session();
+        for letter in "daxiao".chars() {
+            session.process_key(KeyEvent::Char(letter));
+        }
+        let mut panel = SoftwarePanel::new(&["zh-CN"]);
+        let appearance = Appearance {
+            theme: Theme::Dark,
+            layout: CandidateLayout::Horizontal,
+            ..Appearance::default()
+        };
+        let page = session.view().page.unwrap();
+        for _ in 0..2 {
+            panel.draw_compact(page, 2.0, appearance, true, crate::MAX_WIDTH);
+            let ([width, _], bytes) = panel.frame();
+            for &index in &[2, 3] {
+                let (rect, action) = panel.hit_regions()[index];
+                assert_eq!(action, PanelAction::Select(index));
+                let left = (rect.left() * 2.0) as usize;
+                let right = (rect.right() * 2.0) as usize;
+                let top = (rect.top() * 2.0) as usize;
+                let bottom = (rect.bottom() * 2.0) as usize;
+                assert!((top..bottom).any(|row| {
+                    let offset = row * width as usize;
+                    bytes[(offset + left) * 4..(offset + right) * 4]
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|[blue, green, red, alpha]| {
+                            *red > 180 && *green > 110 && *blue < 120 && *alpha == 255
+                        })
+                }));
+            }
+        }
+        let center = panel.hit_regions()[2].0.center() * 2.0;
+        let key = panel
+            .click(center.x, center.y)
+            .and_then(PanelAction::key)
+            .unwrap();
+        assert_eq!(session.process_key(key), KeyOutcome::Commit("🤣".into()));
     }
 
     #[test]

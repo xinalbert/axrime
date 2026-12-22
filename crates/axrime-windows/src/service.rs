@@ -91,10 +91,7 @@ impl ITfFnConfigure_Impl for TextService_Impl {
 pub(crate) fn text_service() -> ITfTextInputProcessorEx {
     static ENGINE: OnceLock<Engine> = OnceLock::new();
     let engine = ENGINE.get_or_init(|| {
-        let dictionary = PinyinDictionary::parse(include_str!(
-            "../../axrime-core/tests/fixtures/mini_pinyin.dict.yaml"
-        ))
-        .expect("bundled pinyin dictionary");
+        let dictionary = PinyinDictionary::bundled().expect("bundled pinyin dictionary");
         Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).expect("valid page size")
     });
 

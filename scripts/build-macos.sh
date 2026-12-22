@@ -23,6 +23,8 @@ mkdir -p "$app/Contents/Resources"
 cp "$native/Info.plist" "$app/Contents/Info.plist"
 cp "$repo_root/assets/icons/AxRime.icns" "$app/Contents/Resources/AxRime.icns"
 cp "$native/AxRimeInputSource.pdf" "$app/Contents/Resources/AxRimeInputSource.pdf"
+cp "$repo_root/crates/axrime-egui/twemoji/NOTICE.txt" "$app/Contents/Resources/Twemoji-NOTICE.txt"
+cp "$repo_root/crates/axrime-egui/twemoji/LICENSE-GRAPHICS" "$app/Contents/Resources/Twemoji-LICENSE.txt"
 for localization in "$native"/*.lproj; do
     ditto "$localization" "$app/Contents/Resources/$(basename "$localization")"
 done

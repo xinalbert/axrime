@@ -229,6 +229,18 @@ int main(int argc, const char *argv[]) {
         NSCAssert([first.committed isEqualToString:@"😀"] && first.marked.length == 0,
                   @"click the candidate while digits remain assigned to Unicode input");
 
+        if (argc == 3) {
+            type(one, @"daxiao");
+            NSCAssert(key(one, @"2", 0) && [first.committed isEqualToString:@"大笑"],
+                      @"preserve the keyword's original number key");
+            type(one, @"daxiao");
+            NSCAssert(key(one, @"=", 0), @"page to the keyword emoji");
+            NSCAssert(waitForCandidateFrameAfter(nil), @"render the keyword emoji page");
+            [one selectAtPoint:NSMakePoint(20, 16)];
+            NSCAssert([first.committed isEqualToString:@"🤣"] && first.marked.length == 0,
+                      @"click the keyword emoji to commit and clear composition");
+        }
+
         type(one, @"nihao");
         NSCAssert(key(one, @"\r", 0) && [first.committed isEqualToString:@"nihao"] && first.marked.length == 0,
                   @"Return commits the typed letters even when Chinese candidates are available");
