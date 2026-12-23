@@ -25,3 +25,9 @@ macOS 候选窗曾在透明的 `NSPanel` 中显示不透明的矩形底色。候
 原生冒烟测试回放 `nihao → Shift 按下 → o 松开 → Shift 松开`。字母按在 Shift 之前时，松开字母曾清掉待处理的 Shift 切换。现在 Shift 仍按下时保留这次切换，松开 Shift 后原样上屏 `nihao` 并进入英文直通。测试同时检查 Shift+A、双 Shift 和失焦会取消切换。
 
 Apple M4、macOS 15.7.7、Rust 1.99.0 release，使用内置小词典与模拟客户端，以每页两项回放 `nihao → = → - → Space`。按 65 ms 间隔从新进程交替运行三组，每组八轮，首次候选按键回调耗时中位数从 32.8 ms 降至 0.30 ms，后续有候选的按键 P95 三次中位数从 1.26 ms 降至 0.18 ms。后台绘制和 AppKit 发布单独计时，首次画面在 10–53 ms 内交给窗口。无间隔回放 20 轮时，同样口径的回调 P95 从 9.94 ms 降至 0.08 ms。计时截止于回调返回或 AppKit 发布，不含显示器扫描输出。
+
+## 行内预编辑的显示样式
+
+用原生冒烟测试回放 `nihao`。旧版 AxRime 向 `setMarkedText` 传入普通 `NSString`，客户端使用自己的预编辑显示样式，有的输入框会显示整块选区底色。AxRime 现在通过 InputMethodKit 的 `markForStyle` 给行内预编辑附上系统的原始输入样式，选区长度仍是零。对应的鼠须管 1.1.2（`876adebaf2f612951dcdca8a591de65401222b9a`）源码入口为 `sources/SquirrelInputController.swift` 中的 `show(preedit:selRange:caretPos:)`。
+
+[原生冒烟测试](../../crates/axrime-macos/native/smoke.m)验证整段预编辑带下划线和分段标记，属性中没有背景色，翻页后仍能正常选词和清空。`markForStyle` 每次调用都会分配分段标记，测试验证标记存在即可。背景色的最终显示仍需在目标应用验收。

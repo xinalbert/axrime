@@ -377,6 +377,7 @@ static BOOL englishMode;
 
 @implementation AxrimeClientSession {
     AxrimeSession *_session;
+    __weak IMKInputController *_inputController;
     NSString *_markedText;
     BOOL _sensitive;
     BOOL _shiftDown;
@@ -384,9 +385,10 @@ static BOOL englishMode;
     id<IMKTextInput> _client;
 }
 
-- (instancetype)init {
+- (instancetype)initWithInputController:(IMKInputController *)controller {
     self = [super init];
     if (self) {
+        _inputController = controller;
         _session = axrime_session_new();
         _pendingShiftKey = NSNotFound;
         if (!candidatePanel) {
@@ -536,7 +538,10 @@ static BOOL englishMode;
     NSString *preedit = stringFromText(axrime_session_preedit(_session));
     if ((_markedText.length || preedit.length) && ![_markedText isEqualToString:preedit]) {
         _markedText = preedit;
-        [client setMarkedText:preedit selectionRange:NSMakeRange(preedit.length, 0) replacementRange:replace];
+        const NSRange range = NSMakeRange(0, preedit.length);
+        NSDictionary *style = [_inputController markForStyle:kTSMHiliteSelectedRawText atRange:range];
+        NSAttributedString *marked = [[NSAttributedString alloc] initWithString:preedit attributes:style];
+        [client setMarkedText:marked selectionRange:NSMakeRange(preedit.length, 0) replacementRange:replace];
     }
     if (!axrime_session_has_candidates(_session)) {
         [candidatePanel hideFor:self];
@@ -556,7 +561,7 @@ static BOOL englishMode;
 - (instancetype)initWithServer:(IMKServer *)server delegate:(id)delegate client:(id)client {
     self = [super initWithServer:server delegate:delegate client:client];
     if (self) {
-        _composition = [AxrimeClientSession new];
+        _composition = [[AxrimeClientSession alloc] initWithInputController:self];
     }
     return self;
 }

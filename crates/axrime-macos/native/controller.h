@@ -4,6 +4,7 @@
 @end
 
 @interface AxrimeClientSession : NSObject
+- (instancetype)initWithInputController:(IMKInputController *)controller;
 - (void)activate:(id<IMKTextInput>)client;
 - (void)deactivate;
 - (void)cancel;

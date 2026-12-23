@@ -15,21 +15,25 @@ Boolean AxrimeSmokeSecureEventInputEnabled(void) {
 
 @interface TestClient : NSObject
 @property(nonatomic, copy) NSString *marked;
+@property(nonatomic, copy) NSAttributedString *attributedMarked;
 @property(nonatomic) NSUInteger markedUpdates;
 @property(nonatomic, copy) NSString *committed;
 @end
 
 @implementation TestClient
-- (void)setMarkedText:(NSString *)text selectionRange:(NSRange)selection replacementRange:(NSRange)replacement {
+- (void)setMarkedText:(id)text selectionRange:(NSRange)selection replacementRange:(NSRange)replacement {
     (void)replacement;
-    NSCAssert(selection.location == text.length, @"caret is at the end of marked text");
-    self.marked = text;
+    self.attributedMarked = [text isKindOfClass:NSAttributedString.class] ? text : nil;
+    self.marked = self.attributedMarked ? self.attributedMarked.string : text;
+    NSCAssert(selection.location == self.marked.length && selection.length == 0,
+              @"keep a collapsed caret at the end of marked text");
     self.markedUpdates++;
 }
 - (void)insertText:(NSString *)text replacementRange:(NSRange)replacement {
     (void)replacement;
     self.committed = text;
     self.marked = @"";
+    self.attributedMarked = nil;
 }
 - (NSRange)markedRange {
     return NSMakeRange(10, self.marked.length);
@@ -205,7 +209,7 @@ static void checkDictionaryReload(AxrimeClientSession *session, TestClient *clie
     NSCAssert([dictionary writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL],
               @"replace the managed dictionary as import does");
     TestClient *other = [TestClient new];
-    AxrimeClientSession *second = [AxrimeClientSession new];
+    AxrimeClientSession *second = [[AxrimeClientSession alloc] initWithInputController:controller];
     [second activate:(id<IMKTextInput>)other];
     NSCAssert(waitForDictionaryWord(second, other, @"拟"), @"load the imported dictionary automatically");
     [second deactivate];
@@ -302,14 +306,22 @@ int main(int argc, const char *argv[]) {
         NSMenuItem *redeployItem = [menu itemAtIndex:redeployIndex];
         TestClient *first = [TestClient new];
         TestClient *second = [TestClient new];
-        AxrimeClientSession *one = [AxrimeClientSession new];
-        AxrimeClientSession *two = [AxrimeClientSession new];
+        AxrimeClientSession *one = [[AxrimeClientSession alloc] initWithInputController:controller];
+        AxrimeClientSession *two = [[AxrimeClientSession alloc] initWithInputController:controller];
 
         [one activate:(id<IMKTextInput>)first];
         NSCAssert(!key(one, @"-", 0) && !key(one, @"=", 0),
                   @"pass punctuation through outside composition");
         type(one, @"nihao");
         NSCAssert([first.marked isEqualToString:@"nihao"], @"show pinyin as marked text");
+        const NSRange range = NSMakeRange(0, first.marked.length);
+        const NSDictionary *style = [controller markForStyle:kTSMHiliteSelectedRawText atRange:range];
+        NSRange styledRange = NSMakeRange(0, 0);
+        NSDictionary *attributes = [first.attributedMarked attributesAtIndex:0 effectiveRange:&styledRange];
+        NSCAssert([attributes[NSUnderlineStyleAttributeName] isEqual:style[NSUnderlineStyleAttributeName]] &&
+                  attributes[NSMarkedClauseSegmentAttributeName] &&
+                  !attributes[NSBackgroundColorAttributeName] && NSEqualRanges(styledRange, range),
+                  @"send the system's underlined raw-input style across the whole preedit");
         NSCAssert(!visibleCandidatePanel(), @"typing returns before the first frame is presented");
         NSWindow *verticalPanel = waitForCandidateFrameAfter(nil);
         NSCAssert(verticalPanel, @"publish the rendered candidate frame");
