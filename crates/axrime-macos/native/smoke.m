@@ -397,6 +397,25 @@ int main(int argc, const char *argv[]) {
         NSCAssert([first.committed isEqualToString:@"😀"] && first.marked.length == 0,
                   @"click the candidate while digits remain assigned to Unicode input");
 
+        type(one, @"u+1fae0");
+        NSWindow *emojiPanel = waitForCandidateFrameAfter(nil);
+        NSCAssert(emojiPanel, @"show a Unicode candidate without a bundled emoji image");
+        CGImageRef emojiImage = (__bridge CGImageRef)emojiPanel.contentView.layer.contents;
+        CFDataRef emojiData = CGDataProviderCopyData(CGImageGetDataProvider(emojiImage));
+        const UInt8 *emojiPixels = CFDataGetBytePtr(emojiData);
+        BOOL foundEmojiColor = NO;
+        for (CFIndex i = 0; i + 3 < CFDataGetLength(emojiData); i += 4) {
+            if (emojiPixels[i] < 120 && emojiPixels[i + 1] > 110 && emojiPixels[i + 2] > 180) {
+                foundEmojiColor = YES;
+                break;
+            }
+        }
+        CFRelease(emojiData);
+        NSCAssert(foundEmojiColor, @"draw the melting face in color using the system emoji font");
+        [one selectAtPoint:NSMakePoint(20, 16)];
+        NSCAssert([first.committed isEqualToString:@"🫠"] && first.marked.length == 0,
+                  @"click the system-rendered emoji to commit the original text");
+
         if (argc == 3) {
             type(one, @"daxiao");
             NSCAssert(key(one, @"2", 0) && [first.committed isEqualToString:@"大笑"],

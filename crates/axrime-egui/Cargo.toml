@@ -6,7 +6,7 @@ rust-version.workspace = true
 license-file.workspace = true
 
 [features]
-software = ["dep:egui_software_backend"]
+software = ["dep:egui_software_backend", "dep:swash"]
 
 [dependencies]
 ab_glyph = "0.2"
@@ -21,3 +21,6 @@ unic-langid = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 memmap2 = "0.9"
+
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+swash = { version = "0.2.11", optional = true }

@@ -1,4 +1,5 @@
 #import <Carbon/Carbon.h>
+#import <CoreText/CoreText.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CATransaction.h>
 
@@ -10,6 +11,39 @@ static NSString *stringFromText(AxrimeText text) {
         return @"";
     }
     return [[NSString alloc] initWithBytes:text.bytes length:text.len encoding:NSUTF8StringEncoding];
+}
+
+static bool rasterizeSystemEmoji(AxrimeText text, uint8_t *rgba, size_t side) {
+    CTFontRef font = CTFontCreateWithName(CFSTR("AppleColorEmoji"), (CGFloat)side * 0.8, NULL);
+    NSAttributedString *emoji = [[NSAttributedString alloc]
+        initWithString:stringFromText(text)
+        attributes:@{(__bridge NSString *)kCTFontAttributeName: (__bridge id)font}];
+    CFRelease(font);
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)emoji);
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    bool drawn = false;
+    if (CFArrayGetCount(runs) == 1 && CTLineGetGlyphCount(line) == 1) {
+        CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, 0);
+        CTFontRef runFont = CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+        if (runFont && (CTFontGetSymbolicTraits(runFont) & kCTFontTraitColorGlyphs)) {
+            CGColorSpaceRef colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGContextRef bitmap = CGBitmapContextCreate(rgba, side, side, 8, side * 4, colorSpace,
+                kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+            CGColorSpaceRelease(colorSpace);
+            if (bitmap) {
+                const CGRect bounds = CTLineGetImageBounds(line, bitmap);
+                if (!CGRectIsEmpty(bounds)) {
+                    CGContextSetTextPosition(bitmap, (CGFloat)side / 2.0 - CGRectGetMidX(bounds),
+                                             (CGFloat)side / 2.0 - CGRectGetMidY(bounds));
+                    CTLineDraw(line, bitmap);
+                    drawn = true;
+                }
+                CGContextRelease(bitmap);
+            }
+        }
+    }
+    CFRelease(line);
+    return drawn;
 }
 
 static NSScreen *screenForPoint(NSPoint point) {
@@ -150,7 +184,7 @@ static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
                 NSString *languages = [NSLocale.preferredLanguages componentsJoinedByString:@"\n"];
                 NSData *data = [languages dataUsingEncoding:NSUTF8StringEncoding];
                 const uint8_t *bytes = data.length ? data.bytes : (const uint8_t *)"";
-                self->_renderer = axrime_panel_new((AxrimeText){bytes, data.length});
+                self->_renderer = axrime_panel_new((AxrimeText){bytes, data.length}, rasterizeSystemEmoji);
             }
         });
     }

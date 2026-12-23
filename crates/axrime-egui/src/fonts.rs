@@ -185,18 +185,22 @@ fn font_definitions(faces: impl IntoIterator<Item = &'static SystemFace>) -> Fon
     fonts
 }
 
+pub(crate) fn database() -> &'static Database {
+    static DATABASE: OnceLock<Database> = OnceLock::new();
+    DATABASE.get_or_init(|| {
+        let mut database = Database::new();
+        database.load_system_fonts();
+        database
+    })
+}
+
 /// Add installed CJK and symbol faces after egui's built-in fonts.
 ///
 /// The first preferred Chinese language selects regional Han glyph forms.
 /// Installed faces are discovered once per process.
 pub fn set_system_fonts(context: &Context, languages: impl IntoIterator<Item = impl AsRef<str>>) {
-    static DATABASE: OnceLock<Database> = OnceLock::new();
     static COMMON: OnceLock<Vec<SystemFace>> = OnceLock::new();
-    let database = DATABASE.get_or_init(|| {
-        let mut database = Database::new();
-        database.load_system_fonts();
-        database
-    });
+    let database = database();
     let han = HanVariant::preferred(languages).fonts(database);
     let common = COMMON.get_or_init(|| {
         SUPPLEMENTS

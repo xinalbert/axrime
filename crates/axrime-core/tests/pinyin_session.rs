@@ -106,6 +106,31 @@ fn emoji_candidate_can_be_selected_on_the_next_page() {
 }
 
 #[test]
+fn time_keyword_suggests_a_clock_after_the_word() {
+    let mut session = new_session(concat!(
+        "name: clock\nversion: 1\n...\n",
+        "时间\tshi jian\t100\n事件\tshi jian\t80\n实践\tshi jian\t60\n",
+    ));
+    type_code(&mut session, "shijian");
+    let view = session.view();
+    assert_eq!(view.preedit, "shijian");
+    let page = view.page.unwrap();
+    let texts: Vec<_> = page
+        .candidates
+        .iter()
+        .map(|candidate| candidate.text.as_ref())
+        .collect();
+    assert_eq!(texts, ["时间", "🕒", "事件", "实践"]);
+    assert_eq!(page.candidates[1].match_kind, MatchKind::Emoji);
+    assert_eq!(page.candidates[1].input_range, 0.."shijian".len());
+    assert_eq!(
+        session.process_key(KeyEvent::Char('2')),
+        KeyOutcome::Commit("🕒".into())
+    );
+    assert_eq!(session.view().preedit, "");
+}
+
+#[test]
 fn utility_modes_keep_digits_as_input_and_commit_the_displayed_result() {
     let mut session = new_session(SHORTCUTS);
     session.set_learning(Some(std::sync::Arc::default()));

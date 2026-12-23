@@ -199,7 +199,7 @@ fn layout_cells(
     let mut right = INSET;
 
     for candidate in page.candidates {
-        let content = match emoji::texture(painter.ctx(), &candidate.text) {
+        let content = match emoji::texture(painter.ctx(), candidate) {
             Some(texture) => CellContent::Emoji(texture),
             None => CellContent::Text(painter.layout(
                 candidate.text.to_string(),

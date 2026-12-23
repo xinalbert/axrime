@@ -31,3 +31,7 @@ Apple M4、macOS 15.7.7、Rust 1.99.0 release，使用内置小词典与模拟�
 用原生冒烟测试回放 `nihao`。旧版 AxRime 向 `setMarkedText` 传入普通 `NSString`，客户端使用自己的预编辑显示样式，有的输入框会显示整块选区底色。AxRime 现在通过 InputMethodKit 的 `markForStyle` 给行内预编辑附上系统的原始输入样式，选区长度仍是零。对应的鼠须管 1.1.2（`876adebaf2f612951dcdca8a591de65401222b9a`）源码入口为 `sources/SquirrelInputController.swift` 中的 `show(preedit:selRange:caretPos:)`。
 
 [原生冒烟测试](../../crates/axrime-macos/native/smoke.m)验证整段预编辑带下划线和分段标记，属性中没有背景色，翻页后仍能正常选词和清空。`markForStyle` 每次调用都会分配分段标记，测试验证标记存在即可。背景色的最终显示仍需在目标应用验收。
+
+## 候选窗的系统彩色表情
+
+在没有内置贴图时，普通 egui 字体绘制无法显示 Apple Color Emoji 的彩色字形。macOS 后台渲染队列用 Core Text 将单个彩色字形绘成透明纹理，复用候选窗的纹理缓存和选词区域。原生冒烟测试用 `u+1fae0` 验证没有内置贴图的 🫠 能显示为彩色，点击后上屏同一字符。

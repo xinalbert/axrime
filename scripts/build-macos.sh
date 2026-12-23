@@ -34,7 +34,7 @@ plutil -lint "$app/Contents/Info.plist"
 xcrun clang -fobjc-arc -Wall -Wextra -Werror \
     "$native/main.m" "$native/controller.m" "$target_dir/release/libaxrime_macos.a" \
     -framework AppKit -framework Carbon -framework CoreGraphics -framework InputMethodKit \
-    -framework QuartzCore -framework Security -liconv \
+    -framework CoreText -framework QuartzCore -framework Security -liconv \
     -o "$app/Contents/MacOS/AxRime"
 codesign --force --sign "${AXRIME_CODESIGN_IDENTITY:--}" "$app/Contents/MacOS/axrime-settings"
 codesign --sign "${AXRIME_CODESIGN_IDENTITY:--}" "$app"

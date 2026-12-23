@@ -42,7 +42,9 @@ void axrime_panel_page_free(AxrimePanelPage *page);
 
 // Use the renderer on one serial queue. Pixels stay valid until the next draw
 // or until the renderer is freed. The caller owns the returned hit regions.
-AxrimePanel *axrime_panel_new(AxrimeText languages);
+// An emoji rasterizer writes a square, premultiplied RGBA image in row order.
+typedef bool (*AxrimeEmojiRasterizer)(AxrimeText text, uint8_t *rgba, size_t side);
+AxrimePanel *axrime_panel_new(AxrimeText languages, AxrimeEmojiRasterizer rasterize_emoji);
 void axrime_panel_free(AxrimePanel *panel);
 AxrimePanelPixels axrime_panel_draw(AxrimePanel *panel, const AxrimePanelPage *page, float scale, bool dark, float max_width);
 void axrime_panel_hits_free(AxrimePanelHits *hits);

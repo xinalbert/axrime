@@ -30,6 +30,14 @@ impl SoftwarePanel {
         }
     }
 
+    /// Set a platform emoji renderer before the panel's first draw.
+    pub fn set_emoji_rasterizer(
+        &mut self,
+        rasterize: impl Fn(&str) -> Option<egui::ColorImage> + Send + Sync + 'static,
+    ) {
+        crate::emoji::set_rasterizer(&self.context, rasterize);
+    }
+
     /// Render into a tightly packed, top-down BGRA buffer.
     pub fn draw(
         &mut self,

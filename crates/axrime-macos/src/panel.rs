@@ -3,7 +3,7 @@ use std::slice;
 use axrime_config::Appearance;
 use axrime_core::{Candidate, CandidatePage};
 use axrime_egui::{PanelAction, SoftwarePanel};
-use egui::{Pos2, Rect};
+use egui::{ColorImage, Pos2, Rect};
 
 use crate::{InputSession, Text, process_key};
 
@@ -68,12 +68,24 @@ unsafe extern "C" fn axrime_panel_page_free(page: *mut PanelPage) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn axrime_panel_new(languages: Text) -> *mut SoftwarePanel {
+unsafe extern "C" fn axrime_panel_new(
+    languages: Text,
+    rasterize_emoji: Option<extern "C" fn(Text, *mut u8, usize) -> bool>,
+) -> *mut SoftwarePanel {
     // SAFETY: Objective-C provides an NSData-backed UTF-8 span, valid for this call.
     let languages = unsafe { slice::from_raw_parts(languages.bytes, languages.len) };
     let languages = std::str::from_utf8(languages).unwrap_or_default();
     let languages: Vec<_> = languages.lines().collect();
-    Box::into_raw(Box::new(SoftwarePanel::new(&languages)))
+    let mut panel = SoftwarePanel::new(&languages);
+    if let Some(rasterize_emoji) = rasterize_emoji {
+        panel.set_emoji_rasterizer(move |text| {
+            const SIDE: usize = 64;
+            let mut rgba = vec![0; SIDE * SIDE * 4];
+            rasterize_emoji(Text::new(text), rgba.as_mut_ptr(), SIDE)
+                .then(|| ColorImage::from_rgba_premultiplied([SIDE, SIDE], &rgba))
+        });
+    }
+    Box::into_raw(Box::new(panel))
 }
 
 #[unsafe(no_mangle)]
