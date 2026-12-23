@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use axrime_config::Error as ConfigError;
+use axrime_config::{Error as ConfigError, LearningSyncPreview, LearningSyncRevision};
 use axrime_core::{LearnedFrequencies, RimeLearningImport};
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::header;
@@ -26,6 +26,15 @@ pub(super) fn routes() -> Router<Arc<Server>> {
             "/dictionary/learning/import-rime",
             post(preview_rime_import).layer(DefaultBodyLimit::disable()),
         )
+        .route("/dictionary/learning/sync/export", post(export_sync))
+        .route(
+            "/dictionary/learning/sync/preview",
+            post(preview_sync).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/dictionary/learning/sync/apply",
+            post(apply_sync).layer(DefaultBodyLimit::disable()),
+        )
 }
 
 #[derive(Deserialize)]
@@ -38,6 +47,12 @@ struct Update {
 struct RimeImport {
     source: String,
     frequencies: LearnedFrequencies,
+}
+
+#[derive(Deserialize)]
+struct SyncUpdate {
+    source: String,
+    revision: LearningSyncRevision,
 }
 
 async fn read(State(state): State<Arc<Server>>) -> Result<Json<LearnedFrequencies>, ApiError> {
@@ -80,14 +95,48 @@ async fn preview_rime_import(
 
 async fn export(State(state): State<Arc<Server>>) -> Result<impl IntoResponse, ApiError> {
     let yaml = config_io(move || Ok(state.store.learned_frequencies()?.to_yaml()?)).await?;
-    Ok((
+    Ok(yaml_attachment(
+        yaml,
+        "attachment; filename=AxRime-learning.yaml",
+    ))
+}
+
+async fn export_sync(State(state): State<Arc<Server>>) -> Result<impl IntoResponse, ApiError> {
+    let yaml = config_io(move || state.store.export_learning_sync()).await?;
+    Ok(yaml_attachment(
+        yaml,
+        "attachment; filename=AxRime-learning-sync.yaml",
+    ))
+}
+
+async fn preview_sync(
+    State(state): State<Arc<Server>>,
+    source: String,
+) -> Result<Json<LearningSyncPreview>, ApiError> {
+    config_io(move || state.store.preview_learning_sync(&source))
+        .await
+        .map(Json)
+}
+
+async fn apply_sync(
+    State(state): State<Arc<Server>>,
+    Json(update): Json<SyncUpdate>,
+) -> Result<Json<LearnedFrequencies>, ApiError> {
+    config_io(move || {
+        state
+            .store
+            .apply_learning_sync(&update.source, &update.revision)
+    })
+    .await
+    .map(Json)
+}
+
+fn yaml_attachment(yaml: String, disposition: &'static str) -> impl IntoResponse {
+    (
         [
             (header::CONTENT_TYPE, "application/yaml; charset=utf-8"),
-            (
-                header::CONTENT_DISPOSITION,
-                "attachment; filename=AxRime-learning.yaml",
-            ),
+            (header::CONTENT_DISPOSITION, disposition),
         ],
         yaml,
-    ))
+    )
 }

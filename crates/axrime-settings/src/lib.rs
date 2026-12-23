@@ -354,10 +354,20 @@ impl From<ConfigError> for ApiError {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "invalid_learned_frequencies",
             ),
+            ConfigError::LearningSyncYaml(_)
+            | ConfigError::LearningSyncVersion(_)
+            | ConfigError::LearningSyncHistory => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "invalid_learning_sync")
+            }
             ConfigError::PersonalDictionary(_) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "invalid_personal_dictionary",
             ),
+            ConfigError::PersonalSyncYaml(_)
+            | ConfigError::PersonalSyncVersion(_)
+            | ConfigError::PersonalSyncHistory => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "invalid_personal_sync")
+            }
             ConfigError::CandidateCount(_) => (StatusCode::UNPROCESSABLE_ENTITY, "candidate_count"),
             _ => (StatusCode::INTERNAL_SERVER_ERROR, "config"),
         };

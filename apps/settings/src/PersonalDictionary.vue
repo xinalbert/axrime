@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, watchEffect } from 'vue';
 import {
-  describeError, downloadFile, exportPersonalDictionary, getPersonalDictionary, readPersonalBackup, readRimePersonalExport,
-  savePersonalDictionary, type PersonalDictionary, type PersonalEntry,
+  applyPersonalSync, describeError, downloadFile, exportPersonalDictionary, exportPersonalSync,
+  getPersonalDictionary, previewPersonalSync, readPersonalBackup, readRimePersonalExport, savePersonalDictionary,
+  type PersonalDictionary, type PersonalEntry, type PersonalSyncPreview,
 } from './api';
 import { translate, type Locale } from './i18n';
 
@@ -15,14 +16,28 @@ const text = ref('');
 const code = ref('');
 const fileInput = ref<HTMLInputElement>();
 const rimeInput = ref<HTMLInputElement>();
+const syncInput = ref<HTMLInputElement>();
 const busy = ref(false);
 const conflict = ref(false);
 const feedback = ref<{ message: string; detail?: string; skipped?: { count: number; first: number } }>();
+const sync = ref<{ file: File; preview: PersonalSyncPreview }>();
 const pageSize = 50;
 const page = ref(1);
+const syncPage = ref(1);
 const pageCount = computed(() => Math.max(1, Math.ceil(entries.value.length / pageSize)));
 const pageStart = computed(() => (page.value - 1) * pageSize);
 const visibleEntries = computed(() => entries.value.slice(pageStart.value, pageStart.value + pageSize));
+const syncEntries = computed(() => {
+  const preview = sync.value?.preview;
+  if (!preview) return [];
+  return [
+    ...preview.removed.entries.map(entry => ({ entry, label: 'personal-sync-removed' })),
+    ...preview.added.entries.map(entry => ({ entry, label: 'personal-sync-added' })),
+  ];
+});
+const syncPageCount = computed(() => Math.ceil(syncEntries.value.length / pageSize));
+const syncPageStart = computed(() => (syncPage.value - 1) * pageSize);
+const visibleSyncEntries = computed(() => syncEntries.value.slice(syncPageStart.value, syncPageStart.value + pageSize));
 watch(pageCount, count => { page.value = Math.min(page.value, count); });
 const key = (entry: PersonalEntry) => JSON.stringify([entry.text, entry.code]);
 const dirty = computed(() => {
@@ -31,7 +46,8 @@ const dirty = computed(() => {
 });
 const canAdd = computed(() => !!saved.value && !busy.value && !conflict.value
   && !!text.value.trim() && /^[a-z]+(?: [a-z]+)*$/.test(code.value.trim()));
-watchEffect(() => emit('pending', busy.value || dirty.value));
+const canSync = computed(() => !!saved.value && !busy.value && !dirty.value && !conflict.value);
+watchEffect(() => emit('pending', busy.value || dirty.value || !!sync.value));
 
 async function run(operation: () => Promise<void>) {
   if (busy.value) return;
@@ -50,6 +66,7 @@ async function run(operation: () => Promise<void>) {
 
 function load() {
   return run(async () => {
+    sync.value = undefined;
     saved.value = await getPersonalDictionary();
     entries.value = saved.value.entries.slice();
     page.value = 1;
@@ -74,6 +91,7 @@ function save() {
   const expected = saved.value;
   if (!expected || !dirty.value || conflict.value) return;
   return run(async () => {
+    sync.value = undefined;
     saved.value = await savePersonalDictionary({
       dictionary: { version: expected.version, entries: entries.value },
       expected,
@@ -106,6 +124,34 @@ function chooseBackup(event: Event, format: 'axrime' | 'rime') {
 
 function download() {
   return run(async () => downloadFile(await exportPersonalDictionary(), 'AxRime-personal.yaml'));
+}
+
+function downloadSync() {
+  return run(async () => downloadFile(await exportPersonalSync(), 'AxRime-personal-sync.yaml'));
+}
+
+function chooseSync(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || !canSync.value) return;
+  return run(async () => {
+    sync.value = undefined;
+    syncPage.value = 1;
+    sync.value = { file, preview: await previewPersonalSync(file) };
+  });
+}
+
+function confirmSync() {
+  const selected = sync.value;
+  if (!selected || !canSync.value) return;
+  return run(async () => {
+    sync.value = undefined;
+    saved.value = await applyPersonalSync(selected.file, selected.preview.revision);
+    entries.value = saved.value.entries.slice();
+    page.value = 1;
+    feedback.value = { message: 'personal-sync-applied' };
+  });
 }
 
 function discard() {
@@ -145,6 +191,32 @@ onMounted(load);
       <button v-if="conflict || !dirty" type="button" :disabled="busy" @click="load">{{ t('personal-reload') }}</button>
       <button v-else-if="dirty" type="button" :disabled="busy" @click="discard">{{ t('personal-discard') }}</button>
       <button type="button" :disabled="busy || !dirty || conflict" @click="save">{{ t('personal-save') }}</button>
+    </div>
+    <h3>{{ t('personal-sync-heading') }}</h3>
+    <p>{{ t('personal-sync-description') }}</p>
+    <div class="backup-actions">
+      <input ref="syncInput" type="file" accept=".yaml,.yml,application/yaml" hidden @change="chooseSync" />
+      <button type="button" :disabled="!canSync || !!sync" @click="downloadSync">{{ t('personal-sync-export') }}</button>
+      <button type="button" :disabled="!canSync" @click="syncInput?.click()">{{ t('personal-sync-import') }}</button>
+    </div>
+    <div v-if="sync">
+      <p role="status">
+        {{ t('personal-sync-preview', { added: sync.preview.added.entries.length, removed: sync.preview.removed.entries.length }) }}
+      </p>
+      <ul v-if="visibleSyncEntries.length" class="personal-entries">
+        <li v-for="{ entry, label } in visibleSyncEntries" :key="key(entry)">
+          <span>{{ t(label) }} {{ entry.text }} <code>{{ entry.code }}</code></span>
+        </li>
+      </ul>
+      <div v-if="syncPageCount > 1" class="backup-actions">
+        <button type="button" :disabled="busy || syncPage === 1" @click="syncPage--">{{ t('personal-previous-page') }}</button>
+        <button type="button" :disabled="busy || syncPage === syncPageCount" @click="syncPage++">{{ t('personal-next-page') }}</button>
+        <span role="status">{{ t('personal-page', { page: syncPage, pages: syncPageCount, entries: syncEntries.length }) }}</span>
+      </div>
+      <div class="backup-actions">
+        <button type="button" :disabled="!canSync" @click="confirmSync">{{ t('personal-sync-apply') }}</button>
+        <button type="button" :disabled="busy" @click="sync = undefined">{{ t('personal-sync-cancel') }}</button>
+      </div>
     </div>
     <p v-if="feedback" role="status">
       {{ t(feedback.message) }}

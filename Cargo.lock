@@ -90,6 +90,7 @@ dependencies = [
  "axrime-core",
  "dirs",
  "fs2",
+ "getrandom",
  "rusqlite",
  "schemars",
  "serde",

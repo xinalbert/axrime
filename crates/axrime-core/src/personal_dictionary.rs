@@ -108,6 +108,12 @@ impl PersonalDictionary {
         })
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.entries
+            .iter()
+            .map(|entry| (entry.text.as_str(), entry.code.as_str()))
+    }
+
     pub(crate) fn entries(&self) -> &BTreeSet<PersonalEntry> {
         &self.entries
     }

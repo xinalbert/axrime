@@ -4,9 +4,10 @@ use std::sync::Arc;
 use axrime_core::{Candidate, LearnedEntry, LearnedFrequencies};
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
+use crate::learning_sync::{self, SYNC_DATABASE_VERSION};
 use crate::{Error, SettingsStore};
 
-const VERSION: i64 = 1;
+pub(crate) const VERSION: i64 = 1;
 
 /// Shares an immutable ranking snapshot across sessions and reads only changed
 /// counts after a selection. Explicit edits invalidate the full snapshot.
@@ -65,7 +66,7 @@ impl SettingsStore {
         self.path_with_suffix(".learning.yaml")
     }
 
-    fn open_learning_database(&self, create: bool) -> Result<Option<Connection>, Error> {
+    pub(crate) fn open_learning_database(&self, create: bool) -> Result<Option<Connection>, Error> {
         let path = self.learned_database_path();
         let database_store = SettingsStore::new(path.clone());
         let legacy = SettingsStore::new(self.learned_frequencies_path());
@@ -122,10 +123,10 @@ impl SettingsStore {
                 }
                 transaction.pragma_update(None, "user_version", VERSION)?;
                 transaction.commit()?;
-            } else if version != VERSION {
+            } else if !matches!(version, VERSION | SYNC_DATABASE_VERSION) {
                 return Err(Error::LearningDatabaseVersion(version));
             }
-        } else if version != VERSION {
+        } else if !matches!(version, VERSION | SYNC_DATABASE_VERSION) {
             return Err(Error::LearningDatabaseVersion(version));
         }
         Ok(Some(database))
@@ -154,6 +155,9 @@ impl SettingsStore {
             return Err(Error::LearningConflict);
         }
         if frequencies != current {
+            if let Some(replica) = learning_sync::replica(&transaction)? {
+                learning_sync::record_edit(&transaction, &replica, &current, &frequencies)?;
+            }
             let revision = advance_revision(&transaction, true)?;
             transaction.execute("DELETE FROM learned_entries", [])?;
             insert_counts(&transaction, &frequencies, revision)?;
@@ -179,6 +183,7 @@ impl SettingsStore {
             .expect("creation requested");
         let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let revision = advance_revision(&transaction, false)?;
+        let replica = learning_sync::replica(&transaction)?;
         {
             let mut update = transaction.prepare(
                 "INSERT INTO learned_entries (text, code, count, revision) VALUES (?1, ?2, 1, ?3)
@@ -188,6 +193,9 @@ impl SettingsStore {
             )?;
             for (text, code) in keys {
                 update.execute(params![text, code, revision])?;
+                if let Some(replica) = &replica {
+                    learning_sync::add_count(&transaction, text, code, replica, 1)?;
+                }
             }
         }
         transaction.commit()?;
@@ -204,6 +212,9 @@ impl SettingsStore {
             params![text, code],
         )? != 0;
         if removed {
+            if let Some(replica) = learning_sync::replica(&transaction)? {
+                learning_sync::reset(&transaction, text, code, &replica, 0)?;
+            }
             advance_revision(&transaction, true)?;
         }
         transaction.commit()?;
@@ -211,11 +222,14 @@ impl SettingsStore {
     }
 }
 
-fn database_version(database: &Connection) -> Result<i64, rusqlite::Error> {
+pub(crate) fn database_version(database: &Connection) -> Result<i64, rusqlite::Error> {
     database.pragma_query_value(None, "user_version", |row| row.get(0))
 }
 
-fn read_counts(database: &Connection, since: Option<i64>) -> Result<LearnedFrequencies, Error> {
+pub(crate) fn read_counts(
+    database: &Connection,
+    since: Option<i64>,
+) -> Result<LearnedFrequencies, Error> {
     let mut statement = database
         .prepare_cached("SELECT text, code, count FROM learned_entries WHERE revision > ?1")?;
     let rows = statement
@@ -244,7 +258,10 @@ fn insert_counts(
     Ok(())
 }
 
-fn advance_revision(transaction: &Transaction<'_>, replaced: bool) -> Result<i64, rusqlite::Error> {
+pub(crate) fn advance_revision(
+    transaction: &Transaction<'_>,
+    replaced: bool,
+) -> Result<i64, rusqlite::Error> {
     transaction.query_row(
         "UPDATE learning_state
          SET revision = revision + 1, replacement = CASE WHEN ?1 THEN revision + 1 ELSE replacement END

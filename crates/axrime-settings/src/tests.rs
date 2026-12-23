@@ -497,6 +497,172 @@ async fn personal_dictionary_round_trip_deduplicates_and_detects_stale_deletions
 }
 
 #[tokio::test]
+async fn learned_sync_previews_counts_and_detects_an_edit_before_confirmation() {
+    use axrime_core::LearnedFrequencies;
+
+    let dir = tempfile::tempdir().unwrap();
+    let remote_dir = tempfile::tempdir().unwrap();
+    let app = test_router(dir.path());
+    let remote = SettingsStore::new(remote_dir.path().join("config.yaml"));
+    let local = SettingsStore::new(dir.path().join("config.yaml"));
+    let word = "version: 1\nentries:\n- {text: 妮, code: ni, count: 3}\n";
+    let frequencies = LearnedFrequencies::parse(word).unwrap();
+    remote
+        .update_learned_frequencies(frequencies.clone(), LearnedFrequencies::default())
+        .unwrap();
+    let response = test_router(remote_dir.path())
+        .oneshot(post_request("/api/dictionary/learning/sync/export", ORIGIN))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_DISPOSITION],
+        "attachment; filename=AxRime-learning-sync.yaml"
+    );
+    let source =
+        String::from_utf8(to_bytes(response.into_body(), 4096).await.unwrap().to_vec()).unwrap();
+    let preview_request = || {
+        dictionary_request(
+            Method::POST,
+            "/api/dictionary/learning/sync/preview",
+            source.clone(),
+            ORIGIN,
+        )
+    };
+    let apply_request = |revision: &Value| {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/dictionary/learning/sync/apply")
+            .header(header::HOST, HOST)
+            .header(header::AUTHORIZATION, AUTHORIZATION)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"source": source, "revision": revision}).to_string(),
+            ))
+            .unwrap()
+    };
+
+    let reply = app.clone().oneshot(preview_request()).await.unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    let preview: Value =
+        serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(
+        preview["changes"],
+        json!([{"text":"妮", "code":"ni", "before":0, "after":3}])
+    );
+    assert!(!local.learned_database_path().exists());
+
+    local
+        .update_learned_frequencies(frequencies, LearnedFrequencies::default())
+        .unwrap();
+    let reply = app
+        .clone()
+        .oneshot(apply_request(&preview["revision"]))
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::CONFLICT);
+    let reply = app.clone().oneshot(preview_request()).await.unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    let preview: Value =
+        serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(preview["changes"][0]["after"], 6);
+    let reply = app
+        .oneshot(apply_request(&preview["revision"]))
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    assert_eq!(local.learned_frequencies().unwrap().count("妮", "ni"), 6);
+}
+
+#[tokio::test]
+async fn personal_sync_routes_preview_removals_before_applying() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote_dir = tempfile::tempdir().unwrap();
+    let app = test_router(dir.path());
+    let remote_app = test_router(remote_dir.path());
+    let store = SettingsStore::new(dir.path().join("config.yaml"));
+    let remote = SettingsStore::new(remote_dir.path().join("config.yaml"));
+    store.record_personal_phrase("旧词", "jiu ci").unwrap();
+    let seed = store.export_personal_sync().unwrap();
+    let preview = remote.preview_personal_sync(&seed).unwrap();
+    remote
+        .apply_personal_sync(&seed, &preview.revision)
+        .unwrap();
+    remote.remove_user_candidate("旧词", "jiu ci").unwrap();
+    remote.record_personal_phrase("新词", "xin ci").unwrap();
+
+    let exported = remote_app
+        .oneshot(post_request("/api/dictionary/personal/sync/export", ORIGIN))
+        .await
+        .unwrap();
+    assert_eq!(exported.status(), StatusCode::OK);
+    assert_eq!(
+        exported.headers()[header::CONTENT_DISPOSITION],
+        "attachment; filename=AxRime-personal-sync.yaml"
+    );
+    let source =
+        String::from_utf8(to_bytes(exported.into_body(), 4096).await.unwrap().to_vec()).unwrap();
+    let original = std::fs::read(store.personal_dictionary_path()).unwrap();
+    let preview = app
+        .clone()
+        .oneshot(dictionary_request(
+            Method::POST,
+            "/api/dictionary/personal/sync/preview",
+            source.clone(),
+            ORIGIN,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(preview.status(), StatusCode::OK);
+    let preview: Value =
+        serde_json::from_slice(&to_bytes(preview.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(
+        preview["added"]["entries"],
+        json!([{"text":"新词", "code":"xin ci"}])
+    );
+    assert_eq!(
+        preview["removed"]["entries"],
+        json!([{"text":"旧词", "code":"jiu ci"}])
+    );
+    assert_eq!(
+        std::fs::read(store.personal_dictionary_path()).unwrap(),
+        original
+    );
+
+    let apply = |origin| {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/dictionary/personal/sync/apply")
+            .header(header::HOST, HOST)
+            .header(header::ORIGIN, origin)
+            .header(header::AUTHORIZATION, AUTHORIZATION)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "source": source, "revision": preview["revision"] }).to_string(),
+            ))
+            .unwrap()
+    };
+    assert_eq!(
+        app.clone()
+            .oneshot(apply("https://example.test"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let reply = app.clone().oneshot(apply(ORIGIN)).await.unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    let merged: Value =
+        serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(merged, preview["added"]);
+    assert_eq!(
+        app.oneshot(apply(ORIGIN)).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+}
+
+#[tokio::test]
 async fn imports_a_rime_export_into_the_personal_dictionary_draft() {
     let dir = tempfile::tempdir().unwrap();
     let app = test_router(dir.path());

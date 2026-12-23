@@ -3,13 +3,16 @@
 #![forbid(unsafe_code)]
 
 mod learning;
+mod learning_sync;
+mod personal_sync;
 mod snapshot;
+mod user_dictionaries;
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use axrime_core::{LearningError, PersonalDictionary, PersonalDictionaryError};
+use axrime_core::{LearningError, PersonalDictionaryError};
 use schemars::{JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
@@ -17,7 +20,10 @@ use thiserror::Error;
 use yaml_edit::{Mapping, YamlFile};
 
 pub use learning::LearningCache;
+pub use learning_sync::{LearningSyncPreview, LearningSyncRevision};
+pub use personal_sync::{PersonalSyncPreview, PersonalSyncRevision};
 pub use snapshot::SettingsSnapshot;
+pub use user_dictionaries::UserDictionaries;
 
 pub const DEFAULT_CANDIDATE_COUNT: usize = 5;
 const MIN_CANDIDATE_COUNT: usize = 1;
@@ -259,6 +265,12 @@ pub enum Error {
     PersonalDictionary(#[from] PersonalDictionaryError),
     #[error("the personal dictionary changed after it was loaded")]
     PersonalDictionaryConflict,
+    #[error("invalid personal dictionary sync archive: {0}")]
+    PersonalSyncYaml(serde_yaml_ng::Error),
+    #[error("unsupported personal dictionary sync format version {0}")]
+    PersonalSyncVersion(u32),
+    #[error("invalid or conflicting personal dictionary sync history")]
+    PersonalSyncHistory,
     #[error(transparent)]
     Learning(#[from] LearningError),
     #[error("learned frequency database: {0}")]
@@ -267,6 +279,12 @@ pub enum Error {
     LearningDatabaseVersion(i64),
     #[error("learned frequencies or the learning setting changed after they were loaded")]
     LearningConflict,
+    #[error("invalid learned frequency sync archive: {0}")]
+    LearningSyncYaml(serde_yaml_ng::Error),
+    #[error("unsupported learned frequency sync format version {0}")]
+    LearningSyncVersion(u32),
+    #[error("invalid learned frequency sync history")]
+    LearningSyncHistory,
     #[error(
         "input.candidate_count must be between {MIN_CANDIDATE_COUNT} and {MAX_CANDIDATE_COUNT}, got {0}"
     )]
@@ -324,64 +342,6 @@ impl SettingsStore {
 
     pub fn personal_dictionary_path(&self) -> PathBuf {
         self.path_with_suffix(".personal.yaml")
-    }
-
-    pub fn personal_dictionary(&self) -> Result<PersonalDictionary, Error> {
-        SettingsStore::new(self.personal_dictionary_path())
-            .read_source()?
-            .as_deref()
-            .map_or_else(
-                || Ok(PersonalDictionary::default()),
-                |source| Ok(PersonalDictionary::parse(source)?),
-            )
-    }
-
-    pub fn update_personal_dictionary(
-        &self,
-        dictionary: PersonalDictionary,
-        expected: &PersonalDictionary,
-    ) -> Result<PersonalDictionary, Error> {
-        let dictionary = dictionary.validate()?;
-        let store = SettingsStore::new(self.personal_dictionary_path());
-        let (parent, _lock) = store.write_lock()?;
-        let current = self.personal_dictionary()?;
-        if &current != expected {
-            return Err(Error::PersonalDictionaryConflict);
-        }
-        if dictionary != current {
-            store.replace_source(parent, &dictionary.to_yaml()?)?;
-        }
-        Ok(dictionary)
-    }
-
-    /// Merge a newly composed phrase into the editable personal dictionary.
-    pub fn record_personal_phrase(&self, text: &str, code: &str) -> Result<(), Error> {
-        let (_, _settings_lock) = self.write_lock()?;
-        if !self.read()?.input.learn_from_selection {
-            return Ok(());
-        }
-        let store = SettingsStore::new(self.personal_dictionary_path());
-        let (parent, _lock) = store.write_lock()?;
-        let mut dictionary = self.personal_dictionary()?;
-        if dictionary.insert(text, code)? {
-            store.replace_source(parent, &dictionary.to_yaml()?)?;
-        }
-        Ok(())
-    }
-
-    /// Remove a candidate's exact text and code from both user stores.
-    pub fn remove_user_candidate(&self, text: &str, code: &str) -> Result<bool, Error> {
-        let (_, _settings_lock) = self.write_lock()?;
-        let personal_store = SettingsStore::new(self.personal_dictionary_path());
-        let (personal_parent, _personal_lock) = personal_store.write_lock()?;
-        let mut personal = self.personal_dictionary()?;
-        let personal_removed = personal.remove(text, code);
-        // Write frequencies first so a failed personal write leaves the word available to retry.
-        let learning_removed = self.remove_learned_candidate(text, code)?;
-        if personal_removed {
-            personal_store.replace_source(personal_parent, &personal.to_yaml()?)?;
-        }
-        Ok(personal_removed || learning_removed)
     }
 
     pub fn read(&self) -> Result<Settings, Error> {

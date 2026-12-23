@@ -76,6 +76,17 @@ interface RimePersonalImport {
   skipped_lines: number[];
 }
 
+export interface PersonalSyncPreview {
+  revision: string | PersonalDictionary;
+  added: PersonalDictionary;
+  removed: PersonalDictionary;
+}
+
+interface PersonalSyncUpdate {
+  source: string;
+  revision: PersonalSyncPreview['revision'];
+}
+
 export interface LearnedEntry extends PersonalEntry {
   count: number;
 }
@@ -83,6 +94,16 @@ export interface LearnedEntry extends PersonalEntry {
 export interface LearnedFrequencies {
   version: number;
   entries: LearnedEntry[];
+}
+
+export interface LearningSyncPreview {
+  revision: string | LearnedFrequencies;
+  changes: Array<PersonalEntry & { before: number; after: number }>;
+}
+
+interface LearningSyncUpdate {
+  source: string;
+  revision: LearningSyncPreview['revision'];
 }
 
 interface LearningUpdate {
@@ -105,7 +126,7 @@ const token = new URLSearchParams(window.location.hash.slice(1)).get('token');
 async function request(
   path: string,
   method: 'GET' | 'PUT' | 'POST' = 'GET',
-  body?: ConfigUpdate | PersonalDictionaryUpdate | LearningUpdate | RimeLearningImportRequest | File,
+  body?: ConfigUpdate | PersonalDictionaryUpdate | PersonalSyncUpdate | LearningUpdate | LearningSyncUpdate | RimeLearningImportRequest | File,
 ): Promise<Response> {
   const headers = new Headers();
   if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -208,8 +229,34 @@ export async function exportPersonalDictionary(): Promise<Blob> {
   return (await request('/api/dictionary/personal/export')).blob();
 }
 
+export async function exportPersonalSync(): Promise<Blob> {
+  return (await request('/api/dictionary/personal/sync/export', 'POST')).blob();
+}
+
+export async function previewPersonalSync(file: File): Promise<PersonalSyncPreview> {
+  return (await request('/api/dictionary/personal/sync/preview', 'POST', file)).json();
+}
+
+export async function applyPersonalSync(file: File, revision: PersonalSyncPreview['revision']): Promise<PersonalDictionary> {
+  const source = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+  return (await request('/api/dictionary/personal/sync/apply', 'POST', { source, revision })).json();
+}
+
 export async function getLearning(): Promise<LearnedFrequencies> {
   return (await request('/api/dictionary/learning')).json();
+}
+
+export async function exportLearningSync(): Promise<Blob> {
+  return (await request('/api/dictionary/learning/sync/export', 'POST')).blob();
+}
+
+export async function previewLearningSync(file: File): Promise<LearningSyncPreview> {
+  return (await request('/api/dictionary/learning/sync/preview', 'POST', file)).json();
+}
+
+export async function applyLearningSync(file: File, revision: LearningSyncPreview['revision']): Promise<LearnedFrequencies> {
+  const source = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+  return (await request('/api/dictionary/learning/sync/apply', 'POST', { source, revision })).json();
 }
 
 export async function saveLearning(update: LearningUpdate): Promise<LearnedFrequencies> {
