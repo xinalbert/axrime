@@ -3,10 +3,11 @@ use std::sync::Arc;
 use crate::engine::{EngineDictionary, validate_page_size};
 use crate::menu::Menu;
 use crate::punctuation::{Punctuation, Quotes};
+use crate::spelling::zhuyin;
 use crate::translator::{emoji, mixed, script, shortcut, table, utility::Mode};
 use crate::{
-    Candidate, CandidatePage, Engine, KeyEvent, KeyOutcome, LearnedFrequencies, MatchKind,
-    PinyinDictionary, PinyinLayout,
+    AuxiliaryCodes, Candidate, CandidatePage, Engine, KeyEvent, KeyOutcome, LearnedFrequencies,
+    MatchKind, PinyinDictionary, PinyinLayout, TableDictionary, ZhuyinTones,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -21,6 +22,11 @@ pub struct Session {
     dictionary: Arc<EngineDictionary>,
     personal: Option<Arc<PinyinDictionary>>,
     mixed_input: bool,
+    wubi: Option<Arc<TableDictionary>>,
+    zhuyin_tones: Option<Arc<ZhuyinTones>>,
+    direct_auxiliary: bool,
+    auxiliary: Option<Arc<AuxiliaryCodes>>,
+    auxiliary_input: Option<String>,
     pinyin_layout: PinyinLayout,
     input: String,
     previous_word: Option<Box<str>>,
@@ -35,18 +41,17 @@ pub struct Session {
 }
 
 impl Session {
-    pub(crate) fn new(
-        dictionary: Arc<EngineDictionary>,
-        personal: Option<Arc<PinyinDictionary>>,
-        mixed_input: bool,
-        pinyin_layout: PinyinLayout,
-        page_size: usize,
-    ) -> Self {
+    pub(crate) fn new(engine: &Engine) -> Self {
         Self {
-            dictionary,
-            personal,
-            mixed_input,
-            pinyin_layout,
+            dictionary: engine.dictionary.clone(),
+            personal: engine.personal.clone(),
+            mixed_input: engine.mixed_input,
+            wubi: engine.wubi.clone(),
+            auxiliary: engine.auxiliary.clone(),
+            direct_auxiliary: engine.direct_auxiliary,
+            zhuyin_tones: engine.zhuyin_tones.clone(),
+            auxiliary_input: None,
+            pinyin_layout: engine.pinyin_layout,
             input: String::new(),
             previous_word: None,
             learning: None,
@@ -55,21 +60,25 @@ impl Session {
             personal_phrase: None,
             confirmed: Vec::new(),
             preedit: String::new(),
-            menu: Menu::new(page_size),
+            menu: Menu::new(engine.page_size),
             quotes: Quotes::default(),
         }
     }
 
     pub fn view(&self) -> SessionView<'_> {
-        let preedit = if self.confirmed.is_empty() {
-            &self.input
-        } else {
-            &self.preedit
-        };
+        let preedit =
+            if self.confirmed.is_empty() && self.auxiliary_input.is_none() && !self.uses_zhuyin() {
+                &self.input
+            } else {
+                &self.preedit
+            };
         SessionView {
             preedit,
             caret_byte: preedit.len(),
-            page: self.menu.page(),
+            page: self.menu.page().map(|mut page| {
+                page.number_keys &= !self.uses_zhuyin();
+                page
+            }),
         }
     }
 
@@ -94,6 +103,10 @@ impl Session {
     pub fn set_dictionary_from(&mut self, engine: &Engine) {
         if self.input.is_empty() {
             self.dictionary = Arc::clone(&engine.dictionary);
+            self.wubi.clone_from(&engine.wubi);
+            self.auxiliary.clone_from(&engine.auxiliary);
+            self.direct_auxiliary = engine.direct_auxiliary;
+            self.zhuyin_tones.clone_from(&engine.zhuyin_tones);
         }
     }
 
@@ -165,13 +178,22 @@ impl Session {
 
     /// Whether a printable key would be handled, without modifying the session.
     pub fn accepts_char(&self, ch: char) -> bool {
+        if let Some(code) = &self.auxiliary_input {
+            return ch.is_ascii_lowercase()
+                || ch == ' '
+                || (matches!(ch, '1'..='9') && self.menu.page().is_some())
+                || (matches!(ch, '-' | '=')
+                    && self.menu.page().is_some_and(|page| page.is_paginated()))
+                || (ch == ';' && code.is_empty());
+        }
         if self.accepts_utility_input(ch) {
             return true;
         }
         self.utility_mode().is_none()
             && (self.extends_spelling(ch)
+                || self.starts_auxiliary(ch)
                 || match ch {
-                    '1'..='9' => self.menu.page().is_some(),
+                    '1'..='9' => !self.uses_zhuyin() && self.menu.page().is_some(),
                     '-' | '=' => self.menu.page().is_some_and(|page| page.is_paginated()),
                     ' ' => !self.input.is_empty(),
                     _ => self.punctuation(ch).is_some(),
@@ -182,6 +204,9 @@ impl Session {
     pub fn accepts_punctuation(&self, key: char) -> bool {
         self.utility_mode().is_none()
             && !self.accepts_utility_input(key)
+            && self.auxiliary_input.is_none()
+            && !self.starts_auxiliary(key)
+            && !self.extends_spelling(key)
             && self.punctuation(key).is_some()
     }
 
@@ -208,7 +233,7 @@ impl Session {
         page_size: impl FnOnce() -> Option<usize>,
     ) -> KeyOutcome {
         if self.input.is_empty()
-            && matches!(key, KeyEvent::Char('a'..='z'))
+            && matches!(key, KeyEvent::Char(ch) if self.extends_spelling(ch))
             && let Some(size) = page_size().filter(|size| validate_page_size(*size).is_ok())
         {
             self.menu.set_page_size(size);
@@ -216,8 +241,62 @@ impl Session {
         self.process_key(key)
     }
 
+    fn starts_auxiliary(&self, key: char) -> bool {
+        key == ';'
+            && !(self.uses_zhuyin() || self.uses_direct_auxiliary())
+            && self.auxiliary.is_some()
+            && self.input.len() > self.confirmed_end()
+            && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. })
+            && !self.accepts_double_pinyin_semicolon()
+    }
+
+    fn edit_auxiliary(&mut self, key: KeyEvent) -> Option<KeyOutcome> {
+        if let Some(code) = &mut self.auxiliary_input {
+            match key {
+                KeyEvent::Char(ch) if ch.is_ascii_lowercase() => code.push(ch),
+                KeyEvent::Escape => self.auxiliary_input = None,
+                KeyEvent::Backspace => {
+                    if code.pop().is_none() {
+                        self.auxiliary_input = None;
+                    }
+                }
+                KeyEvent::Char(';') if code.is_empty() => self.auxiliary_input = None,
+                KeyEvent::Space | KeyEvent::Char(' ') if self.menu.selected().is_none() => {
+                    return Some(KeyOutcome::Handled);
+                }
+                KeyEvent::Char(ch) if !ch.is_ascii_digit() && !matches!(ch, ' ' | '-' | '=') => {
+                    return Some(KeyOutcome::Unhandled);
+                }
+                _ => return None,
+            }
+        } else if let KeyEvent::Char(ch) = key
+            && self.utility_mode().is_none()
+            && self.starts_auxiliary(ch)
+        {
+            self.auxiliary_input = Some(String::new());
+        } else {
+            return None;
+        }
+        self.refresh();
+        Some(KeyOutcome::Handled)
+    }
+
     pub fn process_key(&mut self, key: KeyEvent) -> KeyOutcome {
         self.clear_selection_feedback();
+        let key = if let KeyEvent::KeypadDigit(digit) = key {
+            match (self.uses_zhuyin(), digit) {
+                (true, 1..=9) => KeyEvent::SelectCandidate(usize::from(digit - 1)),
+                (false, 0..=9) => KeyEvent::Char(char::from(b'0' + digit)),
+                _ => return KeyOutcome::Unhandled,
+            }
+        } else {
+            key
+        };
+        if (self.auxiliary.is_some() || self.auxiliary_input.is_some())
+            && let Some(outcome) = self.edit_auxiliary(key)
+        {
+            return outcome;
+        }
         let utility_mode = self.utility_mode();
         match key {
             KeyEvent::Char(ch)
@@ -236,15 +315,28 @@ impl Session {
                 self.refresh();
             }
             KeyEvent::Escape if !self.input.is_empty() => self.clear(),
+            KeyEvent::Enter if self.uses_zhuyin() => {
+                return self.menu.selected().cloned().map_or_else(
+                    || KeyOutcome::Unhandled,
+                    |candidate| self.confirm(candidate),
+                );
+            }
             KeyEvent::Enter => return self.commit_preedit(),
+            KeyEvent::Space | KeyEvent::Char(' ') if self.accepts_zhuyin_tone(b' ') => {
+                self.input.push(' ');
+                self.refresh();
+            }
             KeyEvent::Space | KeyEvent::Char(' ') if !self.input.is_empty() => {
                 return match self.menu.selected().cloned() {
                     Some(candidate) => self.confirm(candidate),
+                    None if self.uses_direct_auxiliary() && self.input.contains('/') => {
+                        KeyOutcome::Handled
+                    }
                     None => self.commit_preedit(),
                 };
             }
             KeyEvent::SelectCandidate(index) => return self.select(index),
-            KeyEvent::Char(digit @ '1'..='9') if utility_mode.is_none() => {
+            KeyEvent::Char(digit @ '1'..='9') if utility_mode.is_none() && !self.uses_zhuyin() => {
                 return self.select(digit as usize - '1' as usize);
             }
             KeyEvent::Up | KeyEvent::Down if self.menu.selected().is_some() => {
@@ -290,6 +382,7 @@ impl Session {
             self.refresh();
             return KeyOutcome::Handled;
         }
+        self.auxiliary_input = None;
         self.confirmed.push(candidate);
         if self.confirmed_end() == self.input.len() {
             if !self.sensitive
@@ -338,7 +431,19 @@ impl Session {
                 && candidate.input_range.end == self.input.len()
                 && candidate.match_kind != MatchKind::ShortcutCategory
         });
-        text.push_str(candidate.map_or(remaining, |candidate| candidate.text.as_ref()));
+        if let Some(candidate) = candidate {
+            text.push_str(&candidate.text);
+        } else if self.uses_zhuyin() {
+            zhuyin::append_display(&mut text, remaining);
+        } else {
+            text.push_str(remaining);
+        }
+        if let Some(code) = &self.auxiliary_input
+            && punctuation.is_none()
+        {
+            text.push(';');
+            text.push_str(code);
+        }
         text.push_str(punctuation.unwrap_or_default());
         self.clear();
         KeyOutcome::Commit(text)
@@ -358,6 +463,7 @@ impl Session {
     fn can_use_utility(&self) -> bool {
         !self.sensitive
             && self.confirmed.is_empty()
+            && self.wubi.is_none()
             && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { dictionary, .. }
                 if dictionary.uses_full_pinyin(self.pinyin_layout))
     }
@@ -370,6 +476,7 @@ impl Session {
 
     fn clear(&mut self) {
         self.input.clear();
+        self.auxiliary_input = None;
         self.confirmed.clear();
         self.preedit.clear();
         self.menu.replace(Vec::new());
@@ -385,8 +492,130 @@ impl Session {
             && !self.input.ends_with('\'')
     }
 
+    fn uses_zhuyin(&self) -> bool {
+        self.pinyin_layout == PinyinLayout::Zhuyin
+            && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. })
+    }
+
+    fn accepts_zhuyin_tone(&self, key: u8) -> bool {
+        if !self.uses_zhuyin() || zhuyin::tone(key).is_none() {
+            return false;
+        }
+        let suffix = &self.input[self.confirmed_end()..];
+        let EngineDictionary::Pinyin { dictionary, .. } = self.dictionary.as_ref() else {
+            return false;
+        };
+        suffix
+            .as_bytes()
+            .last()
+            .is_some_and(|&last| zhuyin::tone(last).is_none())
+            && dictionary
+                .graph(suffix, self.pinyin_layout)
+                .iter()
+                .flatten()
+                .any(|edge| edge.end == suffix.len())
+    }
+
+    /// Whether a key in an idle session could start a composition after changing the layout.
+    pub fn may_start_composition(&self, key: KeyEvent) -> bool {
+        self.input.is_empty()
+            && matches!(key, KeyEvent::Char(ch) if ch.is_ascii_lowercase() || zhuyin::is_symbol(ch))
+    }
+
+    pub fn accepts_keypad_digit(&self, digit: u8) -> bool {
+        digit <= 9
+            && if self.uses_zhuyin() {
+                digit != 0 && self.view().page.is_some()
+            } else {
+                self.accepts_char(char::from(b'0' + digit))
+            }
+    }
+
+    fn uses_direct_auxiliary(&self) -> bool {
+        self.direct_auxiliary
+            && self.pinyin_layout.is_double_pinyin()
+            && self.auxiliary.is_some()
+            && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. })
+    }
+
+    fn accepts_auxiliary_gather(&self) -> bool {
+        if !self.uses_direct_auxiliary() {
+            return false;
+        }
+        let suffix = &self.input[self.confirmed_end()..];
+        let Some(start) = suffix.len().checked_sub(4) else {
+            return false;
+        };
+        if !suffix.as_bytes()[start + 2..]
+            .iter()
+            .all(u8::is_ascii_lowercase)
+        {
+            return false;
+        }
+        let (prefix, locked) = suffix.split_at(start);
+        let EngineDictionary::Pinyin { dictionary, .. } = self.dictionary.as_ref() else {
+            return false;
+        };
+        let codes = self.auxiliary.as_deref().expect("auxiliary codes enabled");
+        let mut probe = String::with_capacity(suffix.len() + 1);
+        probe.push_str(prefix);
+        probe.push_str(locked);
+        probe.push('/');
+        dictionary
+            .direct_graph(&probe, self.pinyin_layout, codes)
+            .is_some_and(|graph| {
+                graph.edges[start]
+                    .iter()
+                    .any(|edge| edge.spelling.end == probe.len())
+            })
+    }
+
     fn extends_spelling(&self, key: char) -> bool {
-        key.is_ascii_lowercase() || (key == '\'' && self.accepts_separator())
+        if self.uses_zhuyin() {
+            return zhuyin::is_symbol(key)
+                || (key != ' ' && key.is_ascii() && self.accepts_zhuyin_tone(key as u8));
+        }
+        key.is_ascii_lowercase()
+            || (key == '\'' && self.accepts_separator())
+            || (key == ';' && self.accepts_double_pinyin_semicolon())
+            || (key == '/' && self.accepts_auxiliary_gather())
+    }
+
+    fn accepts_double_pinyin_semicolon(&self) -> bool {
+        if !self.pinyin_layout.uses_semicolon() {
+            return false;
+        }
+        let EngineDictionary::Pinyin { dictionary, .. } = self.dictionary.as_ref() else {
+            return false;
+        };
+        let suffix = &self.input[self.confirmed_end()..];
+        let Some((&initial, prefix)) = suffix.as_bytes().split_last() else {
+            return false;
+        };
+        if !b"bdjlmnpqtxy".contains(&initial) {
+            return false;
+        }
+        prefix.is_empty()
+            || (!suffix.contains('/')
+                && dictionary
+                    .graph(&suffix[..prefix.len()], self.pinyin_layout)
+                    .iter()
+                    .flatten()
+                    .any(|edge| edge.end == prefix.len()))
+            || (self.uses_direct_auxiliary()
+                && self
+                    .auxiliary
+                    .as_deref()
+                    .and_then(|codes| {
+                        dictionary.direct_graph(&suffix[..prefix.len()], self.pinyin_layout, codes)
+                    })
+                    .is_some_and(|graph| {
+                        graph
+                            .edges
+                            .iter()
+                            .flatten()
+                            .any(|edge| edge.spelling.end == prefix.len())
+                    }))
     }
 
     fn refresh(&mut self) {
@@ -403,8 +632,10 @@ impl Session {
             .map(|part| part.text.as_ref())
             .or(self.previous_word.as_deref())
             .filter(|_| !self.sensitive);
+        let locked_auxiliary = self.uses_direct_auxiliary() && suffix.contains('/');
         let mut candidates = match self.dictionary.as_ref() {
             EngineDictionary::Table(dictionary) => table::translate(dictionary, suffix),
+            EngineDictionary::Pinyin { .. } if locked_auxiliary => Vec::new(),
             EngineDictionary::Pinyin { dictionary, bigram } => {
                 let mut candidates = script::translate(
                     dictionary,
@@ -430,14 +661,18 @@ impl Session {
                 candidates
             }
         };
-        let personal_count = self.personal.as_ref().map_or(0, |dictionary| {
-            script::prepend_personal_matches(
-                dictionary,
-                suffix,
-                self.pinyin_layout,
-                &mut candidates,
-            )
-        });
+        let personal_count =
+            self.personal
+                .as_ref()
+                .filter(|_| !locked_auxiliary)
+                .map_or(0, |dictionary| {
+                    script::prepend_personal_matches(
+                        dictionary,
+                        suffix,
+                        self.pinyin_layout,
+                        &mut candidates,
+                    )
+                });
         if !self.sensitive
             && let Some(learning) = &self.learning
         {
@@ -454,21 +689,89 @@ impl Session {
             if !self.sensitive {
                 emoji::insert(&mut candidates, suffix.len(), self.menu.page_size());
             }
-            script::add_fallback(
-                dictionary,
-                suffix,
-                self.pinyin_layout,
-                bigram.as_deref(),
-                previous_word,
-                &mut candidates,
-            );
+            if !locked_auxiliary {
+                script::add_fallback(
+                    dictionary,
+                    suffix,
+                    self.pinyin_layout,
+                    bigram.as_deref(),
+                    previous_word,
+                    &mut candidates,
+                );
+            }
+            if self.uses_direct_auxiliary() && suffix.len() >= 3 {
+                let codes = self.auxiliary.as_deref().expect("auxiliary codes enabled");
+                let mut direct = script::translate_direct(
+                    dictionary,
+                    suffix,
+                    self.pinyin_layout,
+                    codes,
+                    bigram.as_deref(),
+                    previous_word,
+                );
+                if let Some(personal) = &self.personal {
+                    let personal = script::translate_direct(
+                        personal,
+                        suffix,
+                        self.pinyin_layout,
+                        codes,
+                        None,
+                        None,
+                    );
+                    script::merge_direct(&mut direct, personal, suffix.len());
+                }
+                if !self.sensitive
+                    && let Some(learning) = &self.learning
+                {
+                    for exact in
+                        direct.split_mut(|candidate| candidate.match_kind != MatchKind::Exact)
+                    {
+                        learning.rank_exact(exact);
+                    }
+                }
+                if locked_auxiliary {
+                    candidates = direct;
+                } else {
+                    script::merge_direct(&mut candidates, direct, suffix.len());
+                }
+            }
         }
+        if let Some(wubi) = &self.wubi
+            && !self.uses_zhuyin()
+            && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. })
+        {
+            table::merge_wubi(wubi, suffix, &mut candidates);
+        }
+        if let (Some(auxiliary), Some(code)) = (&self.auxiliary, &self.auxiliary_input)
+            && !code.is_empty()
+        {
+            auxiliary.filter(&mut candidates, code, suffix.len());
+        }
+        let uses_zhuyin = self.uses_zhuyin();
         self.preedit.clear();
-        if !self.confirmed.is_empty() {
+        if uses_zhuyin || !self.confirmed.is_empty() || self.auxiliary_input.is_some() {
             for part in &self.confirmed {
                 self.preedit.push_str(&part.text);
             }
-            self.preedit.push_str(suffix);
+            if uses_zhuyin {
+                if let Some(tones) = &self.zhuyin_tones {
+                    tones.rank(&mut candidates, suffix);
+                }
+                for candidate in &mut candidates {
+                    if candidate.match_kind == MatchKind::Literal {
+                        let mut display = String::new();
+                        zhuyin::append_display(&mut display, &candidate.text);
+                        candidate.text = display.into();
+                    }
+                }
+                zhuyin::append_display(&mut self.preedit, suffix);
+            } else {
+                self.preedit.push_str(suffix);
+            }
+            if let Some(code) = &self.auxiliary_input {
+                self.preedit.push(';');
+                self.preedit.push_str(code);
+            }
             for candidate in &mut candidates {
                 candidate.input_range.start += start;
                 candidate.input_range.end += start;

@@ -53,13 +53,23 @@ impl DictionaryEngine {
             eprintln!("AxRime: could not locate pinyin dictionary: {error}");
             None
         });
-        let current = Arc::new(RwLock::new(load_engine(selected_path(&selected))?));
+        let store = store.map(|store| SettingsStore::new(store.path().to_path_buf()));
+        let current = Arc::new(RwLock::new(load_engine(
+            selected_path(&selected),
+            store.as_ref(),
+        )?));
         let (redeploy, requests) = mpsc::sync_channel(1);
         let engine = Arc::clone(&current);
         if let Err(error) = thread::Builder::new()
             .name("axrime-dictionary".into())
             .spawn(move || {
-                watch_dictionary(paths.as_slice().as_flattened(), engine, selected, requests)
+                watch_dictionary(
+                    paths.as_slice().as_flattened(),
+                    store.as_ref(),
+                    engine,
+                    selected,
+                    requests,
+                )
             })
         {
             eprintln!("AxRime: could not start the dictionary loader: {error}");
@@ -81,6 +91,7 @@ impl DictionaryEngine {
 
 fn watch_dictionary(
     paths: &[PathBuf],
+    store: Option<&SettingsStore>,
     current: Arc<RwLock<Engine>>,
     mut revision: Option<(PathBuf, FileRevision)>,
     requests: Receiver<()>,
@@ -98,7 +109,7 @@ fn watch_dictionary(
             continue;
         }
         // A large dictionary builds its index on this thread while input continues.
-        match load_engine(selected_path(&observed)) {
+        match load_engine(selected_path(&observed), store) {
             Ok(engine) if read_revision(paths).is_ok_and(|latest| latest == observed) => {
                 let previous = std::mem::replace(
                     &mut *current.write().unwrap_or_else(|error| error.into_inner()),
@@ -126,11 +137,15 @@ fn selected_path(revision: &Option<(PathBuf, FileRevision)>) -> Option<&Path> {
     revision.as_ref().map(|(path, _)| path.as_path())
 }
 
-fn load_engine(path: Option<&Path>) -> Result<Engine, String> {
+fn load_engine(path: Option<&Path>, store: Option<&SettingsStore>) -> Result<Engine, String> {
     let dictionary = load_dictionary(path)?;
-    Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT)
+    let engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT)
         .map(Engine::with_mixed_input)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    Ok(match store {
+        Some(store) => store.attach_input_dictionaries(engine),
+        None => engine,
+    })
 }
 
 fn load_dictionary(path: Option<&Path>) -> Result<PinyinDictionary, String> {

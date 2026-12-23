@@ -2,6 +2,7 @@
 
 #![deny(unsafe_code)]
 
+mod auxiliary;
 mod bigram;
 mod candidate;
 mod dict;
@@ -15,7 +16,9 @@ mod rime_user_dictionary;
 mod session;
 mod spelling;
 mod translator;
+mod zhuyin_tones;
 
+pub use auxiliary::AuxiliaryCodes;
 pub use bigram::{BigramFormatError, BigramModel};
 pub use candidate::{Candidate, MatchKind};
 pub use dict::{DictionaryError, PinyinDictionary, TableDictionary};
@@ -26,3 +29,4 @@ pub use menu::CandidatePage;
 pub use personal_dictionary::{PersonalDictionary, PersonalDictionaryError, RimePersonalImport};
 pub use session::{Session, SessionView};
 pub use spelling::{PinyinLayout, SpellingAlgebra, SpellingAlgebraError};
+pub use zhuyin_tones::ZhuyinTones;

@@ -5,6 +5,10 @@ use std::sync::Arc;
 pub enum MatchKind {
     Exact,
     Completion,
+    /// Exact shape code in a session that also offers phonetic candidates.
+    ShapeExact,
+    /// Shape-code completion in a session that also offers phonetic candidates.
+    ShapeCompletion,
     /// A dictionary word covering the beginning of the unconfirmed input.
     Partial,
     /// A candidate composed from multiple dictionary entries.

@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod input_dictionaries;
 mod learning;
 mod learning_sync;
 mod personal_sync;
@@ -158,6 +159,15 @@ pub enum PinyinLayout {
     #[default]
     Full,
     Flypy,
+    Ziranma,
+    Microsoft,
+    Sogou,
+    Abc,
+    Xiaolang,
+    Shoudao,
+    Jiajia,
+    Ziguang,
+    Zhuyin,
 }
 
 impl From<PinyinLayout> for axrime_core::PinyinLayout {
@@ -165,6 +175,15 @@ impl From<PinyinLayout> for axrime_core::PinyinLayout {
         match layout {
             PinyinLayout::Full => Self::Full,
             PinyinLayout::Flypy => Self::Flypy,
+            PinyinLayout::Ziranma => Self::Ziranma,
+            PinyinLayout::Microsoft => Self::Microsoft,
+            PinyinLayout::Sogou => Self::Sogou,
+            PinyinLayout::Abc => Self::Abc,
+            PinyinLayout::Xiaolang => Self::Xiaolang,
+            PinyinLayout::Shoudao => Self::Shoudao,
+            PinyinLayout::Jiajia => Self::Jiajia,
+            PinyinLayout::Ziguang => Self::Ziguang,
+            PinyinLayout::Zhuyin => Self::Zhuyin,
         }
     }
 }

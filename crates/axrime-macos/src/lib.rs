@@ -109,6 +109,11 @@ extern "C" fn axrime_session_key(session: &mut InputSession, scalar: u32) -> boo
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn axrime_session_keypad_digit(session: &mut InputSession, digit: u8) -> bool {
+    process_key(session, KeyEvent::KeypadDigit(digit))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn axrime_session_accepts_utility_input(session: &InputSession, scalar: u32) -> bool {
     char::from_u32(scalar).is_some_and(|ch| session.session.accepts_utility_input(ch))
 }
@@ -116,8 +121,7 @@ extern "C" fn axrime_session_accepts_utility_input(session: &InputSession, scala
 fn process_key(session: &mut InputSession, key: KeyEvent) -> bool {
     session.commit.clear();
     let settings = session.settings.as_ref();
-    let first_key =
-        session.session.view().preedit.is_empty() && matches!(key, KeyEvent::Char('a'..='z'));
+    let first_key = session.session.may_start_composition(key);
     let current = first_key.then(|| settings?.read().ok()).flatten();
     if first_key {
         session

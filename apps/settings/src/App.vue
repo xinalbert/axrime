@@ -5,6 +5,7 @@ import {
   getInputSchema, hasCustomDictionary, importDictionary, noteActivity, previewConfigMerge, readConfigBackup,
   resetDictionary, updateConfig,
 } from './api';
+import { pinyinLayouts } from './api';
 import type { Appearance, InputSchema, PinyinLayout, SettingsField, SettingsMergePreview, SettingsSnapshot } from './api';
 import AppearancePreview from './AppearancePreview.vue';
 import LearningData from './LearningData.vue';
@@ -331,8 +332,9 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
             <p id="pinyin-layout-description">{{ t('pinyin-layout-description') }}</p>
           </div>
           <select id="pinyin-layout" v-model="pinyinLayout" aria-describedby="pinyin-layout-description" :disabled="configBusy">
-            <option value="full">{{ t('pinyin-layout-full') }}</option>
-            <option value="flypy">{{ t('pinyin-layout-flypy') }}</option>
+            <option v-for="layout in pinyinLayouts" :key="layout" :value="layout">
+              {{ t(`pinyin-layout-${layout}`) }}
+            </option>
           </select>
         </div>
         <div class="setting">

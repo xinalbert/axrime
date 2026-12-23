@@ -2,8 +2,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::{
-    BigramModel, PersonalDictionary, PersonalDictionaryError, PinyinDictionary, PinyinLayout,
-    Session, TableDictionary,
+    AuxiliaryCodes, BigramModel, PersonalDictionary, PersonalDictionaryError, PinyinDictionary,
+    PinyinLayout, Session, TableDictionary, ZhuyinTones,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,16 +23,20 @@ impl std::error::Error for InvalidPageSize {}
 
 pub struct Engine {
     pub(crate) dictionary: Arc<EngineDictionary>,
-    personal: Option<Arc<PinyinDictionary>>,
-    mixed_input: bool,
-    pinyin_layout: PinyinLayout,
-    page_size: usize,
+    pub(crate) personal: Option<Arc<PinyinDictionary>>,
+    pub(crate) mixed_input: bool,
+    pub(crate) wubi: Option<Arc<TableDictionary>>,
+    pub(crate) pinyin_layout: PinyinLayout,
+    pub(crate) page_size: usize,
+    pub(crate) zhuyin_tones: Option<Arc<ZhuyinTones>>,
+    pub(crate) direct_auxiliary: bool,
+    pub(crate) auxiliary: Option<Arc<AuxiliaryCodes>>,
 }
 
 pub(crate) enum EngineDictionary {
     Table(TableDictionary),
     Pinyin {
-        dictionary: PinyinDictionary,
+        dictionary: Box<PinyinDictionary>,
         bigram: Option<Box<BigramModel>>,
     },
 }
@@ -50,7 +54,7 @@ impl Engine {
     ) -> Result<Self, InvalidPageSize> {
         Self::from_dictionary(
             EngineDictionary::Pinyin {
-                dictionary,
+                dictionary: Box::new(dictionary),
                 bigram: None,
             },
             page_size,
@@ -65,7 +69,7 @@ impl Engine {
     ) -> Result<Self, InvalidPageSize> {
         Self::from_dictionary(
             EngineDictionary::Pinyin {
-                dictionary,
+                dictionary: Box::new(dictionary),
                 bigram: Some(Box::new(bigram)),
             },
             page_size,
@@ -81,6 +85,10 @@ impl Engine {
             dictionary: Arc::new(dictionary),
             personal: None,
             mixed_input: false,
+            wubi: None,
+            auxiliary: None,
+            direct_auxiliary: false,
+            zhuyin_tones: None,
             pinyin_layout: PinyinLayout::Full,
             page_size,
         })
@@ -107,6 +115,31 @@ impl Engine {
         self
     }
 
+    /// Look up up to four-letter Wubi codes alongside phonetic candidates.
+    pub fn with_wubi(mut self, dictionary: TableDictionary) -> Self {
+        self.wubi = Some(Arc::new(dictionary));
+        self
+    }
+
+    /// Filter phonetic candidates by code after the semicolon trigger.
+    pub fn with_auxiliary_codes(mut self, codes: AuxiliaryCodes) -> Self {
+        self.auxiliary = (!codes.is_empty()).then(|| Arc::new(codes));
+        self
+    }
+
+    /// Enable direct auxiliary spelling in double pinyin. Full pinyin uses the semicolon trigger.
+    pub fn with_direct_auxiliary_codes(self, codes: AuxiliaryCodes) -> Self {
+        let mut engine = self.with_auxiliary_codes(codes);
+        engine.direct_auxiliary = true;
+        engine
+    }
+
+    /// Use tone readings to rank candidates when a Zhuyin tone is supplied.
+    pub fn with_zhuyin_tones(mut self, tones: ZhuyinTones) -> Self {
+        self.zhuyin_tones = Some(Arc::new(tones));
+        self
+    }
+
     /// Choose a spelling layout for new pinyin sessions using this engine.
     pub fn with_pinyin_layout(mut self, layout: PinyinLayout) -> Self {
         self.pinyin_layout = layout;
@@ -114,13 +147,7 @@ impl Engine {
     }
 
     pub fn new_session(&self) -> Session {
-        Session::new(
-            Arc::clone(&self.dictionary),
-            self.personal.clone(),
-            self.mixed_input,
-            self.pinyin_layout,
-            self.page_size,
-        )
+        Session::new(self)
     }
 }
 

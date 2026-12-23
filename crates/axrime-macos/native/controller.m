@@ -546,7 +546,15 @@ static BOOL englishMode;
         return NO;
     }
     NSString *characters = event.characters;
-    if (characters.length != 1 || !axrime_session_key(_session, [characters characterAtIndex:0])) {
+    if (characters.length != 1) {
+        return NO;
+    }
+    unichar character = [characters characterAtIndex:0];
+    BOOL keypadDigit = (event.modifierFlags & NSEventModifierFlagNumericPad) &&
+                       character >= '0' && character <= '9';
+    BOOL handled = keypadDigit ? axrime_session_keypad_digit(_session, (uint8_t)(character - '0'))
+                               : axrime_session_key(_session, character);
+    if (!handled) {
         return NO;
     }
     [self updateClient];

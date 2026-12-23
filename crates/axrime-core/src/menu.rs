@@ -4,6 +4,8 @@ use crate::{Candidate, MatchKind};
 pub struct CandidatePage<'a> {
     /// Zero-based page number.
     pub number: usize,
+    /// Whether numbers label and select the candidates.
+    pub number_keys: bool,
     pub is_last: bool,
     /// Zero-based index within this page.
     pub selected_index: usize,
@@ -12,9 +14,11 @@ pub struct CandidatePage<'a> {
 
 impl CandidatePage<'_> {
     pub fn uses_number_keys(self) -> bool {
-        self.candidates
-            .first()
-            .is_some_and(|candidate| candidate.match_kind != MatchKind::Utility)
+        self.number_keys
+            && self
+                .candidates
+                .first()
+                .is_some_and(|candidate| candidate.match_kind != MatchKind::Utility)
     }
 
     pub fn is_paginated(self) -> bool {
@@ -60,6 +64,7 @@ impl Menu {
         let end = (start + self.page_size).min(self.candidates.len());
         Some(CandidatePage {
             number,
+            number_keys: true,
             is_last: end == self.candidates.len(),
             selected_index: self.selected - start,
             candidates: &self.candidates[start..end],

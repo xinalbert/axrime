@@ -9,6 +9,7 @@ use crate::{InputSession, Text, process_key};
 
 struct PanelPage {
     number: usize,
+    number_keys: bool,
     is_last: bool,
     selected_index: usize,
     candidates: Vec<Candidate>,
@@ -21,6 +22,7 @@ impl PanelPage {
     fn view(&self) -> CandidatePage<'_> {
         CandidatePage {
             number: self.number,
+            number_keys: self.number_keys,
             is_last: self.is_last,
             selected_index: self.selected_index,
             candidates: &self.candidates,
@@ -43,6 +45,7 @@ extern "C" fn axrime_panel_page_new(session: &InputSession) -> *mut PanelPage {
     };
     Box::into_raw(Box::new(PanelPage {
         number: page.number,
+        number_keys: page.number_keys,
         is_last: page.is_last,
         selected_index: page.selected_index,
         candidates: page.candidates.to_vec(),
@@ -54,6 +57,7 @@ extern "C" fn axrime_panel_page_new(session: &InputSession) -> *mut PanelPage {
 extern "C" fn axrime_panel_page_matches(page: &PanelPage, session: &InputSession) -> bool {
     session.session.view().page.is_some_and(|current| {
         page.number == current.number
+            && page.number_keys == current.number_keys
             && page.is_last == current.is_last
             && page.selected_index == current.selected_index
             && page.candidates == current.candidates

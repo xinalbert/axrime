@@ -25,6 +25,7 @@ AxrimeSession *axrime_session_new(void);
 void axrime_redeploy(void);
 void axrime_session_free(AxrimeSession *session);
 bool axrime_session_key(AxrimeSession *session, uint32_t scalar);
+bool axrime_session_keypad_digit(AxrimeSession *session, uint8_t digit);
 void axrime_session_delete_candidate(AxrimeSession *session);
 bool axrime_session_accepts_utility_input(const AxrimeSession *session, uint32_t scalar);
 void axrime_session_reset(AxrimeSession *session);

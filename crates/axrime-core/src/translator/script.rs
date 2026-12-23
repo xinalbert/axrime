@@ -3,7 +3,7 @@ use std::{cmp::Reverse, collections::HashSet};
 use crate::bigram::Continuations;
 use crate::dict::PhraseMatch;
 use crate::spelling::SpellingKind;
-use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary, PinyinLayout};
+use crate::{AuxiliaryCodes, BigramModel, Candidate, MatchKind, PinyinDictionary, PinyinLayout};
 
 use super::sentence::SentenceMode;
 use super::{ordered_candidates, sentence};
@@ -161,6 +161,82 @@ pub(crate) fn translate(
     }
     corrected.append(&mut candidates);
     corrected
+}
+
+pub(crate) fn translate_direct(
+    dictionary: &PinyinDictionary,
+    input: &str,
+    layout: PinyinLayout,
+    codes: &AuxiliaryCodes,
+    model: Option<&BigramModel>,
+    previous_word: Option<&str>,
+) -> Vec<Candidate> {
+    let Some(graph) = dictionary.direct_graph(input, layout, codes) else {
+        return Vec::new();
+    };
+    let entries = dictionary.lookup_direct(&graph, 0);
+    let matches = entries
+        .iter()
+        .map(|&word| (dictionary_match_kind(word, input.len()), word));
+    let mut candidates = ordered_candidates(matches, dictionary.sort_order());
+    let full_count =
+        candidates.partition_point(|candidate| candidate.input_range.end == input.len());
+    let continuations = model.and_then(|model| model.after(previous_word?));
+    if let Some(continuations) = continuations {
+        rank_by_context(&mut candidates[..full_count], continuations);
+    }
+    let sentences = sentence::compose_with_lookup(
+        dictionary.sentence_weight_normalizer(),
+        input.len(),
+        &entries,
+        model,
+        continuations,
+        input.len(),
+        SentenceMode::AlongsideWords(&candidates[..full_count]),
+        |start| dictionary.lookup_direct(&graph, start),
+    );
+    if full_count == 0 {
+        insert_sentences(&mut candidates, sentences);
+    } else {
+        let slot = (full_count + 2).min(candidates.len());
+        candidates.splice(slot..slot, sentences);
+    }
+    candidates
+}
+
+pub(crate) fn merge_direct(
+    candidates: &mut Vec<Candidate>,
+    direct: Vec<Candidate>,
+    input_len: usize,
+) {
+    if direct.is_empty() {
+        return;
+    }
+    let mut seen: HashSet<_> = candidates
+        .iter()
+        .filter(|candidate| candidate.match_kind != MatchKind::Literal)
+        .map(|candidate| (candidate.text.clone(), candidate.input_range.end))
+        .collect();
+    let mut full = Vec::new();
+    let mut partial = Vec::new();
+    for candidate in direct {
+        if seen.insert((candidate.text.clone(), candidate.input_range.end)) {
+            if candidate.input_range.end == input_len {
+                full.push(candidate);
+            } else {
+                partial.push(candidate);
+            }
+        }
+    }
+    if !full.is_empty() {
+        candidates.retain(|candidate| candidate.match_kind != MatchKind::Literal);
+        let slot = usize::from(candidates.first().is_some_and(|candidate| {
+            candidate.input_range.end == input_len
+                && matches!(candidate.match_kind, MatchKind::Exact | MatchKind::Sentence)
+        }));
+        candidates.splice(slot..slot, full);
+    }
+    candidates.extend(partial);
 }
 
 fn insert_sentences(candidates: &mut Vec<Candidate>, sentences: Vec<Candidate>) {

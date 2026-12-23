@@ -61,9 +61,13 @@ extern "C" fn axrime_linux_engine_new() -> *mut InputEngine {
     let settings = SettingsSnapshot::for_user();
     let dictionary = PinyinDictionary::bundled().expect("bundled pinyin dictionary");
     let engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).expect("valid page size");
-    let dictionaries = SettingsStore::for_user()
-        .ok()
-        .map(|store| Rc::new(RefCell::new(UserDictionaries::new(store))));
+    let (engine, dictionaries) = match SettingsStore::for_user() {
+        Ok(store) => (
+            store.attach_input_dictionaries(engine),
+            Some(Rc::new(RefCell::new(UserDictionaries::new(store)))),
+        ),
+        Err(_) => (engine, None),
+    };
     Box::into_raw(Box::new(InputEngine {
         engine,
         settings,
@@ -100,9 +104,8 @@ fn process(input: &mut Input, key: KeyEvent) -> bool {
     if input.session.is_sensitive() {
         return false;
     }
-    let first_letter =
-        input.session.view().preedit.is_empty() && matches!(key, KeyEvent::Char('a'..='z'));
-    let settings = if first_letter {
+    let first_key = input.session.may_start_composition(key);
+    let settings = if first_key {
         let settings = input
             .settings
             .as_ref()
@@ -151,7 +154,7 @@ extern "C" fn axrime_linux_key(input: &mut Input, keysym: u32) -> bool {
         0xff54 => KeyEvent::Down,
         0xff55 => KeyEvent::PageUp,
         0xff56 => KeyEvent::PageDown,
-        0xffb0..=0xffb9 => KeyEvent::Char(char::from(b'0' + (keysym - 0xffb0) as u8)),
+        0xffb0..=0xffb9 => KeyEvent::KeypadDigit((keysym - 0xffb0) as u8),
         0xffaa..=0xffaf => {
             let ch = char::from(b"*+,-./"[(keysym - 0xffaa) as usize]);
             if !input.session.accepts_utility_input(ch) {

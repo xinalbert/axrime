@@ -1,7 +1,7 @@
 use std::ops::Range;
 
-use crate::spelling::{Edge, SpellingQuality, SyllableId, SyllableIndex};
-use crate::{PinyinLayout, SpellingAlgebra};
+use crate::spelling::{DirectGraph, Edge, SpellingQuality, SyllableId, SyllableIndex};
+use crate::{AuxiliaryCodes, PinyinLayout, SpellingAlgebra};
 
 use super::{DictionaryError, Entry, EntryRef, PhraseMatch, SortOrder, source};
 
@@ -272,6 +272,26 @@ impl PinyinDictionary {
         self.syllables.correction_graph(input, exact)
     }
 
+    pub(crate) fn direct_graph<'a>(
+        &self,
+        input: &'a str,
+        layout: PinyinLayout,
+        codes: &'a AuxiliaryCodes,
+    ) -> Option<DirectGraph<'a>> {
+        self.syllables.direct_graph(input, layout, codes)
+    }
+
+    pub(crate) fn lookup_direct(
+        &self,
+        graph: &DirectGraph<'_>,
+        start: usize,
+    ) -> Vec<PhraseMatch<'_>> {
+        match &self.index {
+            PhraseIndex::Heap(index) => lookup_direct(index, graph, start),
+            PhraseIndex::Mapped(index) => lookup_direct(index.view(), graph, start),
+        }
+    }
+
     pub(crate) fn lookup(&self, edges: &[Vec<Edge>], start: usize) -> Vec<PhraseMatch<'_>> {
         match &self.index {
             PhraseIndex::Heap(index) => lookup(index, edges, start),
@@ -297,6 +317,86 @@ fn lookup<'a>(
         for edge in &edges[offset] {
             if let Some(child) = index.child(node.edges.clone(), edge.syllable) {
                 stack.push((edge.end, child, quality.combine(edge.quality)));
+            }
+        }
+    }
+    matches
+}
+
+#[derive(Clone, Copy)]
+struct DirectPath {
+    offset: usize,
+    node: usize,
+    depth: usize,
+    constraint: Option<usize>,
+    quality: SpellingQuality,
+}
+
+fn lookup_direct<'a>(
+    index: impl PhraseStorage<'a>,
+    graph: &DirectGraph<'_>,
+    start: usize,
+) -> Vec<PhraseMatch<'a>> {
+    let mut stack = vec![DirectPath {
+        offset: start,
+        node: 0,
+        depth: 0,
+        constraint: None,
+        quality: SpellingQuality::default(),
+    }];
+    let mut constraints = Vec::<(usize, &str, Option<usize>)>::new();
+    let mut matches = Vec::new();
+    while let Some(path) = stack.pop() {
+        let node = index.node(path.node);
+        for entry in index.entries(node.entries) {
+            let mut constraint = path.constraint;
+            let mut chars = entry.text().chars().rev();
+            let mut remaining = path.depth;
+            if constraint.is_some() && chars.clone().count() != remaining {
+                continue;
+            }
+            let mut accepted = true;
+            while let Some(i) = constraint {
+                let (position, prefix, next) = constraints[i];
+                let mut encoded = [0; 4];
+                let ch = chars
+                    .nth(remaining - position - 1)
+                    .expect("verified character count");
+                if !graph.codes.matches(ch.encode_utf8(&mut encoded), prefix) {
+                    accepted = false;
+                    break;
+                }
+                remaining = position;
+                constraint = next;
+            }
+            if accepted {
+                matches.push(PhraseMatch {
+                    end: path.offset,
+                    entry,
+                    quality: path.quality,
+                });
+            }
+        }
+        for edge in &graph.edges[path.offset] {
+            if let Some(child) = index.child(node.edges.clone(), edge.spelling.syllable) {
+                let mut quality = path.quality.combine(edge.spelling.quality);
+                let constraint = if let Some(prefix) = edge.prefix {
+                    let id = constraints.len();
+                    constraints.push((path.depth, prefix, path.constraint));
+                    if prefix.len() == 1 {
+                        quality.penalties = quality.penalties.saturating_add(1);
+                    }
+                    Some(id)
+                } else {
+                    path.constraint
+                };
+                stack.push(DirectPath {
+                    offset: edge.spelling.end,
+                    node: child,
+                    depth: path.depth + 1,
+                    constraint,
+                    quality,
+                });
             }
         }
     }

@@ -14,7 +14,7 @@ use axrime_core::{
 
 const PAGE_SIZE: usize = 5;
 const DEFAULT_REPEATS: usize = 1_000;
-const USAGE: &str = "Usage: axrime-bench [--bigram MODEL.tsv] [--mixed | --flypy | --speller-algebra SCHEMA.yaml] DICTIONARY CASES.tsv [REPEATS]";
+const USAGE: &str = "Usage: axrime-bench [--bigram MODEL.tsv] [--mixed | --flypy | --layout LAYOUT | --speller-algebra SCHEMA.yaml] DICTIONARY CASES.tsv [REPEATS]";
 
 struct Case<'a> {
     id: &'a str,
@@ -196,7 +196,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
     let mut bigram_path = None;
     let mut mixed = false;
-    let mut flypy = false;
+    let mut layout = None;
     let mut algebra_path = None;
     let dictionary_path = loop {
         let arg = args.next().ok_or(USAGE)?;
@@ -204,21 +204,24 @@ fn run() -> Result<(), Box<dyn Error>> {
             bigram_path = Some(args.next().ok_or(USAGE)?);
         } else if arg == "--mixed" && !mixed {
             mixed = true;
-        } else if arg == "--flypy" && !flypy {
-            flypy = true;
+        } else if arg == "--flypy" && layout.is_none() {
+            layout = Some(PinyinLayout::Flypy);
+        } else if arg == "--layout" && layout.is_none() {
+            let value = args.next().ok_or(USAGE)?;
+            layout = Some(value.to_str().ok_or(USAGE)?.parse()?);
         } else if arg == "--speller-algebra" && algebra_path.is_none() {
             algebra_path = Some(args.next().ok_or(USAGE)?);
         } else {
             break arg;
         }
     };
-    if [flypy, mixed, algebra_path.is_some()]
+    if [layout.is_some(), mixed, algebra_path.is_some()]
         .into_iter()
         .filter(|&enabled| enabled)
         .count()
         > 1
     {
-        return Err("choose one of --mixed, --flypy or --speller-algebra".into());
+        return Err("choose one of --mixed, --layout, --flypy or --speller-algebra".into());
     }
     let cases_path = args.next().ok_or(USAGE)?;
     let repeats = match args.next() {
@@ -255,8 +258,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         let algebra = SpellingAlgebra::from_schema_yaml(&read_source(path)?)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         (dictionary.with_spelling_algebra(algebra), "algebra")
-    } else if flypy {
-        (dictionary, "flypy")
+    } else if let Some(layout) = layout {
+        (dictionary, layout.as_str())
     } else {
         (dictionary, "pinyin")
     };
@@ -264,8 +267,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some(model) => Engine::new_pinyin_with_bigram(dictionary, PAGE_SIZE, model)?,
         None => Engine::new_pinyin(dictionary, PAGE_SIZE)?,
     };
-    let engine = if flypy {
-        engine.with_pinyin_layout(PinyinLayout::Flypy)
+    let engine = if let Some(layout) = layout {
+        engine.with_pinyin_layout(layout)
     } else if mixed {
         engine.with_mixed_input()
     } else {

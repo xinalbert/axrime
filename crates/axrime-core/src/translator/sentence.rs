@@ -67,6 +67,29 @@ pub(super) fn compose(
     raw_len: usize,
     mode: SentenceMode<'_>,
 ) -> Vec<Candidate> {
+    compose_with_lookup(
+        dictionary.sentence_weight_normalizer(),
+        graph.len() - 1,
+        first_matches,
+        model,
+        initial_continuations,
+        raw_len,
+        mode,
+        |start| dictionary.lookup(graph, start),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn compose_with_lookup<'a>(
+    normalizer: f64,
+    input_end: usize,
+    first_matches: &[PhraseMatch<'a>],
+    model: Option<&BigramModel>,
+    initial_continuations: Option<&Continuations>,
+    raw_len: usize,
+    mode: SentenceMode<'_>,
+    lookup: impl Fn(usize) -> Vec<PhraseMatch<'a>>,
+) -> Vec<Candidate> {
     let (match_kind, exact) = match mode {
         SentenceMode::Ordinary => (MatchKind::Sentence, &[][..]),
         SentenceMode::Corrected => (MatchKind::Correction, &[][..]),
@@ -78,10 +101,8 @@ pub(super) fn compose(
         .map(|candidate| candidate.text.as_ref())
         .collect();
     let mut completed_text = String::new();
-    let input_end = graph.len() - 1;
     let mut frontiers: Vec<_> = (0..=input_end).map(|_| Frontier::default()).collect();
     frontiers[0].fallback.push(Path::default());
-    let normalizer = dictionary.sentence_weight_normalizer();
     for start in 0..input_end {
         let (past, future) = frontiers.split_at_mut(start + 1);
         let prefixes = &past[start];
@@ -92,7 +113,7 @@ pub(super) fn compose(
         let matches = if start == 0 {
             first_matches
         } else {
-            later_matches = dictionary.lookup(graph, start);
+            later_matches = lookup(start);
             later_matches.as_slice()
         };
         for (

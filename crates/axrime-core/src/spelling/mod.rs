@@ -2,11 +2,15 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 mod algebra;
+mod direct_auxiliary;
+mod double_pinyin;
 mod flypy;
+pub(crate) mod zhuyin;
 
 use algebra::AlgebraIndex;
 pub use algebra::{SpellingAlgebra, SpellingAlgebraError};
-use flypy::FlypyIndex;
+pub(crate) use direct_auxiliary::DirectGraph;
+use flypy::DoublePinyinIndex;
 
 /// Layout used to spell words from a full-pinyin dictionary.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -14,6 +18,62 @@ pub enum PinyinLayout {
     #[default]
     Full,
     Flypy,
+    Ziranma,
+    Microsoft,
+    Sogou,
+    Abc,
+    Xiaolang,
+    Shoudao,
+    Jiajia,
+    Ziguang,
+    Zhuyin,
+}
+
+impl PinyinLayout {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Flypy => "flypy",
+            Self::Ziranma => "ziranma",
+            Self::Microsoft => "microsoft",
+            Self::Sogou => "sogou",
+            Self::Abc => "abc",
+            Self::Xiaolang => "xiaolang",
+            Self::Shoudao => "shoudao",
+            Self::Jiajia => "jiajia",
+            Self::Ziguang => "ziguang",
+            Self::Zhuyin => "zhuyin",
+        }
+    }
+
+    pub const fn is_double_pinyin(self) -> bool {
+        !matches!(self, Self::Full | Self::Zhuyin)
+    }
+
+    pub const fn uses_semicolon(self) -> bool {
+        matches!(self, Self::Microsoft | Self::Sogou | Self::Ziguang)
+    }
+}
+
+impl std::str::FromStr for PinyinLayout {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "full" => Ok(Self::Full),
+            "flypy" => Ok(Self::Flypy),
+            "ziranma" => Ok(Self::Ziranma),
+            "microsoft" => Ok(Self::Microsoft),
+            "sogou" => Ok(Self::Sogou),
+            "abc" => Ok(Self::Abc),
+            "xiaolang" => Ok(Self::Xiaolang),
+            "shoudao" => Ok(Self::Shoudao),
+            "jiajia" => Ok(Self::Jiajia),
+            "ziguang" => Ok(Self::Ziguang),
+            "zhuyin" => Ok(Self::Zhuyin),
+            _ => Err("unknown pinyin layout"),
+        }
+    }
 }
 
 pub(crate) type SyllableId = usize;
@@ -102,7 +162,9 @@ pub(crate) struct SyllableIndex {
     ids: HashMap<String, SyllableId>,
     prefixes: HashMap<Box<str>, Vec<SyllableId>>,
     max_len: usize,
-    flypy: OnceLock<Box<FlypyIndex>>,
+    flypy: OnceLock<Box<DoublePinyinIndex>>,
+    other_double_pinyin: OnceLock<Box<[OnceLock<DoublePinyinIndex>; 8]>>,
+    zhuyin: OnceLock<Box<zhuyin::ZhuyinIndex>>,
     projected: Option<Box<Projection>>,
 }
 
@@ -155,11 +217,33 @@ impl SyllableIndex {
                 Some(projection) => projection.index.graph(input, fuzzy),
                 None => self.build_graph(input, fuzzy),
             },
-            PinyinLayout::Flypy => self
-                .flypy
-                .get_or_init(|| Box::new(FlypyIndex::new(&self.ids)))
+            PinyinLayout::Zhuyin => self
+                .zhuyin
+                .get_or_init(|| Box::new(zhuyin::ZhuyinIndex::new(&self.ids)))
                 .graph(input, fuzzy),
+            layout => self.double_pinyin(layout).graph(input, fuzzy),
         }
+    }
+
+    fn double_pinyin(&self, layout: PinyinLayout) -> &DoublePinyinIndex {
+        debug_assert!(layout.is_double_pinyin());
+        if layout == PinyinLayout::Flypy {
+            self.flypy
+                .get_or_init(|| Box::new(DoublePinyinIndex::new(&self.ids, layout)))
+        } else {
+            let slot = layout as usize - PinyinLayout::Ziranma as usize;
+            self.other_double_pinyin.get_or_init(Box::default)[slot]
+                .get_or_init(|| DoublePinyinIndex::new(&self.ids, layout))
+        }
+    }
+
+    pub(crate) fn direct_graph<'a>(
+        &self,
+        input: &'a str,
+        layout: PinyinLayout,
+        codes: &'a crate::AuxiliaryCodes,
+    ) -> Option<DirectGraph<'a>> {
+        direct_auxiliary::graph(input, codes, self.double_pinyin(layout))
     }
 
     fn build_graph(&self, input: &str, fuzzy: bool) -> Vec<Vec<Edge>> {

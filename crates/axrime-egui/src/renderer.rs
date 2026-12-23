@@ -8,6 +8,7 @@ use crate::{PanelFrame, SoftwarePanel};
 
 struct Request {
     number: usize,
+    number_keys: bool,
     is_last: bool,
     selected_index: usize,
     candidates: Vec<Candidate>,
@@ -19,6 +20,7 @@ impl Request {
     fn page(&self) -> CandidatePage<'_> {
         CandidatePage {
             number: self.number,
+            number_keys: self.number_keys,
             is_last: self.is_last,
             selected_index: self.selected_index,
             candidates: &self.candidates,
@@ -98,6 +100,7 @@ impl PanelRenderer {
         if work.closed
             || work.current.as_ref().is_some_and(|request| {
                 request.number == page.number
+                    && request.number_keys == page.number_keys
                     && request.is_last == page.is_last
                     && request.selected_index == page.selected_index
                     && request.candidates == page.candidates
@@ -109,6 +112,7 @@ impl PanelRenderer {
         }
         let request = Arc::new(Request {
             number: page.number,
+            number_keys: page.number_keys,
             is_last: page.is_last,
             selected_index: page.selected_index,
             candidates: page.candidates.to_vec(),
@@ -215,6 +219,12 @@ mod tests {
         assert!(renderer.submit(first, 1.0, &appearance));
         assert_eq!(entered.recv_timeout(TIMEOUT).unwrap(), 0);
         assert!(!renderer.submit(first, 1.0, &appearance));
+        let unnumbered = CandidatePage {
+            number_keys: false,
+            ..first
+        };
+        assert!(renderer.submit(unnumbered, 1.0, &appearance));
+        assert!(!renderer.submit(unnumbered, 1.0, &appearance));
 
         session.process_key(KeyEvent::PageDown);
         let second = session.view().page.unwrap();

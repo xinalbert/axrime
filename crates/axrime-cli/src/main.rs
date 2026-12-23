@@ -8,11 +8,11 @@ use std::process::ExitCode;
 
 use axrime_config::{DEFAULT_CANDIDATE_COUNT, Settings, SettingsStore};
 use axrime_core::{
-    BigramModel, Engine, KeyEvent, KeyOutcome, PinyinDictionary, PinyinLayout, Session,
-    SpellingAlgebra, TableDictionary,
+    AuxiliaryCodes, BigramModel, Engine, KeyEvent, KeyOutcome, PinyinDictionary, PinyinLayout,
+    Session, SpellingAlgebra, TableDictionary, ZhuyinTones,
 };
 
-const USAGE: &str = "Usage: axrime [--pinyin | --flypy | --speller-algebra SCHEMA.yaml] [--bigram MODEL.tsv [--previous-word WORD]] [--page-size 1-9] DICTIONARY
+const USAGE: &str = "Usage: axrime [--pinyin | --flypy | --layout LAYOUT | --speller-algebra SCHEMA.yaml] [--bigram MODEL.tsv [--previous-word WORD]] [--wubi TABLE.dict.yaml] [--aux TABLE.dict.yaml | --direct-aux TABLE.dict.yaml] [--tones READINGS.tsv] [--page-size 1-9] DICTIONARY
        axrime dictionary compile SOURCE.dict.yaml OUTPUT.axdict
        axrime dictionary export DICTIONARY.axdict
        axrime config <get|path|schema|validate|set input.candidate_count COUNT>
@@ -20,7 +20,7 @@ const USAGE: &str = "Usage: axrime [--pinyin | --flypy | --speller-algebra SCHEM
 
 Enter lowercase codes or digits, and use <Space>, <Enter>, <Backspace>, <Esc>,
 <Up>, <Down>, <PageUp> and <PageDown> for special keys. Separate tokens
-with whitespace. In pinyin mode, punctuation is converted and ' separates
+with whitespace. Use <KP1> through <KP9> to select in Zhuyin. In pinyin mode, punctuation is converted and ' separates
 syllables during composition. End input to exit.";
 
 struct Arguments {
@@ -28,6 +28,10 @@ struct Arguments {
     page_size: Option<usize>,
     pinyin: Option<PinyinLayout>,
     algebra: Option<PathBuf>,
+    wubi: Option<PathBuf>,
+    auxiliary: Option<PathBuf>,
+    direct_auxiliary: bool,
+    tones: Option<PathBuf>,
     bigram: Option<PathBuf>,
     previous_word: Option<String>,
 }
@@ -37,21 +41,39 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
     let mut page_size = None;
     let mut path = None;
     let mut pinyin = false;
-    let mut flypy = false;
+    let mut layout = None;
     let mut algebra = None;
+    let mut wubi = None;
+    let mut auxiliary = None;
+    let mut direct_auxiliary = false;
+    let mut tones = None;
     let mut bigram = None;
     let mut previous_word = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("-h" | "--help") => return Ok(None),
             Some("--pinyin") => pinyin = true,
-            Some("--flypy") => flypy = true,
+            Some("--flypy") if layout.is_none() => layout = Some(PinyinLayout::Flypy),
+            Some("--layout") if layout.is_none() => {
+                let value = args.next().ok_or("--layout requires a layout name")?;
+                layout = Some(value.to_str().ok_or("--layout requires UTF-8")?.parse()?);
+            }
             Some("--speller-algebra") if algebra.is_none() => {
                 algebra = Some(
                     args.next()
                         .ok_or("--speller-algebra requires a schema path")?
                         .into(),
                 );
+            }
+            Some("--wubi") if wubi.is_none() => {
+                wubi = Some(args.next().ok_or("--wubi requires a table path")?.into());
+            }
+            Some("--aux" | "--direct-aux") if auxiliary.is_none() => {
+                direct_auxiliary = arg == "--direct-aux";
+                auxiliary = Some(args.next().ok_or("--aux requires a table path")?.into());
+            }
+            Some("--tones") if tones.is_none() => {
+                tones = Some(args.next().ok_or("--tones requires a TSV path")?.into());
             }
             Some("--bigram") => {
                 bigram = Some(args.next().ok_or("--bigram requires a model path")?.into());
@@ -79,19 +101,31 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
         }
     }
     let path = path.ok_or("expected a .dict.yaml or .axdict path")?;
-    let pinyin = match (pinyin, flypy, algebra.is_some()) {
-        (true, true, _) | (true, _, true) | (_, true, true) => {
-            return Err("choose one of --pinyin, --flypy or --speller-algebra".into());
+    let pinyin = match (pinyin, layout, algebra.is_some()) {
+        (true, Some(_), _) | (true, _, true) | (_, Some(_), true) => {
+            return Err("choose one of --pinyin, --layout, --flypy or --speller-algebra".into());
         }
-        (true, false, false) | (false, false, true) => Some(PinyinLayout::Full),
-        (false, true, false) => Some(PinyinLayout::Flypy),
-        (false, false, false) => path
+        (true, None, false) | (false, None, true) => Some(PinyinLayout::Full),
+        (false, Some(layout), false) => Some(layout),
+        (false, None, false) => path
             .extension()
             .is_some_and(|extension| extension == "axdict")
             .then_some(PinyinLayout::Full),
     };
     if bigram.is_some() && pinyin.is_none() {
-        return Err("--bigram requires --pinyin, --flypy or --speller-algebra".into());
+        return Err("--bigram requires a phonetic layout".into());
+    }
+    if wubi.is_some() && pinyin.is_none() {
+        return Err("--wubi requires a phonetic layout for mixed input".into());
+    }
+    if auxiliary.is_some() && pinyin.is_none() {
+        return Err("--aux requires a phonetic layout".into());
+    }
+    if tones.is_some() && pinyin != Some(PinyinLayout::Zhuyin) {
+        return Err("--tones requires --layout zhuyin".into());
+    }
+    if pinyin == Some(PinyinLayout::Zhuyin) && (wubi.is_some() || auxiliary.is_some()) {
+        return Err("choose --wubi or --aux with full pinyin or double pinyin".into());
     }
     if previous_word.is_some() && bigram.is_none() {
         return Err("--previous-word requires --bigram".into());
@@ -101,6 +135,10 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
         page_size,
         pinyin,
         algebra,
+        wubi,
+        auxiliary,
+        direct_auxiliary,
+        tones,
         bigram,
         previous_word,
     }))
@@ -165,6 +203,9 @@ fn run_session(
                 "<Down>" => KeyEvent::Down,
                 "<PageUp>" => KeyEvent::PageUp,
                 "<PageDown>" => KeyEvent::PageDown,
+                _ if matches!(token.as_bytes(), [b'<', b'K', b'P', b'0'..=b'9', b'>']) => {
+                    KeyEvent::KeypadDigit(token.as_bytes()[3] - b'0')
+                }
                 _ if token.len() > 1 && token.starts_with('<') => {
                     writeln!(output, "unknown key {token:?}")?;
                     continue;
@@ -275,6 +316,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         page_size,
         pinyin,
         algebra,
+        wubi,
+        auxiliary,
+        direct_auxiliary,
+        tones,
         bigram,
         previous_word,
     }) = arguments(args)?
@@ -317,6 +362,30 @@ fn run() -> Result<(), Box<dyn Error>> {
             .map_err(|error| format!("{}: {error}", path.display()))?;
         Engine::new(dictionary, page_size)?
     };
+    let load_table = |path: &Path| -> Result<TableDictionary, String> {
+        let source =
+            fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        TableDictionary::parse(&source).map_err(|error| format!("{}: {error}", path.display()))
+    };
+    let mut engine = engine;
+    if let Some(path) = wubi {
+        engine = engine.with_wubi(load_table(&path)?);
+    }
+    if let Some(path) = auxiliary {
+        let codes = AuxiliaryCodes::new(&load_table(&path)?);
+        engine = if direct_auxiliary {
+            engine.with_direct_auxiliary_codes(codes)
+        } else {
+            engine.with_auxiliary_codes(codes)
+        };
+    }
+    if let Some(path) = tones {
+        let source =
+            fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        engine = engine.with_zhuyin_tones(
+            ZhuyinTones::parse(&source).map_err(|error| format!("{}: {error}", path.display()))?,
+        );
+    }
     let stdin = io::stdin();
     if stdin.is_terminal() {
         eprintln!("{USAGE}");

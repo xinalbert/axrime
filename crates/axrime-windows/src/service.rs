@@ -98,7 +98,12 @@ pub(crate) fn text_service() -> ITfTextInputProcessorEx {
     static ENGINE: OnceLock<Engine> = OnceLock::new();
     let engine = ENGINE.get_or_init(|| {
         let dictionary = PinyinDictionary::bundled().expect("bundled pinyin dictionary");
-        Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).expect("valid page size")
+        let engine =
+            Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).expect("valid page size");
+        match SettingsStore::for_user() {
+            Ok(store) => store.attach_input_dictionaries(engine),
+            Err(_) => engine,
+        }
     });
 
     TextService {
@@ -298,7 +303,7 @@ fn key_event(virtual_key: VIRTUAL_KEY, flags: LPARAM, shifted: bool) -> Option<K
             KeyEvent::Char(char::from(code as u8))
         }
         VIRTUAL_KEY(code) if (VK_NUMPAD0.0..=VK_NUMPAD9.0).contains(&code) => {
-            KeyEvent::Char(char::from(b'0' + (code - VK_NUMPAD0.0) as u8))
+            KeyEvent::KeypadDigit((code - VK_NUMPAD0.0) as u8)
         }
         VK_SPACE => KeyEvent::Space,
         VK_RETURN => KeyEvent::Enter,
@@ -333,7 +338,7 @@ fn punctuation_key(key: VIRTUAL_KEY, flags: LPARAM) -> Option<KeyEvent> {
 }
 
 fn accepts_key(state: &StateRef, action: Action) -> bool {
-    let state = state.borrow();
+    let mut state = state.borrow_mut();
     if state.activation.is_none() || state.busy {
         return false;
     }
@@ -341,9 +346,20 @@ fn accepts_key(state: &StateRef, action: Action) -> bool {
         return state.dictionaries.is_some()
             && state.session.selected_dictionary_candidate().is_some();
     };
+    if state.session.may_start_composition(key)
+        && let Some(settings) = state
+            .settings
+            .as_ref()
+            .and_then(|snapshot| snapshot.current())
+    {
+        state
+            .session
+            .set_pinyin_layout(settings.input.pinyin_layout.into());
+    }
     let view = state.session.view();
     match key {
         KeyEvent::Char(ch) => state.session.accepts_char(ch),
+        KeyEvent::KeypadDigit(digit) => state.session.accepts_keypad_digit(digit),
         KeyEvent::Backspace | KeyEvent::Escape | KeyEvent::Space | KeyEvent::Enter => {
             !view.preedit.is_empty()
         }
@@ -510,9 +526,8 @@ impl State {
         if !allow_user_data {
             self.clear_user_data();
         }
-        let first_letter =
-            self.session.view().preedit.is_empty() && matches!(key, KeyEvent::Char('a'..='z'));
-        let settings = if first_letter {
+        let first_key = self.session.may_start_composition(key);
+        let settings = if first_key {
             let settings = self
                 .settings
                 .as_ref()

@@ -7,7 +7,10 @@ export interface Appearance {
   highlight: string | null;
 }
 
-export type PinyinLayout = 'full' | 'flypy';
+export const pinyinLayouts = [
+  'full', 'flypy', 'ziranma', 'microsoft', 'sogou', 'abc', 'xiaolang', 'shoudao', 'jiajia', 'ziguang', 'zhuyin',
+] as const;
+export type PinyinLayout = typeof pinyinLayouts[number];
 
 export interface Settings {
   version: number;
@@ -168,10 +171,11 @@ export async function getInputSchema(): Promise<InputSchema> {
     throw new Error('Invalid JSON Schema for input.learn_from_selection');
   }
   const defaultPinyinLayout = resolved?.properties?.pinyin_layout?.default;
-  if (defaultPinyinLayout !== 'full' && defaultPinyinLayout !== 'flypy') {
+  const layout = pinyinLayouts.find((value) => value === defaultPinyinLayout);
+  if (!layout) {
     throw new Error('Invalid JSON Schema for input.pinyin_layout');
   }
-  return { candidateCount: { min, max, defaultValue }, defaultLearning, defaultPinyinLayout };
+  return { candidateCount: { min, max, defaultValue }, defaultLearning, defaultPinyinLayout: layout };
 }
 
 export async function getConfig(): Promise<SettingsSnapshot> {

@@ -1,15 +1,15 @@
 use std::collections::HashMap;
 
-use super::{Edge, SyllableId, letter_ends, skip_separator};
+use super::{Edge, PinyinLayout, SyllableId, double_pinyin, skip_separator};
 
 #[derive(Debug, Default)]
-pub(super) struct FlypyIndex {
+pub(super) struct DoublePinyinIndex {
     exact: HashMap<Box<[u8]>, Vec<SyllableId>>,
     initials: HashMap<u8, Vec<SyllableId>>,
 }
 
-impl FlypyIndex {
-    pub(super) fn new(ids: &HashMap<String, SyllableId>) -> Self {
+impl DoublePinyinIndex {
+    pub(super) fn new(ids: &HashMap<String, SyllableId>, layout: PinyinLayout) -> Self {
         let mut index = Self::default();
         for (syllable, &id) in ids {
             if matches!(syllable.as_str(), "m" | "n" | "ng" | "hm" | "hng") {
@@ -25,26 +25,44 @@ impl FlypyIndex {
                         .or_default()
                         .push(id);
                 }
-            } else if let Some((code, alias)) = codes(syllable) {
-                index
-                    .exact
-                    .entry(code.as_slice().into())
-                    .or_default()
-                    .push(id);
-                index.initials.entry(code[0]).or_default().push(id);
-                if let Some(alias) = alias {
-                    index
-                        .exact
-                        .entry(alias.as_slice().into())
-                        .or_default()
-                        .push(id);
+            } else if layout == PinyinLayout::Flypy {
+                if let Some((code, alias)) = codes(syllable) {
+                    index.insert(code, id);
+                    if let Some(alias) = alias {
+                        index
+                            .exact
+                            .entry(alias.as_slice().into())
+                            .or_default()
+                            .push(id);
+                    }
+                }
+            } else {
+                for code in double_pinyin::codes(layout, syllable) {
+                    index.insert(code, id);
                 }
             }
         }
         for entries in index.exact.values_mut().chain(index.initials.values_mut()) {
             entries.sort_unstable();
+            entries.dedup();
         }
         index
+    }
+
+    fn insert(&mut self, code: [u8; 2], id: SyllableId) {
+        self.exact
+            .entry(code.as_slice().into())
+            .or_default()
+            .push(id);
+        self.initials.entry(code[0]).or_default().push(id);
+    }
+
+    pub(super) fn exact_prefixes<'a>(
+        &'a self,
+        raw: &'a [u8],
+    ) -> impl Iterator<Item = (usize, &'a [SyllableId])> + 'a {
+        (1..=raw.len().min(3))
+            .filter_map(move |end| self.exact.get(&raw[..end]).map(|ids| (end, ids.as_slice())))
     }
 
     pub(super) fn graph(&self, input: &str, complete: bool) -> Vec<Vec<Edge>> {
@@ -55,7 +73,11 @@ impl FlypyIndex {
             if !reachable[start] {
                 continue;
             }
-            for syllable_end in letter_ends(input, start, 3) {
+            for (offset, &key) in input.as_bytes()[start..].iter().take(3).enumerate() {
+                if !key.is_ascii_lowercase() && key != b';' {
+                    break;
+                }
+                let syllable_end = start + offset + 1;
                 let end = skip_separator(input, syllable_end);
                 if let Some(ids) = self.exact.get(&input.as_bytes()[start..syllable_end]) {
                     reachable[end] = true;

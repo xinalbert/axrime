@@ -101,6 +101,22 @@ static void checkPinyinLayout(AxrimeClientSession *session, TestClient *client, 
     checkChineseMode(session, client);
 }
 
+static void checkZhuyin(AxrimeClientSession *session, TestClient *client, NSString *config) {
+    NSString *original = [NSString stringWithContentsOfFile:config encoding:NSUTF8StringEncoding error:NULL];
+    NSString *zhuyin = @"version: 1\ninput: {candidate_count: 2, learn_from_selection: false, pinyin_layout: zhuyin}\n";
+    NSCAssert([zhuyin writeToFile:config atomically:YES encoding:NSUTF8StringEncoding error:NULL],
+              @"save Daqian Zhuyin");
+    type(session, @"1");
+    NSCAssert([client.marked isEqualToString:@"ㄅ"] && key(session, @"\x1b", 0),
+              @"the first main-row digit starts a Zhuyin composition");
+    type(session, @"su3cl3");
+    NSCAssert([client.marked isEqualToString:@"ㄋㄧˇㄏㄠˇ"], @"show the spoken syllables and tones");
+    NSCAssert(keyEvent(session, NSEventTypeKeyDown, kVK_ANSI_Keypad1, @"1", NSEventModifierFlagNumericPad)
+              && [client.committed isEqualToString:@"你好"], @"select the candidate with the numeric keypad");
+    NSCAssert([original writeToFile:config atomically:YES encoding:NSUTF8StringEncoding error:NULL],
+              @"restore full pinyin");
+}
+
 static int learnedCount(NSString *path, const char *text) {
     sqlite3 *database = NULL;
     NSCAssert(sqlite3_open_v2(path.fileSystemRepresentation, &database, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK,
@@ -597,6 +613,7 @@ int main(int argc, const char *argv[]) {
         checkChineseMode(two, second);
         if (argc == 3) {
             checkPinyinLayout(two, second, @(argv[2]));
+            checkZhuyin(two, second, @(argv[2]));
             checkLearning(two, second, @(argv[2]));
             checkPersonalPhrase(two, second, @(argv[2]));
             checkDictionaryReload(two, second, @(argv[2]), controller, redeployItem);

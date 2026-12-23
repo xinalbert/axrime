@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::dict::{EntryRef, PhraseMatch};
 use crate::{Candidate, MatchKind, TableDictionary};
 
@@ -8,7 +10,15 @@ pub(crate) fn translate(dictionary: &TableDictionary, input: &str) -> Vec<Candid
         return Vec::new();
     }
 
-    let matches = dictionary.prefix_matches(input).map(|entry| {
+    translate_matches(dictionary, input, dictionary.prefix_matches(input))
+}
+
+fn translate_matches<'a>(
+    dictionary: &TableDictionary,
+    input: &str,
+    entries: impl Iterator<Item = &'a crate::dict::Entry>,
+) -> Vec<Candidate> {
+    let matches = entries.map(|entry| {
         let kind = if entry.code.as_ref() == input {
             MatchKind::Exact
         } else {
@@ -24,4 +34,37 @@ pub(crate) fn translate(dictionary: &TableDictionary, input: &str) -> Vec<Candid
         )
     });
     ordered_candidates(matches, dictionary.sort_order())
+}
+
+pub(crate) fn merge_wubi(dictionary: &TableDictionary, input: &str, phonetic: &mut Vec<Candidate>) {
+    if input.is_empty() || input.len() > 4 || !input.bytes().all(|key| key.is_ascii_lowercase()) {
+        return;
+    }
+    let matches = dictionary
+        .prefix_matches(input)
+        .filter(|entry| entry.code.len() <= 4);
+    let mut shape = translate_matches(dictionary, input, matches);
+    if shape.is_empty() {
+        return;
+    }
+    let exact_count = shape.partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
+    for candidate in &mut shape {
+        candidate.match_kind = if candidate.match_kind == MatchKind::Exact {
+            MatchKind::ShapeExact
+        } else {
+            MatchKind::ShapeCompletion
+        };
+    }
+    let completions = shape.split_off(exact_count);
+    let mut seen = HashSet::new();
+    *phonetic = shape
+        .into_iter()
+        .chain(
+            std::mem::take(phonetic)
+                .into_iter()
+                .filter(|candidate| candidate.match_kind != MatchKind::Literal),
+        )
+        .chain(completions)
+        .filter(|candidate| seen.insert((candidate.text.clone(), candidate.input_range.end)))
+        .collect();
 }
