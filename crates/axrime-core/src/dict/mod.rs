@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::spelling::SpellingQuality;
 
 pub use pinyin::PinyinDictionary;
+use pinyin::index::PackedEntry;
 pub(crate) use pinyin::validate_pinyin_code;
 pub use source::DictionaryError;
 
@@ -26,9 +27,52 @@ pub(crate) struct Entry {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) enum EntryRef<'a> {
+    Heap(&'a Entry),
+    Packed(PackedEntry<'a>),
+}
+
+impl<'a> EntryRef<'a> {
+    pub fn text(self) -> &'a str {
+        match self {
+            Self::Heap(entry) => &entry.text,
+            Self::Packed(entry) => entry.text(),
+        }
+    }
+
+    pub fn code(self) -> &'a str {
+        match self {
+            Self::Heap(entry) => &entry.code,
+            Self::Packed(entry) => entry.code(),
+        }
+    }
+
+    pub fn weight(self) -> f64 {
+        match self {
+            Self::Heap(entry) => entry.weight,
+            Self::Packed(entry) => entry.weight(),
+        }
+    }
+
+    pub fn source_index(self) -> usize {
+        match self {
+            Self::Heap(entry) => entry.source_index,
+            Self::Packed(entry) => entry.source_index(),
+        }
+    }
+
+    pub fn text_and_code(self) -> (Arc<str>, Arc<str>) {
+        match self {
+            Self::Heap(entry) => (Arc::clone(&entry.text), Arc::clone(&entry.code)),
+            Self::Packed(entry) => (entry.text().into(), entry.code().into()),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct PhraseMatch<'a> {
     pub end: usize,
-    pub entry: &'a Entry,
+    pub entry: EntryRef<'a>,
     pub quality: SpellingQuality,
 }
 

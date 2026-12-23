@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use crate::dict::{PhraseMatch, SortOrder};
 use crate::{Candidate, MatchKind};
@@ -18,7 +17,13 @@ fn ordered_candidates<'a>(
 ) -> Vec<Candidate> {
     let mut matches: Vec<_> = matches
         .into_iter()
-        .map(|(kind, word)| (kind, word, word.quality.adjusted_weight(word.entry.weight)))
+        .map(|(kind, word)| {
+            (
+                kind,
+                word,
+                word.quality.adjusted_weight(word.entry.weight()),
+            )
+        })
         .collect();
     let is_completion = |kind| kind == MatchKind::Completion;
     matches.sort_unstable_by(
@@ -36,19 +41,22 @@ fn ordered_candidates<'a>(
                         .log_penalty()
                         .total_cmp(&right.quality.log_penalty())
                 })
-                .then_with(|| left.entry.source_index.cmp(&right.entry.source_index))
+                .then_with(|| left.entry.source_index().cmp(&right.entry.source_index()))
         },
     );
 
     let mut seen = HashSet::new();
     matches
         .into_iter()
-        .filter(|(_, word, _)| seen.insert((word.entry.text.as_ref(), word.end)))
-        .map(|(match_kind, word, _)| Candidate {
-            text: Arc::clone(&word.entry.text),
-            code: Arc::clone(&word.entry.code),
-            input_range: 0..word.end,
-            match_kind,
+        .filter(|(_, word, _)| seen.insert((word.entry.text(), word.end)))
+        .map(|(match_kind, word, _)| {
+            let (text, code) = word.entry.text_and_code();
+            Candidate {
+                text,
+                code,
+                input_range: 0..word.end,
+                match_kind,
+            }
         })
         .collect()
 }

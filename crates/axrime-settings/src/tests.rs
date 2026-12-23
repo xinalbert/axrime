@@ -261,6 +261,7 @@ async fn pinyin_dictionary_import_export_and_reset_preserve_the_selected_source(
     let dir = tempfile::tempdir().unwrap();
     let app = test_router(dir.path());
     let dictionary = SettingsStore::new(dir.path().join("config.yaml")).pinyin_dictionary_path();
+    let index = dictionary.with_extension("yaml.axidx");
     let header = "---\nname: local\nversion: '1'\n...\n";
     let source = format!("{header}星河\txing he\t50\n");
     let import_path = "/api/dictionary/pinyin/import";
@@ -292,6 +293,7 @@ async fn pinyin_dictionary_import_export_and_reset_preserve_the_selected_source(
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(std::fs::read_to_string(&dictionary).unwrap(), source);
+    let compiled = std::fs::read(&index).unwrap();
 
     for invalid in [header.to_owned(), format!("{header}星河\tXING HE\t50\n")] {
         let response = app
@@ -306,6 +308,7 @@ async fn pinyin_dictionary_import_export_and_reset_preserve_the_selected_source(
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(std::fs::read_to_string(&dictionary).unwrap(), source);
+        assert_eq!(std::fs::read(&index).unwrap(), compiled);
     }
 
     let response = app
@@ -336,6 +339,7 @@ async fn pinyin_dictionary_import_export_and_reset_preserve_the_selected_source(
         );
     }
     assert!(!dictionary.exists());
+    assert!(!index.exists());
 
     let response = app
         .oneshot(dictionary_request(

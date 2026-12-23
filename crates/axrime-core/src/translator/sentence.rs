@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 
 use crate::bigram::Continuations;
-use crate::dict::{Entry, PhraseMatch};
+use crate::dict::{EntryRef, PhraseMatch};
 use crate::spelling::Edge;
 use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary};
 
@@ -107,11 +107,9 @@ pub(super) fn compose(
             if start == 0 && end == input_end {
                 continue;
             }
-            let weight = entry.weight.abs().ln_1p().copysign(entry.weight)
-                - normalizer
-                - quality.log_penalty();
-            let last_word =
-                model.and_then(|model| model.after(&entry.text).map(|_| entry.text.as_ref()));
+            let weight = entry.weight();
+            let weight = weight.abs().ln_1p().copysign(weight) - normalizer - quality.log_penalty();
+            let last_word = model.and_then(|model| model.after(entry.text()).map(|_| entry.text()));
             let paths = future[end - start - 1].paths_for(last_word);
             for (previous_word, prefixes) in prefixes.states() {
                 let row = if start == 0 {
@@ -119,13 +117,13 @@ pub(super) fn compose(
                 } else {
                     model.and_then(|model| model.after(previous_word?))
                 };
-                let transition = transition_score(row, &entry.text);
+                let transition = transition_score(row, entry.text());
                 for prefix in prefixes {
                     // Exclude full dictionary matches before pruning the composed paths.
                     if end == input_end && !exact.is_empty() {
                         completed_text.clear();
                         completed_text.push_str(&prefix.text);
-                        completed_text.push_str(&entry.text);
+                        completed_text.push_str(entry.text());
                         if exact.contains(completed_text.as_str()) {
                             continue;
                         }
@@ -167,31 +165,33 @@ pub(super) fn compose(
         .collect()
 }
 
-fn record(paths: &mut Vec<Path>, mut candidate: Path, prefix: &Path, entry: &Entry) {
+fn record(paths: &mut Vec<Path>, mut candidate: Path, prefix: &Path, entry: EntryRef<'_>) {
     if paths.len() == MAX_SENTENCES && !candidate.compare(&paths[paths.len() - 1]).is_gt() {
         return;
     }
     // Deduplicate before pruning so alternate segmentations do not take a slot.
     if let Some(index) = paths
         .iter()
-        .position(|path| path.text.strip_prefix(prefix.text.as_str()) == Some(entry.text.as_ref()))
+        .position(|path| path.text.strip_prefix(prefix.text.as_str()) == Some(entry.text()))
     {
         if !candidate.compare(&paths[index]).is_gt() {
             return;
         }
         paths.remove(index);
     }
-    candidate.text.reserve(prefix.text.len() + entry.text.len());
+    candidate
+        .text
+        .reserve(prefix.text.len() + entry.text().len());
     candidate.text.push_str(&prefix.text);
-    candidate.text.push_str(&entry.text);
+    candidate.text.push_str(entry.text());
     candidate
         .code
-        .reserve(prefix.code.len() + 1 + entry.code.len());
+        .reserve(prefix.code.len() + 1 + entry.code().len());
     candidate.code.push_str(&prefix.code);
     if !candidate.code.is_empty() {
         candidate.code.push(' ');
     }
-    candidate.code.push_str(&entry.code);
+    candidate.code.push_str(entry.code());
     let index = paths.partition_point(|path| !path.compare(&candidate).is_lt());
     paths.insert(index, candidate);
     paths.truncate(MAX_SENTENCES);

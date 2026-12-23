@@ -60,6 +60,14 @@ async fn import(
         file.write_all(source.as_bytes())
             .and_then(|()| file.as_file().sync_all())
             .map_err(|error| io_error(&path, error))?;
+        // Publish the derived index first so the dictionary watcher can reuse it
+        // as soon as it sees the new YAML. Readers verify the source digest.
+        if let Err(error) = dictionary.cache_parsed_yaml(&path, &source) {
+            eprintln!(
+                "AxRime: {}: could not cache pinyin dictionary: {error}",
+                path.display()
+            );
+        }
         file.persist(&path)
             .map_err(|error| io_error(&path, error.error))?;
         Ok(Json(DictionaryStatus { custom: true }))
@@ -89,6 +97,12 @@ async fn reset(State(state): State<Arc<Server>>) -> Result<Json<DictionaryStatus
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(io_error(&path, error)),
+        }
+        if let Err(error) = PinyinDictionary::discard_cached_index(&path) {
+            eprintln!(
+                "AxRime: {}: could not remove pinyin index: {error}",
+                path.display()
+            );
         }
         Ok(Json(DictionaryStatus { custom: false }))
     })

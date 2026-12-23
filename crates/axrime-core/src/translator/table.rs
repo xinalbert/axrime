@@ -1,4 +1,4 @@
-use crate::dict::PhraseMatch;
+use crate::dict::{EntryRef, PhraseMatch};
 use crate::{Candidate, MatchKind, TableDictionary};
 
 use super::ordered_candidates;
@@ -18,7 +18,7 @@ pub(crate) fn translate(dictionary: &TableDictionary, input: &str) -> Vec<Candid
             kind,
             PhraseMatch {
                 end: input.len(),
-                entry,
+                entry: EntryRef::Heap(entry),
                 quality: Default::default(),
             },
         )

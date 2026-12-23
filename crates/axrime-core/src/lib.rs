@@ -1,6 +1,6 @@
 //! Rust input method engine with independent sessions over a shared dictionary.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod bigram;
 mod candidate;

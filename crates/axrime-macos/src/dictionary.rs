@@ -112,12 +112,9 @@ fn load_engine(path: Option<&Path>) -> Result<Engine, String> {
 
 fn load_dictionary(path: Option<&Path>) -> Result<PinyinDictionary, String> {
     if let Some(path) = path {
-        match fs::read_to_string(path) {
-            Ok(source) => match PinyinDictionary::parse(&source) {
-                Ok(dictionary) if !dictionary.is_empty() => return Ok(dictionary),
-                Ok(_) => eprintln!("AxRime: {}: dictionary has no entries", path.display()),
-                Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
-            },
+        match PinyinDictionary::load_cached(path) {
+            Ok(dictionary) if !dictionary.is_empty() => return Ok(dictionary),
+            Ok(_) => eprintln!("AxRime: {}: dictionary has no entries", path.display()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
         }

@@ -3,15 +3,17 @@ use std::ops::Range;
 use crate::spelling::{Edge, SpellingQuality, SyllableId, SyllableIndex};
 use crate::{PinyinLayout, SpellingAlgebra};
 
-use super::{DictionaryError, Entry, PhraseMatch, SortOrder, source};
+use super::{DictionaryError, Entry, EntryRef, PhraseMatch, SortOrder, source};
 
-#[derive(Debug, Default)]
+pub(super) mod index;
+
+#[derive(Clone, Debug, Default)]
 struct PhraseNode {
     edges: Range<usize>,
     entries: Range<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 struct PhraseEdge {
     syllable: SyllableId,
     target: usize,
@@ -78,14 +80,52 @@ fn build_phrases(entries: &[Entry]) -> (SyllableIndex, Vec<PhraseNode>, Vec<Phra
     (syllables, nodes, edges)
 }
 
+trait PhraseStorage<'a> {
+    fn node(&self, index: usize) -> PhraseNode;
+    fn child(&self, range: Range<usize>, syllable: SyllableId) -> Option<usize>;
+    fn entries(&self, range: Range<usize>) -> impl Iterator<Item = EntryRef<'a>>;
+}
+
+#[derive(Debug)]
+struct HeapIndex {
+    entries: Vec<Entry>,
+    phrases: Vec<PhraseNode>,
+    edges: Vec<PhraseEdge>,
+}
+
+impl<'a> PhraseStorage<'a> for &'a HeapIndex {
+    fn node(&self, index: usize) -> PhraseNode {
+        self.phrases[index].clone()
+    }
+
+    fn child(&self, range: Range<usize>, syllable: SyllableId) -> Option<usize> {
+        let outgoing = &self.edges[range];
+        let index = outgoing
+            .binary_search_by_key(&syllable, |edge| edge.syllable)
+            .ok()?;
+        Some(outgoing[index].target)
+    }
+
+    fn entries(&self, range: Range<usize>) -> impl Iterator<Item = EntryRef<'a>> {
+        self.entries[range].iter().map(EntryRef::Heap)
+    }
+}
+
+#[derive(Debug)]
+enum PhraseIndex {
+    Heap(HeapIndex),
+    Mapped(Box<index::Index>),
+}
+
 /// Full-pinyin dictionary indexed by sequences of syllables.
 #[derive(Debug)]
 pub struct PinyinDictionary {
-    source: source::DictionarySource,
+    name: String,
+    version: String,
+    sort_order: SortOrder,
     sentence_weight_normalizer: f64,
     syllables: SyllableIndex,
-    phrases: Vec<PhraseNode>,
-    edges: Vec<PhraseEdge>,
+    index: PhraseIndex,
 }
 
 impl PinyinDictionary {
@@ -166,37 +206,50 @@ impl PinyinDictionary {
         });
         let (syllables, phrases, edges) = build_phrases(&source.entries);
         Self {
-            source,
+            name: source.name,
+            version: source.version,
+            sort_order: source.sort_order,
             sentence_weight_normalizer,
             syllables,
-            phrases,
-            edges,
+            index: PhraseIndex::Heap(HeapIndex {
+                entries: source.entries,
+                phrases,
+                edges,
+            }),
         }
     }
 
     pub fn name(&self) -> &str {
-        &self.source.name
+        &self.name
     }
 
     pub fn version(&self) -> &str {
-        &self.source.version
+        &self.version
     }
 
     pub fn is_empty(&self) -> bool {
-        self.source.entries.is_empty()
+        match &self.index {
+            PhraseIndex::Heap(index) => index.entries.is_empty(),
+            PhraseIndex::Mapped(index) => index.view().entries.is_empty(),
+        }
     }
 
     pub(crate) fn contains_phrase(&self, text: &str, code: &str) -> bool {
-        let entries = &self.source.entries;
-        let start = entries.partition_point(|entry| entry.code.as_ref() < code);
-        entries[start..]
-            .iter()
-            .take_while(|entry| entry.code.as_ref() == code)
-            .any(|entry| entry.text.as_ref() == text)
+        match &self.index {
+            PhraseIndex::Heap(index) => {
+                let entries = &index.entries;
+                let start = entries.partition_point(|entry| entry.code.as_ref() < code);
+                entries[start..]
+                    .iter()
+                    .take_while(|entry| entry.code.as_ref() == code)
+                    .any(|entry| entry.text.as_ref() == text)
+            }
+            PhraseIndex::Mapped(index) => index.view().contains_phrase(text, code),
+        }
     }
 
     pub(crate) fn sort_order(&self) -> SortOrder {
-        self.source.sort_order
+        self.sort_order
     }
 
     pub(crate) fn sentence_weight_normalizer(&self) -> f64 {
@@ -220,34 +273,34 @@ impl PinyinDictionary {
     }
 
     pub(crate) fn lookup(&self, edges: &[Vec<Edge>], start: usize) -> Vec<PhraseMatch<'_>> {
-        let mut stack = vec![(start, 0, SpellingQuality::default())];
-        let mut matches = Vec::new();
-        while let Some((offset, node, quality)) = stack.pop() {
-            let node = &self.phrases[node];
-            matches.extend(
-                self.source.entries[node.entries.clone()]
-                    .iter()
-                    .map(|entry| PhraseMatch {
-                        end: offset,
-                        entry,
-                        quality,
-                    }),
-            );
-            let outgoing = &self.edges[node.edges.clone()];
-            for edge in &edges[offset] {
-                if let Ok(index) =
-                    outgoing.binary_search_by_key(&edge.syllable, |child| child.syllable)
-                {
-                    stack.push((
-                        edge.end,
-                        outgoing[index].target,
-                        quality.combine(edge.quality),
-                    ));
-                }
+        match &self.index {
+            PhraseIndex::Heap(index) => lookup(index, edges, start),
+            PhraseIndex::Mapped(index) => lookup(index.view(), edges, start),
+        }
+    }
+}
+
+fn lookup<'a>(
+    index: impl PhraseStorage<'a>,
+    edges: &[Vec<Edge>],
+    start: usize,
+) -> Vec<PhraseMatch<'a>> {
+    let mut stack = vec![(start, 0, SpellingQuality::default())];
+    let mut matches = Vec::new();
+    while let Some((offset, node, quality)) = stack.pop() {
+        let node = index.node(node);
+        matches.extend(index.entries(node.entries).map(|entry| PhraseMatch {
+            end: offset,
+            entry,
+            quality,
+        }));
+        for edge in &edges[offset] {
+            if let Some(child) = index.child(node.edges.clone(), edge.syllable) {
+                stack.push((edge.end, child, quality.combine(edge.quality)));
             }
         }
-        matches
     }
+    matches
 }
 
 pub(crate) fn validate_pinyin_code(code: &str) -> Result<(), &'static str> {

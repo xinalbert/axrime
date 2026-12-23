@@ -1,0 +1,497 @@
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::str;
+
+use memmap2::Mmap;
+
+use super::{EntryRef, PhraseIndex, PhraseNode, PhraseStorage, PinyinDictionary};
+use super::{SortOrder, SyllableId, SyllableIndex, validate_pinyin_code};
+
+const MAGIC: &[u8; 8] = b"AXRIME\x01\0";
+// Version 1 uses little-endian fields and contiguous syllable, node, edge,
+// entry and UTF-8 sections. String ranges are relative to the pool.
+const HEADER_SIZE: usize = 116;
+const METADATA_OFFSET: usize = 72;
+const ENTRY_SIZE: usize = 28;
+const NODE_SIZE: usize = 16;
+const EDGE_SIZE: usize = 8;
+const STRING_SIZE: usize = 8;
+
+#[derive(Debug)]
+struct Sections {
+    syllables: Range<usize>,
+    nodes: Range<usize>,
+    edges: Range<usize>,
+    entries: Range<usize>,
+    strings: Range<usize>,
+}
+
+#[derive(Debug)]
+pub(super) struct Index {
+    bytes: Mmap,
+    sections: Sections,
+}
+
+pub(super) struct View<'a> {
+    nodes: &'a [[u8; NODE_SIZE]],
+    edges: &'a [[u8; EDGE_SIZE]],
+    pub(super) entries: &'a [[u8; ENTRY_SIZE]],
+    strings: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PackedEntry<'a> {
+    record: &'a [u8; ENTRY_SIZE],
+    strings: &'a str,
+}
+
+impl<'a> PackedEntry<'a> {
+    pub(crate) fn text(self) -> &'a str {
+        &self.strings[range(self.record, 0)]
+    }
+
+    pub(crate) fn code(self) -> &'a str {
+        &self.strings[range(self.record, 8)]
+    }
+
+    pub(crate) fn weight(self) -> f64 {
+        float(self.record, 16)
+    }
+
+    pub(crate) fn source_index(self) -> usize {
+        number(self.record, 24)
+    }
+}
+
+impl<'a> View<'a> {
+    fn entry(&self, record: &'a [u8; ENTRY_SIZE]) -> PackedEntry<'a> {
+        PackedEntry {
+            record,
+            strings: self.strings,
+        }
+    }
+
+    pub(super) fn contains_phrase(&self, text: &str, code: &str) -> bool {
+        let start = self
+            .entries
+            .partition_point(|record| self.entry(record).code() < code);
+        self.entries[start..]
+            .iter()
+            .map(|record| self.entry(record))
+            .take_while(|entry| entry.code() == code)
+            .any(|entry| entry.text() == text)
+    }
+}
+
+impl<'a> PhraseStorage<'a> for View<'a> {
+    fn node(&self, index: usize) -> PhraseNode {
+        let record = &self.nodes[index];
+        PhraseNode {
+            edges: range(record, 0),
+            entries: range(record, 8),
+        }
+    }
+
+    fn child(&self, range: Range<usize>, syllable: SyllableId) -> Option<usize> {
+        let outgoing = &self.edges[range];
+        let index = outgoing
+            .binary_search_by_key(&syllable, |record| number(record, 0))
+            .ok()?;
+        Some(number(&outgoing[index], 4))
+    }
+
+    fn entries(&self, range: Range<usize>) -> impl Iterator<Item = EntryRef<'a>> {
+        self.entries[range]
+            .iter()
+            .map(|record| EntryRef::Packed(self.entry(record)))
+    }
+}
+
+impl Index {
+    #[allow(unsafe_code)]
+    pub(super) fn view(&self) -> View<'_> {
+        // SAFETY: decode has checked the entire pool as UTF-8. The private mapping is immutable.
+        let strings =
+            unsafe { str::from_utf8_unchecked(&self.bytes[self.sections.strings.clone()]) };
+        view(&self.bytes, &self.sections, strings)
+    }
+}
+
+impl PinyinDictionary {
+    /// Read a managed YAML dictionary, reusing its compiled index when available.
+    /// The YAML file is the source of truth. An unreadable or stale index is rebuilt.
+    pub fn load_cached(path: &Path) -> io::Result<Self> {
+        let yaml = fs::read_to_string(path)?;
+        let stamp = blake3::hash(yaml.as_bytes());
+        let cache = cache_path(path);
+        if let Ok(dictionary) = open(&cache, stamp) {
+            return Ok(dictionary);
+        }
+
+        let dictionary = Self::parse(&yaml).map_err(invalid)?;
+        drop(yaml);
+        if let Ok(bytes) = encode(&dictionary, stamp)
+            && let Ok(mapped) =
+                map_private(|file| file.write_all(&bytes)).and_then(|map| decode(map, stamp))
+        {
+            drop(dictionary);
+            let _ = persist(&cache, &bytes);
+            return Ok(mapped);
+        }
+        Ok(dictionary)
+    }
+
+    /// Cache a dictionary parsed from the exact YAML for `path`.
+    pub fn cache_parsed_yaml(&self, path: &Path, yaml: &str) -> io::Result<()> {
+        persist(
+            &cache_path(path),
+            &encode(self, blake3::hash(yaml.as_bytes()))?,
+        )
+    }
+
+    /// Discard the derived index for a managed YAML dictionary.
+    pub fn discard_cached_index(path: &Path) -> io::Result<()> {
+        match fs::remove_file(cache_path(path)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+}
+
+fn cache_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".axidx");
+    name.into()
+}
+
+fn persist(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = path.parent().filter(|path| !path.as_os_str().is_empty());
+    let mut file = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+fn open(path: &Path, stamp: blake3::Hash) -> io::Result<PinyinDictionary> {
+    let mut file = File::open(path)?;
+    let bytes = map_private(|private| io::copy(&mut file, private).map(|_| ()))?;
+    decode(bytes, stamp)
+}
+
+#[allow(unsafe_code)]
+fn map_private(write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<Mmap> {
+    let mut file = tempfile::tempfile()?;
+    write(&mut file)?;
+    // SAFETY: this unnamed temporary file has no other handles. The only writable
+    // descriptor closes here, and no named cache file can change the mapping.
+    unsafe { Mmap::map(&file) }
+}
+
+fn encode(dictionary: &PinyinDictionary, stamp: blake3::Hash) -> io::Result<Vec<u8>> {
+    let PhraseIndex::Heap(index) = &dictionary.index else {
+        return Err(invalid("expected a parsed YAML dictionary"));
+    };
+    let mut strings = Vec::new();
+    let mut bytes = vec![0; HEADER_SIZE];
+    bytes[..8].copy_from_slice(MAGIC);
+    bytes[8..40].copy_from_slice(stamp.as_bytes());
+    bytes[72..80].copy_from_slice(&dictionary.sentence_weight_normalizer.to_le_bytes());
+    let sort = u32::from(dictionary.sort_order == SortOrder::Original);
+    bytes[80..84].copy_from_slice(&sort.to_le_bytes());
+
+    let syllables = dictionary.syllables.syllables_in_id_order();
+    for (offset, count) in [
+        syllables.len(),
+        index.phrases.len(),
+        index.edges.len(),
+        index.entries.len(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        bytes[84 + offset * 4..88 + offset * 4].copy_from_slice(&encode_number(count)?);
+    }
+    push_string(&mut strings, &mut bytes[100..108], &dictionary.name)?;
+    push_string(&mut strings, &mut bytes[108..116], &dictionary.version)?;
+
+    for syllable in syllables {
+        append_string(&mut strings, &mut bytes, syllable)?;
+    }
+    for node in &index.phrases {
+        push_number(&mut bytes, node.edges.start)?;
+        push_number(&mut bytes, node.edges.end)?;
+        push_number(&mut bytes, node.entries.start)?;
+        push_number(&mut bytes, node.entries.end)?;
+    }
+    for edge in &index.edges {
+        push_number(&mut bytes, edge.syllable)?;
+        push_number(&mut bytes, edge.target)?;
+    }
+    for entry in &index.entries {
+        append_string(&mut strings, &mut bytes, &entry.text)?;
+        append_string(&mut strings, &mut bytes, &entry.code)?;
+        bytes.extend_from_slice(&entry.weight.to_le_bytes());
+        push_number(&mut bytes, entry.source_index)?;
+    }
+    bytes.extend_from_slice(&strings);
+    let checksum = blake3::hash(&bytes[METADATA_OFFSET..]);
+    bytes[40..METADATA_OFFSET].copy_from_slice(checksum.as_bytes());
+    Ok(bytes)
+}
+
+fn decode(bytes: Mmap, stamp: blake3::Hash) -> io::Result<PinyinDictionary> {
+    let header = bytes
+        .get(..HEADER_SIZE)
+        .ok_or_else(|| invalid("truncated index header"))?;
+    if &header[..8] != MAGIC
+        || &header[8..40] != stamp.as_bytes()
+        || &header[40..METADATA_OFFSET] != blake3::hash(&bytes[METADATA_OFFSET..]).as_bytes()
+    {
+        return Err(invalid("stale or invalid pinyin index"));
+    }
+    let sentence_weight_normalizer = float(header, 72);
+    let sort_order = match number(header, 80) {
+        0 => SortOrder::ByWeight,
+        1 => SortOrder::Original,
+        _ => return Err(invalid("invalid pinyin index sort order")),
+    };
+    if !sentence_weight_normalizer.is_finite() {
+        return Err(invalid("invalid pinyin index weight normalization"));
+    }
+    let mut start = HEADER_SIZE;
+    let mut take = |offset, width| {
+        let end = number(header, offset)
+            .checked_mul(width)
+            .and_then(|size| start.checked_add(size))
+            .filter(|&end| end <= bytes.len())
+            .ok_or_else(|| invalid("invalid pinyin index section size"))?;
+        let section = start..end;
+        start = end;
+        Ok::<_, io::Error>(section)
+    };
+    let sections = Sections {
+        syllables: take(84, STRING_SIZE)?,
+        nodes: take(88, NODE_SIZE)?,
+        edges: take(92, EDGE_SIZE)?,
+        entries: take(96, ENTRY_SIZE)?,
+        strings: start..bytes.len(),
+    };
+    let strings = str::from_utf8(&bytes[sections.strings.clone()]).map_err(invalid)?;
+    let pool_string = |record, offset| {
+        strings
+            .get(range(record, offset))
+            .ok_or_else(|| invalid("invalid pinyin index string range"))
+    };
+    let name = pool_string(header, 100)?.to_owned();
+    let version = pool_string(header, 108)?.to_owned();
+
+    let mut syllables = SyllableIndex::default();
+    let (spellings, _) = bytes[sections.syllables.clone()].as_chunks::<STRING_SIZE>();
+    for (id, spelling) in spellings.iter().enumerate() {
+        let spelling = pool_string(spelling, 0)?;
+        if spelling.is_empty()
+            || !spelling.bytes().all(|byte| byte.is_ascii_lowercase())
+            || syllables.intern(spelling) != id
+        {
+            return Err(invalid("invalid pinyin index syllable"));
+        }
+    }
+    let view = view(&bytes, &sections, strings);
+    if view.nodes.is_empty() {
+        return Err(invalid("missing pinyin index root"));
+    }
+    let mut previous = None;
+    for record in view.entries {
+        let text = pool_string(record, 0)?;
+        let code = pool_string(record, 8)?;
+        let entry = view.entry(record);
+        let key = (code, entry.source_index());
+        if text.is_empty()
+            || validate_pinyin_code(code).is_err()
+            || !entry.weight().is_finite()
+            || previous.is_some_and(|previous| previous >= key)
+        {
+            return Err(invalid("invalid pinyin index entry"));
+        }
+        previous = Some(key);
+    }
+    for id in 0..view.nodes.len() {
+        let node = view.node(id);
+        if view.entries.get(node.entries).is_none() {
+            return Err(invalid("invalid pinyin index entry range"));
+        }
+        let outgoing = view
+            .edges
+            .get(node.edges)
+            .ok_or_else(|| invalid("invalid pinyin index edge range"))?;
+        let mut previous = None;
+        for record in outgoing {
+            let syllable = number(record, 0);
+            let target = number(record, 4);
+            if syllable >= spellings.len()
+                || previous.is_some_and(|previous| previous >= syllable)
+                || target <= id
+                || target >= view.nodes.len()
+            {
+                return Err(invalid("invalid pinyin index edge"));
+            }
+            previous = Some(syllable);
+        }
+    }
+
+    Ok(PinyinDictionary {
+        name,
+        version,
+        sort_order,
+        sentence_weight_normalizer,
+        syllables,
+        index: PhraseIndex::Mapped(Box::new(Index { bytes, sections })),
+    })
+}
+
+fn view<'a>(bytes: &'a [u8], sections: &Sections, strings: &'a str) -> View<'a> {
+    View {
+        nodes: bytes[sections.nodes.clone()].as_chunks().0,
+        edges: bytes[sections.edges.clone()].as_chunks().0,
+        entries: bytes[sections.entries.clone()].as_chunks().0,
+        strings,
+    }
+}
+
+fn range(bytes: &[u8], offset: usize) -> Range<usize> {
+    number(bytes, offset)..number(bytes, offset + 4)
+}
+
+fn number(bytes: &[u8], offset: usize) -> usize {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize
+}
+
+fn float(bytes: &[u8], offset: usize) -> f64 {
+    f64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
+}
+
+fn encode_number(value: usize) -> io::Result<[u8; 4]> {
+    u32::try_from(value)
+        .map(u32::to_le_bytes)
+        .map_err(|_| invalid("pinyin index exceeds the 32-bit offset range"))
+}
+
+fn push_number(bytes: &mut Vec<u8>, value: usize) -> io::Result<()> {
+    bytes.extend_from_slice(&encode_number(value)?);
+    Ok(())
+}
+
+fn append_string(strings: &mut Vec<u8>, bytes: &mut Vec<u8>, value: &str) -> io::Result<()> {
+    let mut record = [0; STRING_SIZE];
+    push_string(strings, &mut record, value)?;
+    bytes.extend_from_slice(&record);
+    Ok(())
+}
+
+fn push_string(strings: &mut Vec<u8>, record: &mut [u8], value: &str) -> io::Result<()> {
+    record[..4].copy_from_slice(&encode_number(strings.len())?);
+    strings.extend_from_slice(value.as_bytes());
+    record[4..].copy_from_slice(&encode_number(strings.len())?);
+    Ok(())
+}
+
+fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Engine, KeyEvent, KeyOutcome, PinyinLayout};
+
+    const SOURCE: &str = concat!(
+        "---\nname: 本地\nversion: '1'\nsort: original\n...\n",
+        "你\tni\t50\n",
+        "拟\tni\t80\n",
+        "好\thao\t30\n",
+        "你好\tni hao\t20\n",
+        "你号\tni hao\t40\n",
+        "倪好\tni hao\t60\n",
+        "早上好☀️\tzao shang hao\t90\n",
+    );
+
+    #[test]
+    fn mapped_index_preserves_paged_candidates_and_number_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pinyin.dict.yaml");
+        fs::write(&path, SOURCE).unwrap();
+        let heap = PinyinDictionary::parse(SOURCE).unwrap();
+        heap.cache_parsed_yaml(&path, SOURCE).unwrap();
+        open(&cache_path(&path), blake3::hash(SOURCE.as_bytes())).unwrap();
+        let mapped = PinyinDictionary::load_cached(&path).unwrap();
+        assert!(matches!(mapped.index, PhraseIndex::Mapped(_)));
+        assert_eq!(mapped.name(), "本地");
+        assert_eq!(mapped.version(), "1");
+        assert!(mapped.contains_phrase("早上好☀️", "zao shang hao"));
+        assert!(!mapped.contains_phrase("早上好", "zao shang hao"));
+        let heap = Engine::new_pinyin(heap, 2).unwrap();
+        let mapped = Engine::new_pinyin(mapped, 2).unwrap();
+
+        let replay = |heap: &Engine, mapped: &Engine, code: &str| {
+            let mut before = heap.new_session();
+            let mut after = mapped.new_session();
+            for key in code.chars().map(KeyEvent::Char).chain([KeyEvent::PageDown]) {
+                assert_eq!(before.process_key(key), after.process_key(key));
+                assert_eq!(
+                    format!("{:?}", before.view()),
+                    format!("{:?}", after.view())
+                );
+            }
+            let select = KeyEvent::Char('1');
+            let expected = before.process_key(select);
+            assert!(matches!(expected, KeyOutcome::Commit(_)));
+            assert_eq!(after.process_key(select), expected);
+        };
+        replay(&heap, &mapped, "nihao");
+        replay(
+            &heap.with_pinyin_layout(PinyinLayout::Flypy),
+            &mapped.with_pinyin_layout(PinyinLayout::Flypy),
+            "nihc",
+        );
+    }
+
+    #[test]
+    fn stale_and_corrupt_indexes_rebuild_without_altering_live_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pinyin.dict.yaml");
+        let cache = cache_path(&path);
+        fs::write(&path, SOURCE).unwrap();
+        let first = PinyinDictionary::load_cached(&path).unwrap();
+        assert!(matches!(first.index, PhraseIndex::Mapped(_)));
+
+        let updated = SOURCE.replace("你好\t", "倪浩\t");
+        assert_eq!(SOURCE.len(), updated.len());
+        fs::write(&path, &updated).unwrap();
+        let current = PinyinDictionary::load_cached(&path).unwrap();
+        assert!(current.contains_phrase("倪浩", "ni hao"));
+        assert!(first.contains_phrase("你好", "ni hao"));
+
+        let valid = fs::read(&cache).unwrap();
+        let mut unsupported = valid.clone();
+        unsupported[6] = 2;
+        // Use a valid checksum with an invalid string range to exercise the decoder.
+        let mut invalid_range = valid.clone();
+        invalid_range[100..104].copy_from_slice(&u32::MAX.to_le_bytes());
+        let checksum = blake3::hash(&invalid_range[METADATA_OFFSET..]);
+        invalid_range[40..METADATA_OFFSET].copy_from_slice(checksum.as_bytes());
+        for malformed in [valid[..8].to_vec(), unsupported, invalid_range] {
+            fs::write(&cache, malformed).unwrap();
+            let rebuilt = PinyinDictionary::load_cached(&path).unwrap();
+            assert!(rebuilt.contains_phrase("倪浩", "ni hao"));
+            assert_eq!(fs::read(&cache).unwrap(), valid);
+        }
+
+        PinyinDictionary::discard_cached_index(&path).unwrap();
+        assert!(!cache.exists());
+        assert!(current.contains_phrase("倪浩", "ni hao"));
+        assert!(first.contains_phrase("你好", "ni hao"));
+    }
+}

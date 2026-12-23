@@ -113,6 +113,14 @@ struct Projection {
 }
 
 impl SyllableIndex {
+    pub(crate) fn syllables_in_id_order(&self) -> Vec<&str> {
+        let mut syllables = vec![""; self.ids.len()];
+        for (syllable, &id) in &self.ids {
+            syllables[id] = syllable;
+        }
+        syllables
+    }
+
     pub(crate) fn apply_algebra(&mut self, algebra: SpellingAlgebra) {
         let index = AlgebraIndex::new(&self.ids, &algebra);
         self.projected = Some(Box::new(Projection { algebra, index }));
