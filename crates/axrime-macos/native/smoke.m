@@ -262,13 +262,20 @@ static void checkDictionaryReload(AxrimeClientSession *session, TestClient *clie
     NSCAssert(waitForDictionaryWord(session, client, @"你"), @"automatically restore the built-in dictionary");
 }
 
-static NSWindow *visibleCandidatePanel(void) {
+static NSWindow *candidatePanel(void) {
+    NSWindow *panel = nil;
     for (NSWindow *window in NSApp.windows) {
-        if ([NSStringFromClass(window.class) isEqualToString:@"AxrimeCandidatePanel"] && window.isVisible) {
-            return window;
+        if ([NSStringFromClass(window.class) isEqualToString:@"AxrimeCandidatePanel"]) {
+            NSCAssert(!panel, @"sessions share one candidate window");
+            panel = window;
         }
     }
-    return nil;
+    return panel;
+}
+
+static NSWindow *visibleCandidatePanel(void) {
+    NSWindow *panel = candidatePanel();
+    return panel.isVisible ? panel : nil;
 }
 
 static NSWindow *waitForCandidateFrameAfter(id previousImage) {
@@ -332,6 +339,19 @@ int main(int argc, const char *argv[]) {
         AxrimeClientSession *one = [[AxrimeClientSession alloc] initWithInputController:controller];
         AxrimeClientSession *two = [[AxrimeClientSession alloc] initWithInputController:controller];
 
+        NSCAssert(!candidatePanel(), @"do not create a window in session initialization");
+        [one activate:(id<IMKTextInput>)first];
+        [one deactivate];
+        NSDate *panelDeadline = [NSDate dateWithTimeIntervalSinceNow:2];
+        while (!candidatePanel() && panelDeadline.timeIntervalSinceNow > 0) {
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+        }
+        NSWindow *preparedPanel = candidatePanel();
+        NSCAssert(preparedPanel && !preparedPanel.isVisible && preparedPanel.ignoresMouseEvents &&
+                  !preparedPanel.isKeyWindow && !preparedPanel.isMainWindow &&
+                  !preparedPanel.contentView.layer.contents,
+                  @"prepare an empty, noninteractive window even after deactivation");
+
         [one activate:(id<IMKTextInput>)first];
         NSCAssert(!key(one, @"-", 0) && !key(one, @"=", 0),
                   @"pass punctuation through outside composition");
@@ -347,7 +367,9 @@ int main(int argc, const char *argv[]) {
                   @"send the system's underlined raw-input style across the whole preedit");
         NSCAssert(!visibleCandidatePanel(), @"typing returns before the first frame is presented");
         NSWindow *verticalPanel = waitForCandidateFrameAfter(nil);
-        NSCAssert(verticalPanel, @"publish the rendered candidate frame");
+        NSCAssert(verticalPanel == preparedPanel && !verticalPanel.isKeyWindow &&
+                  !verticalPanel.isMainWindow && !verticalPanel.ignoresMouseEvents,
+                  @"show the prepared window and accept candidate clicks without taking focus");
         NSCAssert(!verticalPanel.isOpaque && !verticalPanel.contentView.layer.isOpaque,
                   @"the window and image layer must preserve the rounded corners' alpha");
         checkCandidateAlpha(verticalPanel);
@@ -467,7 +489,7 @@ int main(int argc, const char *argv[]) {
         type(two, @"hao");
         NSCAssert([second.marked isEqualToString:@"hao"], @"use a separate input session");
         NSWindow *panel = waitForCandidateFrameAfter(nil);
-        NSCAssert(panel, @"show candidates for the second client");
+        NSCAssert(panel == preparedPanel, @"reuse the candidate window for the second client");
         if (argc == 3) {
             NSCAssert(NSHeight(panel.frame) < verticalHeight, @"read horizontal layout for new composition");
         }

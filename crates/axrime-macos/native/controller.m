@@ -90,6 +90,7 @@ static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
     if (self) {
         self.level = NSFloatingWindowLevel;
         self.hidesOnDeactivate = NO;
+        self.ignoresMouseEvents = YES;
         self.hasShadow = YES;
         self.opaque = NO;
         self.backgroundColor = NSColor.clearColor;
@@ -187,8 +188,18 @@ static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
                 self->_renderer = axrime_panel_new((AxrimeText){bytes, data.length}, rasterizeSystemEmoji);
             }
         });
+        // Create the hidden window on the AppKit queue before the first frame needs it.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self preparePanel];
+        });
     }
     return self;
+}
+
+- (void)preparePanel {
+    if (!_panel) {
+        _panel = [AxrimeCandidatePanel new];
+    }
 }
 
 - (void)showFor:(AxrimeClientSession *)owner session:(const AxrimeSession *)session anchor:(NSRect)anchor {
@@ -265,9 +276,7 @@ static NSRect frameNextToCaret(NSSize size, NSRect anchor, NSRect visible) {
         [self hideFor:nil];
         return;
     }
-    if (!_panel) {
-        _panel = [AxrimeCandidatePanel new];
-    }
+    [self preparePanel];
     const NSSize size = NSMakeSize(CGImageGetWidth(request.image) / request.scale,
                                    CGImageGetHeight(request.image) / request.scale);
     const NSRect position = frameNextToCaret(size, _anchor, _visibleFrame);
