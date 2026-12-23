@@ -533,6 +533,38 @@ int main(int argc, const char *argv[]) {
         modifier(two, kVK_Shift, 0);
         checkChineseMode(two, second);
 
+        modifier(two, kVK_ANSI_A, NSEventModifierFlagShift);
+        modifier(two, kVK_ANSI_A, 0);
+        NSCAssert([visibleModeLabel() isEqualToString:@"A"] && !key(two, @"n", 0),
+                  @"infer Shift when flagsChanged has a zero keycode");
+        modifier(two, kVK_ANSI_A, NSEventModifierFlagShift);
+        modifier(two, kVK_RightShift, 0);
+        checkChineseMode(two, second);
+
+        type(two, @"nihao");
+        modifier(two, kVK_Shift, NSEventModifierFlagShift);
+        modifier(two, kVK_Shift, NSEventModifierFlagShift);
+        modifier(two, kVK_Shift, 0);
+        NSCAssert([second.committed isEqualToString:@"nihao"] && second.marked.length == 0 &&
+                  [visibleModeLabel() isEqualToString:@"A"] && !key(two, @"n", 0),
+                  @"a repeated Shift press notification still switches to English on release");
+        modifier(two, kVK_Shift, 0);
+        NSCAssert(!key(two, @"n", 0), @"a repeated release does not switch twice");
+        modifier(two, kVK_ANSI_A, NSEventModifierFlagShift);
+        modifier(two, kVK_ANSI_A, 0);
+        NSCAssert([visibleModeLabel() isEqualToString:@"中"], @"infer Shift when flagsChanged has a zero keycode");
+        checkChineseMode(two, second);
+        modifier(two, kVK_ANSI_A, NSEventModifierFlagShift);
+        NSCAssert(!keyEvent(two, NSEventTypeKeyDown, kVK_ANSI_A, @"A", NSEventModifierFlagShift),
+                  @"Shift-A still reaches the client when the modifier uses a zero keycode");
+        modifier(two, kVK_ANSI_A, 0);
+        checkChineseMode(two, second);
+        modifier(two, kVK_ANSI_A, 0);
+        modifier(two, kVK_ANSI_A, NSEventModifierFlagControl);
+        modifier(two, kVK_ANSI_A, NSEventModifierFlagShift | NSEventModifierFlagControl);
+        modifier(two, kVK_ANSI_A, 0);
+        checkChineseMode(two, second);
+
         type(two, @"nihao");
         modifier(two, kVK_Shift, NSEventModifierFlagShift);
         [two mouseDownAtIndex:11];

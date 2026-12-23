@@ -414,7 +414,7 @@ static BOOL englishMode;
     __weak IMKInputController *_inputController;
     NSString *_markedText;
     BOOL _sensitive;
-    BOOL _shiftDown;
+    NSEventModifierFlags _modifierFlags;
     NSUInteger _pendingShiftKey;
     id<IMKTextInput> _client;
 }
@@ -448,7 +448,7 @@ static BOOL englishMode;
 
 - (void)cancel {
     _pendingShiftKey = NSNotFound;
-    _shiftDown = NO;
+    _modifierFlags = 0;
     if (_session) {
         axrime_session_reset(_session);
     }
@@ -463,14 +463,23 @@ static BOOL englishMode;
 
 - (void)handleModifierChange:(NSEvent *)event {
     const NSUInteger keyCode = event.keyCode;
-    const BOOL isShift = keyCode == kVK_Shift || keyCode == kVK_RightShift;
-    const BOOL shiftDown = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+    const NSEventModifierFlags previousFlags = _modifierFlags;
+    _modifierFlags = event.modifierFlags;
+    const NSEventModifierFlags changes = (previousFlags ^ _modifierFlags) & NSEventModifierFlagDeviceIndependentFlagsMask;
+    const BOOL shiftChanged = (changes & NSEventModifierFlagShift) != 0;
+    const BOOL shiftDown = (_modifierFlags & NSEventModifierFlagShift) != 0;
+    // Some clients send a zero keycode for modifier events. Only infer an isolated Shift transition.
+    const BOOL inferredShift = keyCode == 0 && changes == NSEventModifierFlagShift;
+    const BOOL isShift = keyCode == kVK_Shift || keyCode == kVK_RightShift || inferredShift;
     const NSEventModifierFlags otherModifiers = NSEventModifierFlagCommand | NSEventModifierFlagControl |
         NSEventModifierFlagOption | NSEventModifierFlagFunction;
-    const BOOL shiftAlone = isShift && !(event.modifierFlags & otherModifiers);
-    const BOOL tapped = shiftAlone && !shiftDown && _pendingShiftKey == keyCode;
-    _pendingShiftKey = shiftAlone && shiftDown && !_shiftDown ? keyCode : NSNotFound;
-    _shiftDown = shiftDown;
+    const BOOL shiftAlone = isShift && !((previousFlags | _modifierFlags) & otherModifiers);
+    if (shiftDown && previousFlags == _modifierFlags && _pendingShiftKey == keyCode) {
+        return;
+    }
+    const BOOL tapped = shiftAlone && shiftChanged && !shiftDown && _pendingShiftKey != NSNotFound &&
+                        (_pendingShiftKey == keyCode || _pendingShiftKey == 0 || inferredShift);
+    _pendingShiftKey = shiftAlone && shiftChanged && shiftDown ? keyCode : NSNotFound;
     if (tapped) {
         englishMode = !englishMode;
         if (englishMode && axrime_session_commit_preedit(_session)) {
@@ -504,9 +513,9 @@ static BOOL englishMode;
         [self handleModifierChange:event];
         return NO;
     }
-    _shiftDown = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+    _modifierFlags = event.modifierFlags;
     // A letter pressed before Shift may be released while Shift is held.
-    if (event.type != NSEventTypeKeyUp || !_shiftDown) {
+    if (event.type != NSEventTypeKeyUp || !(_modifierFlags & NSEventModifierFlagShift)) {
         _pendingShiftKey = NSNotFound;
     }
     if (englishMode || event.type != NSEventTypeKeyDown) {
