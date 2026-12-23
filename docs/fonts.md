@@ -1,14 +1,13 @@
 # 候选窗字体
 
-`axrime-egui` 保留 egui 的默认字体，再用本机已安装的字体补齐字形。第一个中文语言偏好决定优先使用的汉字字形，支持简体、台湾繁体和香港繁体。无中文语言偏好时从简体字形开始查找。字体回退用于绘制候选和标签，候选文本照常上屏。
+在 **AxRime 设置 → 候选窗外观 → 候选字体** 中填写本机安装的字体家族名，或留空使用系统默认。AxRime 会先尝试指定字体，再按本机语言选择系统文字与符号字体。界面仍使用原来的候选内容和快捷键映射。
 
-| 用途 | 优先选用 | 补充 |
+| 平台 | 简体中文优先使用 | 彩色 emoji 优先使用 |
 | --- | --- | --- |
-| 汉字和常见单位 | Noto Sans CJK SC／TC／HK、思源黑体 | Hiragino Sans GB、苹方、黑体、微软雅黑、微软正黑体等本机字体 |
-| 数学记号 | Noto Sans Math | STIX Two Math、Cambria Math |
-| 箭头和其他符号 | Noto Sans Symbols、Noto Sans Symbols 2 | Apple Symbols、Segoe UI Symbol |
-| 生僻汉字 | BabelStone Han | GNU Unifont 及 Unifont Upper |
+| macOS | 系统的 `Hiragino Sans GB.ttc`，回退到苹方等字体 | Apple Color Emoji |
+| Windows | 微软雅黑，回退到等线、宋体等字体 | Segoe UI Emoji |
+| Linux X11 | 本机的 Noto Sans CJK SC、思源黑体等字体 | Noto Color Emoji 等已安装的彩色字体 |
 
-安装所需字体后重启 AxRime，候选窗便会重新查找字体。当前应用包使用本机字体，缺字覆盖取决于所安装的字体和版本。
+第一个中文语言偏好决定优先使用简体、台湾繁体或香港繁体字形。数学记号和生僻字可以由本机的 STIX Two Math、Apple Symbols、Segoe UI Symbol、BabelStone Han 和 GNU Unifont 等字体补齐。彩色 emoji 无法由本机字体绘制时，会查找内置的 Twemoji 图标，再尝试普通文本绘制。
 
-前端创建 egui 上下文后调用 `axrime_egui::set_system_fonts`，传入有序的系统语言标签。当前 macOS 前端已接入，字体选择 crate 也通过了 Linux 和 Windows 目标的编译检查。
+字体文件从本机读取。安装新字体后重启 AxRime 即可重新扫描。GNOME Shell 或 Fcitx 5 Wayland 负责绘制候选窗时，字体和 emoji 由其界面配置决定。

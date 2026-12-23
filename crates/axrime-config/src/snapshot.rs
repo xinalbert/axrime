@@ -64,9 +64,9 @@ impl SettingsSnapshot {
         })
     }
 
-    /// Copy the last valid settings without waiting for either disk or the publisher.
+    /// Get the last valid settings without waiting for either disk or the publisher.
     pub fn current(&self) -> Option<Settings> {
-        *self.current.try_lock().ok()?
+        self.current.try_lock().ok()?.clone()
     }
 }
 

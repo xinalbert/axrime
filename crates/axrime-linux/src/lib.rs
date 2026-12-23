@@ -81,10 +81,25 @@ unsafe extern "C" fn axrime_linux_session_free(input: *mut Input) {
 
 fn process(input: &mut Input, key: KeyEvent) -> bool {
     input.commit.clear();
+    let first_letter =
+        input.session.view().preedit.is_empty() && matches!(key, KeyEvent::Char('a'..='z'));
+    let settings = if first_letter {
+        let settings = input
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.current());
+        if let Some(settings) = &settings {
+            input.appearance = settings.appearance.clone();
+            input
+                .session
+                .set_pinyin_layout(settings.input.pinyin_layout.into());
+        }
+        settings
+    } else {
+        None
+    };
     match input.session.process_key_with_page_size(key, || {
-        let settings = input.settings.as_ref()?.current()?;
-        input.appearance = settings.appearance;
-        Some(settings.input.candidate_count)
+        settings.map(|settings| settings.input.candidate_count)
     }) {
         KeyOutcome::Unhandled => false,
         KeyOutcome::Handled => true,
@@ -221,7 +236,7 @@ extern "C" fn axrime_linux_panel_submit(panel: &Renderer, input: &Input) -> bool
         .session
         .view()
         .page
-        .is_some_and(|page| panel.panel.submit(page, 1.0, input.appearance))
+        .is_some_and(|page| panel.panel.submit(page, 1.0, &input.appearance))
 }
 
 #[unsafe(no_mangle)]

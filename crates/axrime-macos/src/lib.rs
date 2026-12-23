@@ -62,7 +62,7 @@ fn personal_dictionary(settings: &SettingsStore) -> Option<Arc<PinyinDictionary>
 
 fn learning_for(
     store: &SettingsStore,
-    settings: Option<Settings>,
+    settings: Option<&Settings>,
     sensitive: bool,
 ) -> Option<Arc<LearnedFrequencies>> {
     (!sensitive && settings.is_some_and(|settings| settings.input.learn_from_selection)).then(
@@ -173,11 +173,15 @@ fn process_key(session: &mut InputSession, key: KeyEvent) -> bool {
         session
             .session
             .set_personal_dictionary(settings.and_then(personal_dictionary));
-        let learning =
-            settings.and_then(|store| learning_for(store, current, session.session.is_sensitive()));
+        let learning = settings.and_then(|store| {
+            learning_for(store, current.as_ref(), session.session.is_sensitive())
+        });
         session.session.set_learning(learning);
-        if let Some(settings) = current {
-            session.appearance = settings.appearance;
+        if let Some(settings) = &current {
+            session.appearance = settings.appearance.clone();
+            session
+                .session
+                .set_pinyin_layout(settings.input.pinyin_layout.into());
         }
     }
     match session.session.process_key_with_page_size(key, || {
@@ -204,7 +208,7 @@ extern "C" fn axrime_session_delete_candidate(session: &mut InputSession) {
     match store.remove_user_candidate(&candidate.text, &candidate.code) {
         Ok(true) => session.session.refresh_user_candidates(
             personal_dictionary(store),
-            learning_for(store, store.read().ok(), false),
+            learning_for(store, store.read().ok().as_ref(), false),
         ),
         Ok(false) => {}
         Err(error) => {

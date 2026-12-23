@@ -46,7 +46,7 @@ extern "C" fn axrime_panel_page_new(session: &InputSession) -> *mut PanelPage {
         is_last: page.is_last,
         selected_index: page.selected_index,
         candidates: page.candidates.to_vec(),
-        appearance: session.appearance,
+        appearance: session.appearance.clone(),
     }))
 }
 
@@ -104,7 +104,7 @@ extern "C" fn axrime_panel_draw(
     dark: bool,
     max_width: f32,
 ) -> PanelPixels {
-    panel.draw_compact(page.view(), scale, page.appearance, dark, max_width);
+    panel.draw_compact(page.view(), scale, &page.appearance, dark, max_width);
     let ([width, height], pixels) = panel.frame();
     PanelPixels {
         bytes: pixels.as_ptr(),

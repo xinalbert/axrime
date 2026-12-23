@@ -107,7 +107,7 @@ impl Panel {
         Some(Self { window, content })
     }
 
-    pub fn show(&self, page: CandidatePage<'_>, anchor: Anchor, appearance: Appearance) {
+    pub fn show(&self, page: CandidatePage<'_>, anchor: Anchor, appearance: &Appearance) {
         let scale = unsafe { GetDpiForWindow(anchor.owner) }.max(96) as f32 / 96.0;
         let mut view = self.content.view.borrow_mut();
         let moved = view.anchor.is_none_or(|old| old.rect != anchor.rect);
@@ -371,14 +371,14 @@ mod tests {
         let mouse = LPARAM(40 | (20 << 16));
 
         session.process_key(KeyEvent::Char('a'));
-        panel.show(session.view().page.unwrap(), anchor, appearance);
+        panel.show(session.view().page.unwrap(), anchor, &appearance);
         assert!(!unsafe { IsWindowVisible(panel.window) }.as_bool());
         pump_until(|| panel.content.view.borrow().painted);
         unsafe { SendMessageW(panel.window, WM_LBUTTONDOWN, None, Some(mouse)) };
 
         for key in [KeyEvent::PageDown, KeyEvent::PageUp, KeyEvent::PageDown] {
             session.process_key(key);
-            panel.show(session.view().page.unwrap(), anchor, appearance);
+            panel.show(session.view().page.unwrap(), anchor, &appearance);
         }
         pump_until(|| panel.content.view.borrow().painted);
         unsafe { SendMessageW(panel.window, WM_LBUTTONUP, None, Some(mouse)) };
@@ -393,7 +393,7 @@ mod tests {
             KeyOutcome::Commit("丙".into())
         );
         session.process_key(KeyEvent::Char('a'));
-        panel.show(session.view().page.unwrap(), anchor, appearance);
+        panel.show(session.view().page.unwrap(), anchor, &appearance);
         panel.hide();
         pump_until(|| !unsafe { IsWindowVisible(panel.window) }.as_bool());
         assert!(!panel.content.view.borrow().painted);

@@ -15,6 +15,10 @@ const props = defineProps<{
 const samples = ['我用 Python 分析数据', '我用', '我哟', '喔哟', '我', '握', '窝', '涡', '沃'];
 const candidates = computed(() => samples.slice(0, props.count));
 const paginated = computed(() => props.showPager && props.count < samples.length);
+const candidateFont = computed(() => {
+  const name = props.appearance.font_family?.trim();
+  return name ? `${JSON.stringify(name)}, system-ui, sans-serif` : 'system-ui, sans-serif';
+});
 
 function contrastingText(hex: string) {
   const [red, green, blue] = [1, 3, 5].map(offset => {
@@ -47,7 +51,7 @@ const colors = computed(() => {
     >
       <ol class="candidate-list" lang="zh-CN">
         <li v-for="(text, index) in candidates" :key="text" :class="{ selected: index === 0 }">
-          <span>{{ index + 1 }}</span><span>{{ text }}</span>
+          <span>{{ index + 1 }}</span><span :style="{ fontFamily: candidateFont }">{{ text }}</span>
         </li>
       </ol>
       <div v-if="paginated" class="pager">

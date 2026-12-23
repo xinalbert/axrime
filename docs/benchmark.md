@@ -226,6 +226,8 @@ Apple M4、macOS 15.7.7、Rust 1.99.0 release 下串行交替运行 3 组。每�
 
 [会话回放](../crates/axrime-core/tests/flypy_session.rs)固定原始按键覆盖、预编辑光标、第二页选词、退格重新选择，以及分段选词写入全拼编码。两种布局产生不同的按键序列，各自逐键计时。更大语料上的候选质量和桌面端延迟仍待测量。
 
+`sh scripts/check-macos.sh` 使用内置词典、每页 2 项和关闭学习的临时配置。在同一会话输入 `nih` 后将全拼改为小鹤双拼，继续输入 `ao` 并按 `1` 完成「你好」。接入前，下一段 `nihc` 按 `1` 无法完整上屏「你好」。接入后，`nihc` 保留原始预编辑并可直接按 `1` 上屏；输入 `nih` 后保存全拼、继续输入 `c` 仍可选中「你好」，再开始 `nihao` 时恢复全拼。
+
 ### 小鹤内置布局与方案规则对照
 
 按[上游对照](librime-reference.md#小鹤双拼键位)固定 `double_pinyin_flypy.schema.yaml` 版本。将文件路径设为 `schema`，用同一 release 构建、词库和按键验证两种配置。

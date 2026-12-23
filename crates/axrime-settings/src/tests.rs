@@ -139,7 +139,7 @@ async fn browser_saves_valid_config_and_detects_a_stale_draft() {
 async fn settings_backup_round_trips_through_a_draft_and_save() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("config.yaml");
-    let original = "version: 1\ninput:\n  candidate_count: 2\nappearance:\n  layout: horizontal\n  number_alignment: bottom\n  background: '#123456'\nprivate_extension: true\n";
+    let original = "version: 1\ninput:\n  candidate_count: 2\n  pinyin_layout: flypy\nappearance:\n  layout: horizontal\n  number_alignment: bottom\n  background: '#123456'\nprivate_extension: true\n";
     std::fs::write(&target, original).unwrap();
     let app = test_router(dir.path());
     let snapshot = SettingsStore::new(target.clone()).read().unwrap();
@@ -179,69 +179,136 @@ async fn settings_backup_round_trips_through_a_draft_and_save() {
     assert_eq!(draft, snapshot);
 
     let saved = Settings::default();
-    let response = app
-        .oneshot(
-            Request::builder()
-                .method(Method::PUT)
-                .uri("/api/config")
-                .header(header::HOST, HOST)
-                .header(header::AUTHORIZATION, AUTHORIZATION)
-                .header(header::ORIGIN, ORIGIN)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "candidateCount": draft.input.candidate_count,
-                        "expectedCount": saved.input.candidate_count,
-                        "appearance": { "value": draft.appearance, "expected": saved.appearance },
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+    assert_eq!(saved.input.pinyin_layout, axrime_config::PinyinLayout::Full);
+    let request = |value: Value| {
+        Request::builder()
+            .method(Method::PUT)
+            .uri("/api/config")
+            .header(header::HOST, HOST)
+            .header(header::AUTHORIZATION, AUTHORIZATION)
+            .header(header::ORIGIN, ORIGIN)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(value.to_string()))
+            .unwrap()
+    };
+    let response = app.clone().oneshot(request(json!({
+        "candidateCount": draft.input.candidate_count,
+        "expectedCount": saved.input.candidate_count,
+        "appearance": { "value": draft.appearance, "expected": saved.appearance },
+        "pinyinLayout": { "value": draft.input.pinyin_layout, "expected": saved.input.pinyin_layout },
+    }))).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let contents = std::fs::read_to_string(&target).unwrap();
     assert!(contents.contains("# Keep this comment"));
     assert!(contents.contains("future_option: true"));
     assert!(contents.contains("number_alignment: bottom"));
-    assert_eq!(SettingsStore::new(target).read().unwrap(), snapshot);
+    assert!(contents.contains("pinyin_layout: flypy"));
+    assert_eq!(SettingsStore::new(target.clone()).read().unwrap(), snapshot);
+
+    let response = app
+        .oneshot(request(json!({
+            "candidateCount": 3,
+            "expectedCount": draft.input.candidate_count,
+            "pinyinLayout": { "value": "full", "expected": "full" },
+        })))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(std::fs::read_to_string(target).unwrap(), contents);
 }
 
 #[tokio::test]
 async fn rejects_invalid_settings_backups_without_writing() {
     let dir = tempfile::tempdir().unwrap();
     let app = test_router(dir.path());
-    for yaml in [
-        "version: 1\nname: another_file\n",
-        "version: 2\ninput: {}\n",
-        "version: 1\ninput: {candidate_count: 10}\n",
-        "version: 1\nappearance: { background: broken }\n",
-        "version: 1\nappearance: { number_alignment: unknown }\n",
-        "version: 1\ninput: [",
-    ] {
-        let response = app.clone().oneshot(import(yaml, ORIGIN)).await.unwrap();
-        assert_eq!(
-            response.status(),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{yaml}"
-        );
+    for path in ["/api/config/import", "/api/config/merge/preview"] {
+        let import = |body, origin| dictionary_request(Method::POST, path, body, origin);
+        for yaml in [
+            "version: 1\nname: another_file\n",
+            "version: 2\ninput: {}\n",
+            "version: 1\ninput: {candidate_count: 10}\n",
+            "version: 1\nappearance: { background: broken }\n",
+            "version: 1\nappearance: { number_alignment: unknown }\n",
+            "version: 1\ninput: [",
+        ] {
+            let response = app
+                .clone()
+                .oneshot(import(Body::from(yaml), ORIGIN))
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{yaml}"
+            );
+        }
+        let padded = format!("version: 1\ninput: {{}}\n# {}\n", "a".repeat(8 * 1024));
+        let response = app
+            .clone()
+            .oneshot(import(Body::from(padded), ORIGIN))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = app
+            .clone()
+            .oneshot(import(
+                Body::from(" ".repeat(CONFIG_BACKUP_LIMIT + 1)),
+                ORIGIN,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let response = app
+            .clone()
+            .oneshot(import(
+                Body::from("version: 1\ninput: {}\n"),
+                "https://example.test",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
-    let padded = format!("version: 1\ninput: {{}}\n# {}\n", "a".repeat(8 * 1024));
-    let response = app.clone().oneshot(import(padded, ORIGIN)).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let response = app
-        .clone()
-        .oneshot(import(" ".repeat(CONFIG_BACKUP_LIMIT + 1), ORIGIN))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    let response = app
-        .oneshot(import("version: 1\ninput: {}\n", "https://example.test"))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert!(!dir.path().join("config.yaml").exists());
+}
+
+#[tokio::test]
+async fn settings_merge_preview_lists_explicit_values_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("config.yaml");
+    let local = "# Keep local options\nversion: 1\ninput: {candidate_count: 8, pinyin_layout: flypy}\nappearance: {background: '#123456'}\n";
+    std::fs::write(&target, local).unwrap();
+    let source = "version: 1\ninput: {learn_from_selection: false, future_key: true}\nappearance: {background: null, layout: horizontal, font_family: Hiragino Sans GB}\n";
+    let response = test_router(dir.path())
+        .oneshot(dictionary_request(
+            Method::POST,
+            "/api/config/merge/preview",
+            source,
+            ORIGIN,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), CONFIG_BACKUP_LIMIT)
+        .await
+        .unwrap();
+    let preview: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        preview["fields"],
+        json!([
+            "learn_from_selection",
+            "layout",
+            "font_family",
+            "background"
+        ])
+    );
+    assert_eq!(preview["incoming"]["input"]["learn_from_selection"], false);
+    assert_eq!(preview["incoming"]["appearance"]["layout"], "horizontal");
+    assert_eq!(
+        preview["incoming"]["appearance"]["font_family"],
+        "Hiragino Sans GB"
+    );
+    assert_eq!(preview["incoming"]["appearance"]["background"], Value::Null);
+    assert_eq!(std::fs::read_to_string(target).unwrap(), local);
 }
 
 fn import(body: impl Into<Body>, origin: &str) -> Request {

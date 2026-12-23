@@ -123,7 +123,7 @@ struct Palette {
 }
 
 impl Palette {
-    fn new(appearance: Appearance, system_dark: bool) -> Self {
+    fn new(appearance: &Appearance, system_dark: bool) -> Self {
         let mut colors = if appearance.theme.is_dark(system_dark) {
             Self {
                 background: Color32::from_rgb(28, 30, 35),
@@ -255,7 +255,7 @@ fn candidates_with_style(
     context: &Context,
     page: CandidatePage<'_>,
     locale: &Locale,
-    appearance: Appearance,
+    appearance: &Appearance,
     system_dark: bool,
     style: &PanelStyle,
 ) -> (Vec2, Vec<(Rect, PanelAction)>) {
@@ -388,7 +388,7 @@ pub fn candidates(
     context: &Context,
     page: CandidatePage<'_>,
     locale: &Locale,
-    appearance: Appearance,
+    appearance: &Appearance,
     system_dark: bool,
     transparent_corners: bool,
 ) -> Vec<(Rect, PanelAction)> {

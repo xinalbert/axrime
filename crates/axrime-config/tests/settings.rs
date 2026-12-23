@@ -338,10 +338,13 @@ fn saves_and_resets_appearance_without_discarding_unmanaged_content() {
         theme: Theme::Dark,
         layout: CandidateLayout::Horizontal,
         number_alignment: NumberAlignment::Top,
+        font_family: Some("Hiragino Sans GB".into()),
         background: Some("#112233".to_owned().try_into().unwrap()),
         highlight: Some("#22CCFF".to_owned().try_into().unwrap()),
     };
-    let saved = store.update(3, Some(5), Some((custom, defaults))).unwrap();
+    let saved = store
+        .update(3, Some(5), Some((custom.clone(), defaults.clone())))
+        .unwrap();
     assert_eq!(saved.input.candidate_count, 3);
     assert_eq!(saved.appearance, custom);
     assert_eq!(store.read().unwrap(), saved);
@@ -351,17 +354,18 @@ fn saves_and_resets_appearance_without_discarding_unmanaged_content() {
         "extra: true # Keep",
         "plugin: other",
         "number_alignment: top",
+        "font_family: Hiragino Sans GB",
     ] {
         assert!(source.contains(line), "{source}");
     }
     assert!(matches!(
-        store.update(2, Some(3), Some((defaults, defaults))),
+        store.update(2, Some(3), Some((defaults.clone(), defaults.clone()))),
         Err(Error::AppearanceConflict)
     ));
     assert_eq!(fs::read_to_string(&path).unwrap(), source);
     assert_eq!(
         store
-            .update(3, Some(3), Some((defaults, custom)))
+            .update(3, Some(3), Some((defaults.clone(), custom)))
             .unwrap()
             .appearance,
         defaults

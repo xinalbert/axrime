@@ -2,13 +2,14 @@
 import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue';
 import {
   describeError, downloadFile, exportConfig, exportDictionary, finishSettings, getConfig,
-  getInputSchema, hasCustomDictionary, importDictionary, noteActivity, readConfigBackup, resetDictionary,
-  updateConfig,
+  getInputSchema, hasCustomDictionary, importDictionary, noteActivity, previewConfigMerge, readConfigBackup,
+  resetDictionary, updateConfig,
 } from './api';
-import type { Appearance, InputSchema, SettingsSnapshot } from './api';
+import type { Appearance, InputSchema, PinyinLayout, SettingsField, SettingsMergePreview, SettingsSnapshot } from './api';
 import AppearancePreview from './AppearancePreview.vue';
 import LearningData from './LearningData.vue';
 import PersonalDictionary from './PersonalDictionary.vue';
+import SettingsMerge from './SettingsMerge.vue';
 import { preferredLocale, translate, type Locale } from './i18n';
 
 const locale = ref<Locale>(preferredLocale());
@@ -23,8 +24,10 @@ const inputSchema = ref<InputSchema>();
 const field = computed(() => inputSchema.value?.candidateCount);
 const draft = ref<number | string>('');
 const learning = ref(false);
+const pinyinLayout = ref<PinyinLayout>('full');
 const defaultAppearance: Appearance = {
-  theme: 'system', layout: 'vertical', number_alignment: 'center', background: null, highlight: null,
+  theme: 'system', layout: 'vertical', number_alignment: 'center',
+  font_family: null, background: null, highlight: null,
 };
 const appearance = ref<Appearance>({ ...defaultAppearance });
 const colorFields = ['background', 'highlight'] as const;
@@ -36,6 +39,23 @@ const themeColors = computed(() => dark.value
   : { background: '#fcfcfe', highlight: '#e6efff' });
 const action = ref<'load' | 'save' | 'finish' | 'import' | 'export' | 'dictionary'>();
 const backupInput = ref<HTMLInputElement>();
+const mergeInput = ref<HTMLInputElement>();
+const merge = ref<SettingsMergePreview>();
+const configBusy = computed(() => !!action.value || !!merge.value);
+const mergeChanges = computed(() => {
+  if (!merge.value) return [];
+  const current = {
+    ...appearance.value,
+    candidate_count: draft.value,
+    learn_from_selection: learning.value,
+    pinyin_layout: pinyinLayout.value,
+  };
+  const incoming = { ...merge.value.incoming.input, ...merge.value.incoming.appearance };
+  return merge.value.fields
+    .filter((key) => key !== 'learn_from_selection' || snapshot.value?.can_manage_pinyin_dictionary)
+    .filter((key) => current[key] !== incoming[key])
+    .map((key) => ({ field: key, current: current[key], incoming: incoming[key] }));
+});
 const dictionaryInput = ref<HTMLInputElement>();
 const customDictionary = ref<boolean>();
 const personalPending = ref(false);
@@ -47,6 +67,7 @@ let lastActivity = -Infinity;
 function sameAppearance(left: Appearance, right: Appearance) {
   return left.theme === right.theme && left.layout === right.layout
     && left.number_alignment === right.number_alignment
+    && (left.font_family?.trim() || null) === (right.font_family?.trim() || null)
     && left.background === right.background && left.highlight === right.highlight;
 }
 const dirty = computed(() => {
@@ -54,10 +75,12 @@ const dirty = computed(() => {
   return !!saved && (
     draft.value !== saved.input.candidate_count || !sameAppearance(appearance.value, saved.appearance)
     || learning.value !== saved.input.learn_from_selection
+    || pinyinLayout.value !== saved.input.pinyin_layout
   );
 });
 const isDefault = computed(() => draft.value === field.value?.defaultValue
   && (!snapshot.value?.can_manage_pinyin_dictionary || learning.value === inputSchema.value?.defaultLearning)
+  && pinyinLayout.value === inputSchema.value?.defaultPinyinLayout
   && sameAppearance(appearance.value, defaultAppearance));
 const valid = computed(() => {
   const value = draft.value;
@@ -74,6 +97,7 @@ async function load(reload = false) {
     inputSchema.value = schema;
     draft.value = loaded.config.input.candidate_count;
     learning.value = loaded.config.input.learn_from_selection;
+    pinyinLayout.value = loaded.config.input.pinyin_layout;
     appearance.value = { ...loaded.config.appearance };
     conflict.value = false;
     if (reload) feedback.value = { message: 'reloaded' };
@@ -95,7 +119,7 @@ async function load(reload = false) {
 async function save() {
   const loaded = snapshot.value;
   const count = draft.value;
-  if (!loaded || !dirty.value || !valid.value || typeof count !== 'number' || action.value || conflict.value) return false;
+  if (!loaded || !dirty.value || !valid.value || typeof count !== 'number' || configBusy.value || conflict.value) return false;
 
   action.value = 'save';
   feedback.value = undefined;
@@ -103,13 +127,18 @@ async function save() {
     loaded.config = await updateConfig({
       candidateCount: count,
       expectedCount: loaded.config.input.candidate_count,
-      appearance: { value: appearance.value, expected: loaded.config.appearance },
-      learning: snapshot.value?.can_manage_pinyin_dictionary
+      appearance: {
+        value: { ...appearance.value, font_family: appearance.value.font_family?.trim() || null },
+        expected: loaded.config.appearance,
+      },
+      learning: loaded.can_manage_pinyin_dictionary
         ? { value: learning.value, expected: loaded.config.input.learn_from_selection }
         : undefined,
+      pinyinLayout: { value: pinyinLayout.value, expected: loaded.config.input.pinyin_layout },
     });
     draft.value = loaded.config.input.candidate_count;
     learning.value = loaded.config.input.learn_from_selection;
+    pinyinLayout.value = loaded.config.input.pinyin_layout;
     appearance.value = { ...loaded.config.appearance };
     feedback.value = { message: 'saved' };
     return true;
@@ -128,6 +157,7 @@ function restoreDefaults() {
   if (!schema) return;
   draft.value = schema.candidateCount.defaultValue;
   if (snapshot.value?.can_manage_pinyin_dictionary) learning.value = schema.defaultLearning;
+  pinyinLayout.value = schema.defaultPinyinLayout;
   appearance.value = { ...defaultAppearance };
 }
 
@@ -135,7 +165,7 @@ async function importBackup(event: Event) {
   const input = event.currentTarget as HTMLInputElement;
   const backup = input.files?.[0];
   input.value = '';
-  if (!backup || action.value || conflict.value) return;
+  if (!backup || configBusy.value || conflict.value) return;
 
   action.value = 'import';
   feedback.value = undefined;
@@ -143,6 +173,7 @@ async function importBackup(event: Event) {
     const settings = await readConfigBackup(backup);
     draft.value = settings.input.candidate_count;
     if (snapshot.value?.can_manage_pinyin_dictionary) learning.value = settings.input.learn_from_selection;
+    pinyinLayout.value = settings.input.pinyin_layout;
     appearance.value = { ...settings.appearance };
     feedback.value = { message: dirty.value ? 'backup-loaded' : 'backup-matches' };
   } catch (error) {
@@ -150,6 +181,45 @@ async function importBackup(event: Event) {
   } finally {
     action.value = undefined;
   }
+}
+
+async function previewMerge(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  const backup = input.files?.[0];
+  input.value = '';
+  if (!backup || configBusy.value || conflict.value) return;
+
+  action.value = 'import';
+  feedback.value = undefined;
+  try {
+    merge.value = await previewConfigMerge(backup);
+    if (mergeChanges.value.length === 0) {
+      merge.value = undefined;
+      feedback.value = { message: 'config-merge-matches' };
+    }
+  } catch (error) {
+    feedback.value = { message: 'backup-import-error', detail: describeError(error).detail };
+  } finally {
+    action.value = undefined;
+  }
+}
+
+function applyMerge(fields: SettingsField[]) {
+  const incoming = merge.value?.incoming;
+  if (!incoming) return;
+  for (const field of fields) {
+    if (field === 'candidate_count') {
+      draft.value = incoming.input.candidate_count;
+    } else if (field === 'learn_from_selection') {
+      learning.value = incoming.input.learn_from_selection;
+    } else if (field === 'pinyin_layout') {
+      pinyinLayout.value = incoming.input.pinyin_layout;
+    } else {
+      Object.assign(appearance.value, { [field]: incoming.appearance[field] });
+    }
+  }
+  merge.value = undefined;
+  feedback.value = { message: dirty.value ? 'backup-loaded' : 'config-merge-matches' };
 }
 
 async function downloadBackup() {
@@ -207,7 +277,7 @@ function setColor(color: typeof colorFields[number], event: Event) {
 }
 
 async function finish() {
-  if (action.value || personalPending.value || learningPending.value || (dirty.value && !await save())) return;
+  if (configBusy.value || personalPending.value || learningPending.value || (dirty.value && !await save())) return;
   action.value = 'finish';
   try {
     await finishSettings();
@@ -257,6 +327,16 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
         <h2 id="input-heading">{{ t('input-heading') }}</h2>
         <div class="setting">
           <div>
+            <label for="pinyin-layout">{{ t('pinyin-layout') }}</label>
+            <p id="pinyin-layout-description">{{ t('pinyin-layout-description') }}</p>
+          </div>
+          <select id="pinyin-layout" v-model="pinyinLayout" aria-describedby="pinyin-layout-description" :disabled="configBusy">
+            <option value="full">{{ t('pinyin-layout-full') }}</option>
+            <option value="flypy">{{ t('pinyin-layout-flypy') }}</option>
+          </select>
+        </div>
+        <div class="setting">
+          <div>
             <label for="candidate-count">{{ t('candidate-count') }}</label>
             <p id="candidate-range">{{ t('candidate-range', { min: field.min, max: field.max }) }}</p>
           </div>
@@ -269,7 +349,7 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
             :max="field.max"
             required
             aria-describedby="candidate-range"
-            :disabled="!!action"
+            :disabled="configBusy"
           />
         </div>
         <div v-if="snapshot.can_manage_pinyin_dictionary" class="setting">
@@ -278,15 +358,26 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
             <p id="learning-description">{{ t('learning-description') }}</p>
           </div>
           <input id="learn-from-selection" v-model="learning" type="checkbox"
-            aria-describedby="learning-description" :disabled="!!action" />
+            aria-describedby="learning-description" :disabled="configBusy" />
         </div>
       </section>
 
       <section class="appearance" aria-labelledby="appearance-heading">
         <h2 id="appearance-heading">{{ t('appearance-heading') }}</h2>
         <div class="setting">
+          <label for="candidate-font">{{ t('candidate-font') }}</label>
+          <input
+            id="candidate-font"
+            v-model="appearance.font_family"
+            type="text"
+            :placeholder="t('candidate-font-system')"
+            :title="t('candidate-font-help')"
+            :disabled="configBusy"
+          >
+        </div>
+        <div class="setting">
           <label for="candidate-theme">{{ t('candidate-theme') }}</label>
-          <select id="candidate-theme" v-model="appearance.theme" :disabled="!!action">
+          <select id="candidate-theme" v-model="appearance.theme" :disabled="configBusy">
             <option value="system">{{ t('theme-system') }}</option>
             <option value="light">{{ t('theme-light') }}</option>
             <option value="dark">{{ t('theme-dark') }}</option>
@@ -294,14 +385,14 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
         </div>
         <div class="setting">
           <label for="candidate-layout">{{ t('candidate-layout') }}</label>
-          <select id="candidate-layout" v-model="appearance.layout" :disabled="!!action">
+          <select id="candidate-layout" v-model="appearance.layout" :disabled="configBusy">
             <option value="vertical">{{ t('layout-vertical') }}</option>
             <option value="horizontal">{{ t('layout-horizontal') }}</option>
           </select>
         </div>
         <div class="setting">
           <label for="number-alignment">{{ t('number-alignment') }}</label>
-          <select id="number-alignment" v-model="appearance.number_alignment" :disabled="!!action">
+          <select id="number-alignment" v-model="appearance.number_alignment" :disabled="configBusy">
             <option value="top">{{ t('number-alignment-top') }}</option>
             <option value="center">{{ t('number-alignment-center') }}</option>
             <option value="bottom">{{ t('number-alignment-bottom') }}</option>
@@ -314,10 +405,10 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
               :id="`candidate-${color}`"
               type="color"
               :value="appearance[color] ?? themeColors[color]"
-              :disabled="!!action"
+              :disabled="configBusy"
               @input="setColor(color, $event)"
             />
-            <button type="button" :disabled="!!action || appearance[color] === null" @click="appearance[color] = null">
+            <button type="button" :disabled="configBusy || appearance[color] === null" @click="appearance[color] = null">
               {{ t('theme-default') }}
             </button>
           </div>
@@ -342,17 +433,20 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
             <h2 id="file-heading">{{ t('file-heading') }}</h2>
             <code>{{ snapshot.path }}</code>
           </div>
-          <button type="button" :disabled="!!action" @click="load(true)">{{ t('reload') }}</button>
+          <button type="button" :disabled="configBusy" @click="load(true)">{{ t('reload') }}</button>
         </div>
         <div class="backup">
           <p id="backup-description">{{ t('backup-description') }}</p>
           <div class="backup-actions">
             <input ref="backupInput" type="file" accept=".yaml,.yml,application/yaml" hidden @change="importBackup" />
-            <button type="button" aria-describedby="backup-description" :disabled="!!action || conflict" @click="backupInput?.click()">
+            <button type="button" aria-describedby="backup-description" :disabled="configBusy || conflict" @click="backupInput?.click()">
               {{ t('backup-import') }}
             </button>
-            <button type="button" :disabled="!!action" @click="downloadBackup">{{ t('backup-export') }}</button>
+            <button type="button" :disabled="configBusy" @click="downloadBackup">{{ t('backup-export') }}</button>
+            <input id="config-merge-file" ref="mergeInput" type="file" accept=".yaml,.yml,application/yaml" hidden @change="previewMerge" />
+            <button type="button" :disabled="configBusy || conflict" @click="mergeInput?.click()">{{ t('config-merge-import') }}</button>
           </div>
+          <SettingsMerge v-if="merge" :locale="locale" :changes="mergeChanges" @apply="applyMerge" @cancel="merge = undefined" />
         </div>
       </section>
 
@@ -374,13 +468,13 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
       <LearningData v-if="snapshot.can_manage_pinyin_dictionary" :locale="locale" @pending="learningPending = $event" />
 
       <div class="actions">
-        <button type="button" :disabled="!!action || isDefault" @click="restoreDefaults">
+        <button type="button" :disabled="configBusy || isDefault" @click="restoreDefaults">
           {{ t('restore-default') }}
         </button>
-        <button type="submit" :disabled="!!action || !dirty || !valid || conflict">
+        <button type="submit" :disabled="configBusy || !dirty || !valid || conflict">
           {{ t(action === 'save' ? 'saving' : 'save') }}
         </button>
-        <button class="primary" type="button" :disabled="!!action || personalPending || learningPending || (dirty && (!valid || conflict))" @click="finish">
+        <button class="primary" type="button" :disabled="configBusy || personalPending || learningPending || (dirty && (!valid || conflict))" @click="finish">
           {{ t(dirty ? 'save-and-finish' : 'finish') }}
         </button>
       </div>

@@ -24,13 +24,33 @@ const MIN_CANDIDATE_COUNT: usize = 1;
 const MAX_CANDIDATE_COUNT: usize = 9;
 const VERSION: u32 = 1;
 
-#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
     #[schemars(range(min = VERSION, max = VERSION))]
     version: u32,
     pub input: Input,
     pub appearance: Appearance,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SettingsField {
+    CandidateCount,
+    LearnFromSelection,
+    PinyinLayout,
+    Theme,
+    Layout,
+    NumberAlignment,
+    FontFamily,
+    Background,
+    Highlight,
+}
+
+#[derive(Serialize)]
+pub struct SettingsMergePreview {
+    incoming: Settings,
+    fields: Vec<SettingsField>,
 }
 
 impl Default for Settings {
@@ -55,13 +75,40 @@ impl Settings {
     /// Parse a portable settings backup. An explicit version and a managed section
     /// distinguish a backup from unrelated YAML that would otherwise load as defaults.
     pub fn from_backup_yaml(source: &str) -> Result<Self, Error> {
+        serde_yaml_ng::from_value::<Self>(Self::backup_document(source)?)?.validate()
+    }
+
+    /// Preserve field presence so a partial backup can only offer explicit values.
+    pub fn preview_merge_yaml(source: &str) -> Result<SettingsMergePreview, Error> {
+        use SettingsField::*;
+
+        let document = Self::backup_document(source)?;
+        let fields = [
+            ("input", "candidate_count", CandidateCount),
+            ("input", "learn_from_selection", LearnFromSelection),
+            ("input", "pinyin_layout", PinyinLayout),
+            ("appearance", "theme", Theme),
+            ("appearance", "layout", Layout),
+            ("appearance", "number_alignment", NumberAlignment),
+            ("appearance", "font_family", FontFamily),
+            ("appearance", "background", Background),
+            ("appearance", "highlight", Highlight),
+        ]
+        .into_iter()
+        .filter_map(|(section, field, name)| document.get(section)?.get(field).map(|_| name))
+        .collect();
+        let incoming = serde_yaml_ng::from_value::<Self>(document)?.validate()?;
+        Ok(SettingsMergePreview { incoming, fields })
+    }
+
+    fn backup_document(source: &str) -> Result<Value, Error> {
         let document: Value = serde_yaml_ng::from_str(source)?;
         if document.get("version").is_none()
             || (document.get("input").is_none() && document.get("appearance").is_none())
         {
             return Err(Error::BackupFormat);
         }
-        serde_yaml_ng::from_value::<Self>(document)?.validate()
+        Ok(document)
     }
 
     fn parse(source: &str) -> Result<Self, Error> {
@@ -85,6 +132,7 @@ pub struct Input {
     #[schemars(range(min = MIN_CANDIDATE_COUNT, max = MAX_CANDIDATE_COUNT))]
     pub candidate_count: usize,
     pub learn_from_selection: bool,
+    pub pinyin_layout: PinyinLayout,
 }
 
 impl Default for Input {
@@ -92,16 +140,35 @@ impl Default for Input {
         Self {
             candidate_count: DEFAULT_CANDIDATE_COUNT,
             learn_from_selection: true,
+            pinyin_layout: PinyinLayout::default(),
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PinyinLayout {
+    #[default]
+    Full,
+    Flypy,
+}
+
+impl From<PinyinLayout> for axrime_core::PinyinLayout {
+    fn from(layout: PinyinLayout) -> Self {
+        match layout {
+            PinyinLayout::Full => Self::Full,
+            PinyinLayout::Flypy => Self::Flypy,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Appearance {
     pub theme: Theme,
     pub layout: CandidateLayout,
     pub number_alignment: NumberAlignment,
+    pub font_family: Option<String>,
     pub background: Option<HexColor>,
     pub highlight: Option<HexColor>,
 }
@@ -208,6 +275,8 @@ pub enum Error {
     Conflict(usize),
     #[error("candidate appearance changed; reload the settings before saving")]
     AppearanceConflict,
+    #[error("pinyin layout changed; reload the settings before saving")]
+    PinyinLayoutConflict,
     #[error("could not update the settings without rewriting other YAML content")]
     Edit,
 }
@@ -354,6 +423,17 @@ impl SettingsStore {
         appearance: Option<(Appearance, Appearance)>,
         learning: Option<(bool, bool)>,
     ) -> Result<Settings, Error> {
+        self.update_with_input(count, expected_count, appearance, learning, None)
+    }
+
+    pub fn update_with_input(
+        &self,
+        count: usize,
+        expected_count: Option<usize>,
+        appearance: Option<(Appearance, Appearance)>,
+        learning: Option<(bool, bool)>,
+        pinyin_layout: Option<(PinyinLayout, PinyinLayout)>,
+    ) -> Result<Settings, Error> {
         validate_candidate_count(count)?;
         let (parent, _lock) = self.write_lock()?;
 
@@ -364,13 +444,19 @@ impl SettingsStore {
         if expected_count.is_some_and(|expected| expected != current.input.candidate_count) {
             return Err(Error::Conflict(current.input.candidate_count));
         }
-        let mut settings = current;
+        let mut settings = current.clone();
         settings.input.candidate_count = count;
         if let Some((value, expected)) = learning {
             if expected != current.input.learn_from_selection {
                 return Err(Error::LearningConflict);
             }
             settings.input.learn_from_selection = value;
+        }
+        if let Some((value, expected)) = pinyin_layout {
+            if expected != current.input.pinyin_layout {
+                return Err(Error::PinyinLayoutConflict);
+            }
+            settings.input.pinyin_layout = value;
         }
         if let Some((value, expected)) = appearance {
             if expected != current.appearance {
@@ -383,7 +469,7 @@ impl SettingsStore {
         }
 
         let updated = match source {
-            Some(source) => edit_yaml(&source, current, settings)?,
+            Some(source) => edit_yaml(&source, &current, &settings)?,
             None => settings.to_yaml()?,
         };
         self.replace_source(parent, &updated)?;
@@ -458,7 +544,7 @@ impl SettingsStore {
     }
 }
 
-fn edit_yaml(source: &str, current: Settings, settings: Settings) -> Result<String, Error> {
+fn edit_yaml(source: &str, current: &Settings, settings: &Settings) -> Result<String, Error> {
     let yaml: YamlFile = source.parse().map_err(|_| Error::Edit)?;
     let mut expected: Value = serde_yaml_ng::from_str(source)?;
     let updated = if let Some(root) = yaml.document().and_then(|doc| doc.as_mapping()) {
@@ -472,14 +558,20 @@ fn edit_yaml(source: &str, current: Settings, settings: Settings) -> Result<Stri
             section(&root, "input")?.set("learn_from_selection", enabled);
             expected["input"]["learn_from_selection"] = Value::Bool(enabled);
         }
+        if settings.input.pinyin_layout != current.input.pinyin_layout {
+            let value = serde_yaml_ng::to_value(settings.input.pinyin_layout)?;
+            section(&root, "input")?.set("pinyin_layout", value.as_str().ok_or(Error::Edit)?);
+            expected["input"]["pinyin_layout"] = value;
+        }
         if settings.appearance != current.appearance {
-            let old = serde_yaml_ng::to_value(current.appearance)?;
-            let new = serde_yaml_ng::to_value(settings.appearance)?;
+            let old = serde_yaml_ng::to_value(&current.appearance)?;
+            let new = serde_yaml_ng::to_value(&settings.appearance)?;
             let appearance = section(&root, "appearance")?;
             for key in [
                 "theme",
                 "layout",
                 "number_alignment",
+                "font_family",
                 "background",
                 "highlight",
             ] {
@@ -506,7 +598,7 @@ fn edit_yaml(source: &str, current: Settings, settings: Settings) -> Result<Stri
         return Err(Error::Edit);
     };
 
-    if Settings::parse(&updated)? != settings
+    if Settings::parse(&updated)? != *settings
         || serde_yaml_ng::from_str::<Value>(&updated)? != expected
     {
         return Err(Error::Edit);

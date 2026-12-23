@@ -3,11 +3,14 @@ use axrime_core::CandidatePage;
 use egui::{Context, Pos2, RawInput, Rect, ViewportId, vec2};
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
 
+use crate::fonts::{HanVariant, set_candidate_fonts};
 use crate::{Locale, PanelAction, PanelStyle};
 
 pub struct SoftwarePanel {
     context: Context,
     locale: Locale,
+    han_variant: HanVariant,
+    font_family: Option<String>,
     renderer: EguiSoftwareRender,
     pixels: Vec<[u8; 4]>,
     regions: Vec<(Rect, PanelAction)>,
@@ -18,10 +21,13 @@ pub struct SoftwarePanel {
 impl SoftwarePanel {
     pub fn new(languages: &[&str]) -> Self {
         let context = Context::default();
-        crate::set_system_fonts(&context, languages.iter().copied());
+        let han_variant = HanVariant::preferred(languages.iter().copied());
+        set_candidate_fonts(&context, han_variant, None);
         Self {
             context,
             locale: Locale::new(languages.iter().copied()),
+            han_variant,
+            font_family: None,
             renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra),
             pixels: Vec::new(),
             regions: Vec::new(),
@@ -43,7 +49,7 @@ impl SoftwarePanel {
         &mut self,
         page: CandidatePage<'_>,
         scale: f32,
-        appearance: Appearance,
+        appearance: &Appearance,
         system_dark: bool,
     ) {
         self.draw_page(
@@ -63,7 +69,7 @@ impl SoftwarePanel {
         &mut self,
         page: CandidatePage<'_>,
         scale: f32,
-        appearance: Appearance,
+        appearance: &Appearance,
         system_dark: bool,
         max_width: f32,
     ) {
@@ -84,10 +90,19 @@ impl SoftwarePanel {
         &mut self,
         page: CandidatePage<'_>,
         scale: f32,
-        appearance: Appearance,
+        appearance: &Appearance,
         system_dark: bool,
         mut style: PanelStyle,
     ) {
+        let font_family = appearance
+            .font_family
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        if font_family != self.font_family.as_deref() {
+            set_candidate_fonts(&self.context, self.han_variant, font_family);
+            self.font_family = font_family.map(str::to_owned);
+        }
         self.scale = scale.clamp(1.0, 4.0);
         style.max_width = style.max_width.clamp(152.0, crate::MAX_WIDTH).floor();
         let mut input = RawInput {
@@ -184,6 +199,39 @@ mod tests {
 
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_custom_font_can_be_changed_and_missing_fonts_fall_back() {
+        let dictionary =
+            TableDictionary::parse("name: fonts\nversion: 1\n...\nPython 时间\ta\n").unwrap();
+        let mut session = Engine::new(dictionary, 5).unwrap().new_session();
+        session.process_key(KeyEvent::Char('a'));
+        let page = session.view().page.unwrap();
+        let mut panel = SoftwarePanel::new(&["zh-CN"]);
+        let mut appearance = Appearance::default();
+        panel.draw(page, 2.0, &appearance, false);
+        let baseline = panel.frame().1.to_vec();
+
+        appearance.font_family = Some("Menlo".into());
+        panel.draw(page, 2.0, &appearance, false);
+        assert_ne!(panel.frame().1, baseline);
+        let font = egui::FontId::proportional(15.0);
+        assert!(
+            panel
+                .context
+                .fonts_mut(|fonts| fonts.has_glyphs(&font, "Python时间"))
+        );
+
+        appearance.font_family = Some("No such AxRime test font".into());
+        panel.draw(page, 2.0, &appearance, false);
+        assert_eq!(panel.frame().1, baseline);
+        let key = panel.click(80.0, 30.0).and_then(PanelAction::key).unwrap();
+        assert_eq!(
+            session.process_key(key),
+            KeyOutcome::Commit("Python 时间".into())
+        );
+    }
+
     #[test]
     fn a_scaled_click_selects_the_rendered_candidate() {
         let dictionary = TableDictionary::parse(include_str!(
@@ -196,7 +244,7 @@ mod tests {
         panel.draw(
             session.view().page.unwrap(),
             2.0,
-            Appearance::default(),
+            &Appearance::default(),
             false,
         );
 
@@ -227,7 +275,7 @@ mod tests {
         };
         let page = session.view().page.unwrap();
         for _ in 0..2 {
-            panel.draw_compact(page, 2.0, appearance, true, crate::MAX_WIDTH);
+            panel.draw_compact(page, 2.0, &appearance, true, crate::MAX_WIDTH);
             let ([width, _], bytes) = panel.frame();
             for &index in &[2, 3] {
                 let (rect, action) = panel.hit_regions()[index];
@@ -271,7 +319,7 @@ mod tests {
         panel.draw(
             session.view().page.unwrap(),
             1.0,
-            Appearance::default(),
+            &Appearance::default(),
             true,
         );
         let ([_, height], _) = panel.frame();
@@ -284,7 +332,7 @@ mod tests {
         panel.draw(
             session.view().page.unwrap(),
             1.0,
-            Appearance::default(),
+            &Appearance::default(),
             false,
         );
         let ([_, height], _) = panel.frame();
@@ -312,7 +360,7 @@ mod tests {
         for key in [KeyEvent::PageDown, KeyEvent::PageUp] {
             let page = session.view().page.unwrap();
             assert!(page.is_paginated());
-            panel.draw_compact(page, 2.0, Appearance::default(), true, 600.0);
+            panel.draw_compact(page, 2.0, &Appearance::default(), true, 600.0);
             let regions = panel.hit_regions();
             assert_eq!(regions.len(), page.candidates.len());
             let (last, action) = regions.last().unwrap();
@@ -342,15 +390,29 @@ mod tests {
             highlight: Some("#fedcba".to_owned().try_into().unwrap()),
             ..Appearance::default()
         };
-        panel.draw(page, 2.0, appearance, false);
+        panel.draw(page, 2.0, &appearance, false);
 
         let ([width, height], bytes) = panel.frame();
-        assert_eq!([width, height], [304, 126]);
+        let [(first, _), (second, _), ..] = panel.hit_regions() else {
+            panic!("both candidate cells should be present");
+        };
+        assert_eq!(width, 304);
+        assert_eq!(first.top(), second.top());
+        assert_eq!(
+            height,
+            ((second.bottom() + crate::INSET + crate::FOOTER_HEIGHT) * 2.0).ceil() as u32
+        );
         assert!(bytes.as_chunks::<4>().0.contains(&[0x33, 0x22, 0x11, 255]));
         assert!(bytes.as_chunks::<4>().0.contains(&[0xba, 0xdc, 0xfe, 255]));
-        assert_eq!(panel.click(26.0, 40.0), Some(PanelAction::Select(0)));
-        let second = panel.click(126.0, 40.0).and_then(PanelAction::key).unwrap();
-        assert_eq!(session.process_key(second), KeyOutcome::Commit("乙".into()));
+        assert_eq!(
+            panel.click(first.center().x * 2.0, first.center().y * 2.0),
+            Some(PanelAction::Select(0))
+        );
+        let key = panel
+            .click(second.center().x * 2.0, second.center().y * 2.0)
+            .and_then(PanelAction::key)
+            .unwrap();
+        assert_eq!(session.process_key(key), KeyOutcome::Commit("乙".into()));
     }
 
     #[test]
@@ -376,7 +438,7 @@ mod tests {
             panel.draw_compact(
                 session.view().page.unwrap(),
                 2.0,
-                Appearance {
+                &Appearance {
                     layout,
                     number_alignment,
                     theme: Theme::Dark,
@@ -442,7 +504,7 @@ mod tests {
             panel.draw(
                 session.view().page.unwrap(),
                 2.0,
-                Appearance {
+                &Appearance {
                     layout,
                     ..Appearance::default()
                 },

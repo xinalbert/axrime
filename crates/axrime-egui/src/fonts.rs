@@ -13,6 +13,7 @@ const SIMPLIFIED: &[&str] = &[
     "Heiti SC",
     "Microsoft YaHei",
     "WenQuanYi Zen Hei",
+    "Droid Sans Fallback",
 ];
 const TAIWAN: &[&str] = &[
     "Noto Sans CJK TC",
@@ -31,8 +32,14 @@ const HONG_KONG: &[&str] = &[
     "PingFang HK",
 ];
 
+#[cfg(target_os = "macos")]
+const SYSTEM_TEXT: &[&str] = &["Helvetica Neue", "Helvetica"];
+#[cfg(target_os = "windows")]
+const SYSTEM_TEXT: &[&str] = &["Segoe UI", "Arial"];
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const SYSTEM_TEXT: &[&str] = &["Noto Sans", "DejaVu Sans", "Liberation Sans"];
+
 const SUPPLEMENTS: &[&[&str]] = &[
-    &["Noto Sans", "DejaVu Sans"],
     &["Noto Sans Math", "STIX Two Math", "Cambria Math"],
     &["Noto Sans Symbols"],
     &["Noto Sans Symbols 2"],
@@ -43,14 +50,14 @@ const SUPPLEMENTS: &[&[&str]] = &[
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum HanVariant {
+pub(crate) enum HanVariant {
     Simplified,
     Taiwan,
     HongKong,
 }
 
 impl HanVariant {
-    fn preferred(languages: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+    pub(crate) fn preferred(languages: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
         let chinese = languages
             .into_iter()
             .filter_map(|tag| tag.as_ref().parse::<LanguageIdentifier>().ok())
@@ -70,6 +77,23 @@ impl HanVariant {
         }
     }
 
+    fn platform_families(self) -> &'static [&'static str] {
+        if cfg!(target_os = "macos") {
+            match self {
+                Self::Simplified => &["Hiragino Sans GB", "PingFang SC", "Heiti SC"],
+                Self::Taiwan => &["PingFang TC", "Heiti TC"],
+                Self::HongKong => &["PingFang HK"],
+            }
+        } else if cfg!(target_os = "windows") {
+            match self {
+                Self::Simplified => &["Microsoft YaHei", "DengXian", "SimSun"],
+                Self::Taiwan | Self::HongKong => &["Microsoft JhengHei", "MingLiU"],
+            }
+        } else {
+            &[]
+        }
+    }
+
     fn fonts(self, database: &Database) -> Option<&'static SystemFace> {
         static SC: OnceLock<Option<SystemFace>> = OnceLock::new();
         static TC: OnceLock<Option<SystemFace>> = OnceLock::new();
@@ -81,8 +105,8 @@ impl HanVariant {
         };
         cache
             .get_or_init(|| {
-                choices
-                    .into_iter()
+                std::iter::once(self.platform_families())
+                    .chain(choices)
                     .find_map(|families| first_face(database, families))
             })
             .as_ref()
@@ -168,9 +192,14 @@ fn copy_face(database: &Database, id: fontdb::ID) -> Option<(Vec<u8>, u32)> {
     })?
 }
 
-fn font_definitions(faces: impl IntoIterator<Item = &'static SystemFace>) -> FontDefinitions {
+fn font_definitions(
+    han: Option<&'static SystemFace>,
+    text: Option<&'static SystemFace>,
+    common: &'static [SystemFace],
+    custom: Option<(&str, FontData)>,
+) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
-    for face in faces {
+    for face in han.into_iter().chain(text).chain(common) {
         let mut data = FontData::from_static(face.bytes.as_ref());
         data.index = face.index;
         fonts.font_data.insert(face.name.to_owned(), data.into());
@@ -182,7 +211,21 @@ fn font_definitions(faces: impl IntoIterator<Item = &'static SystemFace>) -> Fon
                 .push(face.name.to_owned());
         }
     }
+    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    for face in text.into_iter().chain(han) {
+        proportional.retain(|name| name != face.name);
+        proportional.insert(0, face.name.to_owned());
+    }
+    if let Some((name, data)) = custom {
+        fonts.font_data.insert(name.to_owned(), data.into());
+        proportional.insert(0, name.to_owned());
+    }
     fonts
+}
+
+/// Use installed fonts for proportional text and retain glyph fallbacks.
+pub fn set_system_fonts(context: &Context, languages: impl IntoIterator<Item = impl AsRef<str>>) {
+    set_candidate_fonts(context, HanVariant::preferred(languages), None);
 }
 
 pub(crate) fn database() -> &'static Database {
@@ -194,21 +237,34 @@ pub(crate) fn database() -> &'static Database {
     })
 }
 
-/// Add installed CJK and symbol faces after egui's built-in fonts.
-///
-/// The first preferred Chinese language selects regional Han glyph forms.
-/// Installed faces are discovered once per process.
-pub fn set_system_fonts(context: &Context, languages: impl IntoIterator<Item = impl AsRef<str>>) {
+pub(crate) fn set_candidate_fonts(context: &Context, variant: HanVariant, name: Option<&str>) {
+    static TEXT: OnceLock<Option<SystemFace>> = OnceLock::new();
     static COMMON: OnceLock<Vec<SystemFace>> = OnceLock::new();
     let database = database();
-    let han = HanVariant::preferred(languages).fonts(database);
+    let han = variant.fonts(database);
+    let text = TEXT
+        .get_or_init(|| first_face(database, SYSTEM_TEXT))
+        .as_ref();
     let common = COMMON.get_or_init(|| {
         SUPPLEMENTS
             .iter()
             .filter_map(|families| first_face(database, families))
             .collect()
     });
-    context.set_fonts(font_definitions(han.into_iter().chain(common)));
+    let custom = name
+        .filter(|name| han.is_none_or(|face| !face.name.eq_ignore_ascii_case(name)))
+        .and_then(|name| {
+            let name = database.faces().find_map(|face| {
+                face.families.iter().find_map(|(family, _)| {
+                    family.eq_ignore_ascii_case(name).then_some(family.as_str())
+                })
+            })?;
+            let (bytes, index) = copy_face(database, face_id(database, name)?)?;
+            let mut data = FontData::from_owned(bytes);
+            data.index = index;
+            Some((name, data))
+        });
+    context.set_fonts(font_definitions(han, text, common, custom));
 }
 
 #[cfg(test)]
@@ -233,7 +289,22 @@ mod tests {
     fn empty_font_database_leaves_default_fonts_usable() {
         let face = first_face(&Database::new(), SIMPLIFIED);
         assert!(face.is_none());
-        assert_eq!(font_definitions(None), FontDefinitions::default());
+        assert_eq!(
+            font_definitions(None, None, &[], None),
+            FontDefinitions::default()
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn hiragino_precedes_other_simplified_fonts_when_installed() {
+        let database = database();
+        if first_face(database, &["Hiragino Sans GB"]).is_some() {
+            assert_eq!(
+                HanVariant::Simplified.fonts(database).unwrap().name,
+                "Hiragino Sans GB"
+            );
+        }
     }
 
     #[cfg(target_os = "macos")]

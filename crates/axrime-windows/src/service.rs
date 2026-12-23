@@ -427,10 +427,20 @@ fn dispatch(state: &StateRef, context: &ITfContext, key: KeyEvent) -> bool {
                 appearance,
                 ..
             } = &mut *state;
+            let first_letter =
+                session.view().preedit.is_empty() && matches!(key, KeyEvent::Char('a'..='z'));
+            let settings = if first_letter {
+                let settings = settings.as_ref().and_then(|snapshot| snapshot.current());
+                if let Some(settings) = &settings {
+                    *appearance = settings.appearance.clone();
+                    session.set_pinyin_layout(settings.input.pinyin_layout.into());
+                }
+                settings
+            } else {
+                None
+            };
             session.process_key_with_page_size(key, || {
-                let settings = settings.as_ref()?.current()?;
-                *appearance = settings.appearance;
-                Some(settings.input.candidate_count)
+                settings.map(|settings| settings.input.candidate_count)
             })
         };
         if outcome == KeyOutcome::Unhandled {
@@ -528,7 +538,7 @@ fn update_composition(
         let anchor = candidate_anchor(context, cookie, &range).ok();
         let state = state.borrow();
         if let Some((page, anchor)) = state.session.view().page.zip(anchor) {
-            panel.show(page, anchor, state.appearance);
+            panel.show(page, anchor, &state.appearance);
         } else {
             panel.hide();
         }

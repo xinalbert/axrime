@@ -55,7 +55,7 @@ impl PanelRenderer {
             move || {
                 let mut panel = SoftwarePanel::new(&[&language]);
                 move |request: &Request| {
-                    panel.draw(request.page(), request.scale, request.appearance, false);
+                    panel.draw(request.page(), request.scale, &request.appearance, false);
                     panel.take_frame()
                 }
             },
@@ -93,7 +93,7 @@ impl PanelRenderer {
     }
 
     /// Returns true if the current frame was invalidated and a redraw queued.
-    pub fn submit(&self, page: CandidatePage<'_>, scale: f32, appearance: Appearance) -> bool {
+    pub fn submit(&self, page: CandidatePage<'_>, scale: f32, appearance: &Appearance) -> bool {
         let mut work = self.queue.work.lock().unwrap();
         if work.closed
             || work.current.as_ref().is_some_and(|request| {
@@ -102,7 +102,7 @@ impl PanelRenderer {
                     && request.selected_index == page.selected_index
                     && request.candidates == page.candidates
                     && request.scale == scale
-                    && request.appearance == appearance
+                    && &request.appearance == appearance
             })
         {
             return false;
@@ -113,7 +113,7 @@ impl PanelRenderer {
             selected_index: page.selected_index,
             candidates: page.candidates.to_vec(),
             scale,
-            appearance,
+            appearance: appearance.clone(),
         });
         work.current = Some(request.clone());
         work.pending = Some(request);
@@ -192,7 +192,7 @@ mod tests {
                 move |request: &Request| {
                     drawing.send(request.number).unwrap();
                     pause.recv_timeout(TIMEOUT).unwrap();
-                    software.draw(request.page(), request.scale, request.appearance, false);
+                    software.draw(request.page(), request.scale, &request.appearance, false);
                     software.take_frame()
                 }
             },
@@ -212,21 +212,21 @@ mod tests {
             ..session.view().page.unwrap()
         };
         let appearance = Appearance::default();
-        assert!(renderer.submit(first, 1.0, appearance));
+        assert!(renderer.submit(first, 1.0, &appearance));
         assert_eq!(entered.recv_timeout(TIMEOUT).unwrap(), 0);
-        assert!(!renderer.submit(first, 1.0, appearance));
+        assert!(!renderer.submit(first, 1.0, &appearance));
 
         session.process_key(KeyEvent::PageDown);
         let second = session.view().page.unwrap();
-        assert!(renderer.submit(second, 1.0, appearance));
-        assert!(renderer.submit(first, 1.0, appearance));
-        assert!(renderer.submit(second, 1.0, appearance));
+        assert!(renderer.submit(second, 1.0, &appearance));
+        assert!(renderer.submit(first, 1.0, &appearance));
+        assert!(renderer.submit(second, 1.0, &appearance));
         resume.send(()).unwrap();
         assert_eq!(entered.recv_timeout(TIMEOUT).unwrap(), 1);
         assert!(renderer.take_frame().is_none());
 
         renderer.clear();
-        assert!(renderer.submit(second, 1.0, appearance));
+        assert!(renderer.submit(second, 1.0, &appearance));
         resume.send(()).unwrap();
         assert_eq!(entered.recv_timeout(TIMEOUT).unwrap(), 1);
         assert!(renderer.take_frame().is_none());

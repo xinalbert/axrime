@@ -121,6 +121,7 @@ select {
 }
 
 input { width: 5rem; flex-shrink: 0; }
+#candidate-font { width: min(16rem, 62%); flex-shrink: 1; }
 #learn-from-selection { width: 1.15rem; min-height: 1.15rem; accent-color: var(--accent); }
 button { flex-shrink: 0; cursor: pointer; }
 

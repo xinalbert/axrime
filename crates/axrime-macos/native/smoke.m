@@ -78,6 +78,29 @@ static void checkChineseMode(AxrimeClientSession *session, TestClient *client) {
               @"compose and commit a Chinese candidate");
 }
 
+static void checkPinyinLayout(AxrimeClientSession *session, TestClient *client, NSString *config) {
+    NSString *original = [NSString stringWithContentsOfFile:config encoding:NSUTF8StringEncoding error:NULL];
+    type(session, @"nih");
+    NSString *flypy = @"version: 1\ninput: {candidate_count: 2, learn_from_selection: false, pinyin_layout: flypy}\n";
+    NSCAssert([flypy writeToFile:config atomically:YES encoding:NSUTF8StringEncoding error:NULL],
+              @"save Flypy during an existing full-pinyin composition");
+    type(session, @"ao");
+    NSCAssert([client.marked isEqualToString:@"nihao"] && key(session, @"1", 0) && client.marked.length == 0
+              && [client.committed isEqualToString:@"你好"], @"finish the full-pinyin composition");
+
+    type(session, @"nihc");
+    NSCAssert([client.marked isEqualToString:@"nihc"] && key(session, @"1", 0) && client.marked.length == 0
+              && [client.committed isEqualToString:@"你好"], @"use Flypy for the next composition");
+
+    type(session, @"nih");
+    NSCAssert([original writeToFile:config atomically:YES encoding:NSUTF8StringEncoding error:NULL],
+              @"restore full pinyin during an existing Flypy composition");
+    type(session, @"c");
+    NSCAssert([client.marked isEqualToString:@"nihc"] && key(session, @"1", 0) && client.marked.length == 0
+              && [client.committed isEqualToString:@"你好"], @"finish the Flypy composition");
+    checkChineseMode(session, client);
+}
+
 static int learnedCount(NSString *path, const char *text) {
     sqlite3 *database = NULL;
     NSCAssert(sqlite3_open_v2(path.fileSystemRepresentation, &database, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK,
@@ -519,11 +542,12 @@ int main(int argc, const char *argv[]) {
         NSCAssert(second.marked.length == 0 && !visibleCandidatePanel(), @"clicking outside marked text cancels it");
         checkChineseMode(two, second);
         if (argc == 3) {
+            checkPinyinLayout(two, second, @(argv[2]));
             checkLearning(two, second, @(argv[2]));
             checkPersonalPhrase(two, second, @(argv[2]));
             checkDictionaryReload(two, second, @(argv[2]), controller, redeployItem);
         }
         [two deactivate];
-        puts("macOS session, candidate panel, shortcuts, focus, click, Shift, learning and dictionary reload passed");
+        puts("macOS session, candidate panel, shortcuts, focus, click, Shift, spelling, learning and dictionary reload passed");
     }
 }

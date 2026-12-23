@@ -8,7 +8,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axrime_config::{Appearance, Error as ConfigError, Settings, SettingsStore};
+use axrime_config::{
+    Appearance, Error as ConfigError, PinyinLayout, Settings, SettingsMergePreview, SettingsStore,
+};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -124,6 +126,10 @@ fn router(state: Arc<Server>, assets: &Path) -> Router {
             "/config/import",
             post(preview_config_import).layer(DefaultBodyLimit::max(CONFIG_BACKUP_LIMIT)),
         )
+        .route(
+            "/config/merge/preview",
+            post(preview_config_merge).layer(DefaultBodyLimit::max(CONFIG_BACKUP_LIMIT)),
+        )
         .route("/schema", get(get_schema))
         .route("/activity", post(|| async { StatusCode::NO_CONTENT }))
         .route("/finish", post(finish))
@@ -217,6 +223,13 @@ struct Update {
     expected_count: usize,
     appearance: Option<AppearanceUpdate>,
     learning: Option<LearningUpdate>,
+    pinyin_layout: Option<PinyinLayoutUpdate>,
+}
+
+#[derive(Deserialize)]
+struct PinyinLayoutUpdate {
+    value: PinyinLayout,
+    expected: PinyinLayout,
 }
 
 #[derive(Deserialize)]
@@ -265,11 +278,21 @@ async fn export_config(State(state): State<Arc<Server>>) -> Result<impl IntoResp
 async fn preview_config_import(source: String) -> Result<Json<Settings>, ApiError> {
     Settings::from_backup_yaml(&source)
         .map(Json)
-        .map_err(|error| ApiError {
-            status: StatusCode::UNPROCESSABLE_ENTITY,
-            kind: "invalid_backup",
-            detail: error.to_string(),
-        })
+        .map_err(invalid_backup)
+}
+
+async fn preview_config_merge(source: String) -> Result<Json<SettingsMergePreview>, ApiError> {
+    Settings::preview_merge_yaml(&source)
+        .map(Json)
+        .map_err(invalid_backup)
+}
+
+fn invalid_backup(error: ConfigError) -> ApiError {
+    ApiError {
+        status: StatusCode::UNPROCESSABLE_ENTITY,
+        kind: "invalid_backup",
+        detail: error.to_string(),
+    }
 }
 
 async fn update_config(
@@ -277,7 +300,7 @@ async fn update_config(
     Json(update): Json<Update>,
 ) -> Result<Json<Settings>, ApiError> {
     config_io(move || {
-        state.store.update_with_learning(
+        state.store.update_with_input(
             update.candidate_count,
             Some(update.expected_count),
             update
@@ -286,6 +309,9 @@ async fn update_config(
             update
                 .learning
                 .map(|learning| (learning.value, learning.expected)),
+            update
+                .pinyin_layout
+                .map(|layout| (layout.value, layout.expected)),
         )
     })
     .await
@@ -319,9 +345,9 @@ struct ApiError {
 impl From<ConfigError> for ApiError {
     fn from(error: ConfigError) -> Self {
         let (status, kind) = match error {
-            ConfigError::Conflict(_) | ConfigError::AppearanceConflict => {
-                (StatusCode::CONFLICT, "conflict")
-            }
+            ConfigError::Conflict(_)
+            | ConfigError::AppearanceConflict
+            | ConfigError::PinyinLayoutConflict => (StatusCode::CONFLICT, "conflict"),
             ConfigError::PersonalDictionaryConflict => (StatusCode::CONFLICT, "conflict"),
             ConfigError::LearningConflict => (StatusCode::CONFLICT, "conflict"),
             ConfigError::Learning(_) => (

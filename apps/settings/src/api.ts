@@ -2,14 +2,24 @@ export interface Appearance {
   theme: 'system' | 'light' | 'dark';
   layout: 'vertical' | 'horizontal';
   number_alignment: 'top' | 'center' | 'bottom';
+  font_family: string | null;
   background: string | null;
   highlight: string | null;
 }
 
+export type PinyinLayout = 'full' | 'flypy';
+
 export interface Settings {
   version: number;
-  input: { candidate_count: number; learn_from_selection: boolean };
+  input: { candidate_count: number; learn_from_selection: boolean; pinyin_layout: PinyinLayout };
   appearance: Appearance;
+}
+
+export type SettingsField = keyof Settings['input'] | keyof Appearance;
+
+export interface SettingsMergePreview {
+  incoming: Settings;
+  fields: SettingsField[];
 }
 
 export interface SettingsSnapshot {
@@ -35,6 +45,7 @@ interface SettingsSchema extends SchemaNode {
 export interface InputSchema {
   candidateCount: { min: number; max: number; defaultValue: number };
   defaultLearning: boolean;
+  defaultPinyinLayout: PinyinLayout;
 }
 
 interface ConfigUpdate {
@@ -42,6 +53,7 @@ interface ConfigUpdate {
   expectedCount: number;
   appearance: { value: Appearance; expected: Appearance };
   learning?: { value: boolean; expected: boolean };
+  pinyinLayout: { value: PinyinLayout; expected: PinyinLayout };
 }
 
 export interface PersonalEntry {
@@ -133,7 +145,11 @@ export async function getInputSchema(): Promise<InputSchema> {
   if (typeof defaultLearning !== 'boolean') {
     throw new Error('Invalid JSON Schema for input.learn_from_selection');
   }
-  return { candidateCount: { min, max, defaultValue }, defaultLearning };
+  const defaultPinyinLayout = resolved?.properties?.pinyin_layout?.default;
+  if (defaultPinyinLayout !== 'full' && defaultPinyinLayout !== 'flypy') {
+    throw new Error('Invalid JSON Schema for input.pinyin_layout');
+  }
+  return { candidateCount: { min, max, defaultValue }, defaultLearning, defaultPinyinLayout };
 }
 
 export async function getConfig(): Promise<SettingsSnapshot> {
@@ -146,6 +162,10 @@ export async function updateConfig(update: ConfigUpdate): Promise<Settings> {
 
 export async function readConfigBackup(file: File): Promise<Settings> {
   return (await request('/api/config/import', 'POST', file)).json();
+}
+
+export async function previewConfigMerge(file: File): Promise<SettingsMergePreview> {
+  return (await request('/api/config/merge/preview', 'POST', file)).json();
 }
 
 export async function exportConfig(): Promise<Blob> {
