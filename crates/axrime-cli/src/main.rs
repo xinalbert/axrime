@@ -13,6 +13,8 @@ use axrime_core::{
 };
 
 const USAGE: &str = "Usage: axrime [--pinyin | --flypy | --speller-algebra SCHEMA.yaml] [--bigram MODEL.tsv [--previous-word WORD]] [--page-size 1-9] DICTIONARY
+       axrime dictionary compile SOURCE.dict.yaml OUTPUT.axdict
+       axrime dictionary export DICTIONARY.axdict
        axrime config <get|path|schema|validate|set input.candidate_count COUNT>
        axrime settings <open|serve> [--assets DIST_DIR]
 
@@ -76,14 +78,17 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
             _ => return Err("expected a single dictionary path".into()),
         }
     }
-    let path = path.ok_or("expected a .dict.yaml path")?;
+    let path = path.ok_or("expected a .dict.yaml or .axdict path")?;
     let pinyin = match (pinyin, flypy, algebra.is_some()) {
         (true, true, _) | (true, _, true) | (_, true, true) => {
             return Err("choose one of --pinyin, --flypy or --speller-algebra".into());
         }
         (true, false, false) | (false, false, true) => Some(PinyinLayout::Full),
         (false, true, false) => Some(PinyinLayout::Flypy),
-        (false, false, false) => None,
+        (false, false, false) => path
+            .extension()
+            .is_some_and(|extension| extension == "axdict")
+            .then_some(PinyinLayout::Full),
     };
     if bigram.is_some() && pinyin.is_none() {
         return Err("--bigram requires --pinyin, --flypy or --speller-algebra".into());
@@ -230,8 +235,35 @@ fn settings_command(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn dictionary_command(args: Vec<OsString>) -> Result<(), Box<dyn Error>> {
+    match args.as_slice() {
+        [command, source, output] if command == "compile" => {
+            let source = Path::new(source);
+            let output = Path::new(output);
+            if output.extension().is_none_or(|extension| extension != "axdict") {
+                return Err("expected a .axdict output path".into());
+            }
+            let yaml = fs::read_to_string(source)
+                .map_err(|error| format!("{}: {error}", source.display()))?;
+            PinyinDictionary::compile_yaml(output, &yaml)
+                .map_err(|error| format!("{}: {error}", output.display()))?;
+        }
+        [command, source] if command == "export" => {
+            let path = Path::new(source);
+            let yaml = PinyinDictionary::compiled_yaml(path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            io::stdout().lock().write_all(yaml.as_bytes())?;
+        }
+        _ => return Err("usage: axrime dictionary <compile SOURCE.dict.yaml OUTPUT.axdict | export DICTIONARY.axdict>".into()),
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "dictionary") {
+        return dictionary_command(args.skip(1).collect());
+    }
     if args.peek().is_some_and(|arg| arg == "config") {
         return config_command(args.skip(1).collect());
     }
@@ -256,11 +288,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         None
     };
     let page_size = page_size.unwrap_or(DEFAULT_CANDIDATE_COUNT);
-    let source =
-        fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let invalid_dictionary = |error| format!("{}: {error}", path.display());
     let engine = if let Some(layout) = pinyin {
-        let dictionary = PinyinDictionary::parse(&source).map_err(invalid_dictionary)?;
+        let dictionary = PinyinDictionary::load(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         let dictionary = if let Some(path) = algebra {
             let schema = fs::read_to_string(&path)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -281,7 +311,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         };
         engine.with_pinyin_layout(layout)
     } else {
-        let dictionary = TableDictionary::parse(&source).map_err(invalid_dictionary)?;
+        let source =
+            fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let dictionary = TableDictionary::parse(&source)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         Engine::new(dictionary, page_size)?
     };
     let stdin = io::stdin();

@@ -7,11 +7,11 @@ use std::sync::{Arc, RwLock, RwLockReadGuard};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use axrime_config::DEFAULT_CANDIDATE_COUNT;
+use axrime_config::{DEFAULT_CANDIDATE_COUNT, SettingsStore};
 use axrime_core::{Engine, PinyinDictionary};
 
 #[derive(PartialEq, Eq)]
-pub(crate) struct FileRevision {
+struct FileRevision {
     device: u64,
     inode: u64,
     modified: Option<SystemTime>,
@@ -19,7 +19,7 @@ pub(crate) struct FileRevision {
 }
 
 impl FileRevision {
-    pub(crate) fn read(path: &Path) -> io::Result<Option<Self>> {
+    fn read(path: &Path) -> io::Result<Option<Self>> {
         match fs::metadata(path) {
             Ok(metadata) => Ok(Some(Self {
                 device: metadata.dev(),
@@ -39,14 +39,28 @@ pub(crate) struct DictionaryEngine {
 }
 
 impl DictionaryEngine {
-    pub(crate) fn new(path: Option<PathBuf>) -> Result<Self, String> {
-        let revision = read_revision(path.as_deref()).unwrap_or_default();
-        let current = Arc::new(RwLock::new(load_engine(path.as_deref())?));
+    pub(crate) fn new(store: Option<&SettingsStore>) -> Result<Self, String> {
+        let paths = store.map(|store| {
+            if let Err(error) = store.migrate_pinyin_dictionary() {
+                eprintln!("AxRime: could not migrate pinyin dictionary: {error}");
+            }
+            [
+                store.compiled_pinyin_dictionary_path(),
+                store.pinyin_dictionary_path(),
+            ]
+        });
+        let selected = read_revision(paths.as_slice().as_flattened()).unwrap_or_else(|error| {
+            eprintln!("AxRime: could not locate pinyin dictionary: {error}");
+            None
+        });
+        let current = Arc::new(RwLock::new(load_engine(selected_path(&selected))?));
         let (redeploy, requests) = mpsc::sync_channel(1);
         let engine = Arc::clone(&current);
         if let Err(error) = thread::Builder::new()
             .name("axrime-dictionary".into())
-            .spawn(move || watch_dictionary(path.as_deref(), engine, revision, requests))
+            .spawn(move || {
+                watch_dictionary(paths.as_slice().as_flattened(), engine, selected, requests)
+            })
         {
             eprintln!("AxRime: could not start the dictionary loader: {error}");
         }
@@ -66,9 +80,9 @@ impl DictionaryEngine {
 }
 
 fn watch_dictionary(
-    path: Option<&Path>,
+    paths: &[PathBuf],
     current: Arc<RwLock<Engine>>,
-    mut revision: Option<FileRevision>,
+    mut revision: Option<(PathBuf, FileRevision)>,
     requests: Receiver<()>,
 ) {
     loop {
@@ -77,15 +91,15 @@ fn watch_dictionary(
             Err(RecvTimeoutError::Timeout) => false,
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        let Ok(observed) = read_revision(path) else {
+        let Ok(observed) = read_revision(paths) else {
             continue;
         };
         if !forced && observed == revision {
             continue;
         }
         // A large dictionary builds its index on this thread while input continues.
-        match load_engine(path) {
-            Ok(engine) if read_revision(path).is_ok_and(|latest| latest == observed) => {
+        match load_engine(selected_path(&observed)) {
+            Ok(engine) if read_revision(paths).is_ok_and(|latest| latest == observed) => {
                 let previous = std::mem::replace(
                     &mut *current.write().unwrap_or_else(|error| error.into_inner()),
                     engine,
@@ -99,8 +113,17 @@ fn watch_dictionary(
     }
 }
 
-fn read_revision(path: Option<&Path>) -> io::Result<Option<FileRevision>> {
-    path.map_or(Ok(None), FileRevision::read)
+fn read_revision(paths: &[PathBuf]) -> io::Result<Option<(PathBuf, FileRevision)>> {
+    for path in paths {
+        if let Some(revision) = FileRevision::read(path)? {
+            return Ok(Some((path.clone(), revision)));
+        }
+    }
+    Ok(None)
+}
+
+fn selected_path(revision: &Option<(PathBuf, FileRevision)>) -> Option<&Path> {
+    revision.as_ref().map(|(path, _)| path.as_path())
 }
 
 fn load_engine(path: Option<&Path>) -> Result<Engine, String> {
@@ -112,7 +135,12 @@ fn load_engine(path: Option<&Path>) -> Result<Engine, String> {
 
 fn load_dictionary(path: Option<&Path>) -> Result<PinyinDictionary, String> {
     if let Some(path) = path {
-        match PinyinDictionary::load_cached(path) {
+        let loaded = if path.extension().is_some_and(|ext| ext == "axdict") {
+            PinyinDictionary::load_compiled(path)
+        } else {
+            PinyinDictionary::load_cached(path)
+        };
+        match loaded {
             Ok(dictionary) if !dictionary.is_empty() => return Ok(dictionary),
             Ok(_) => eprintln!("AxRime: {}: dictionary has no entries", path.display()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}

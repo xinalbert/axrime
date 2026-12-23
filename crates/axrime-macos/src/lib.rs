@@ -58,9 +58,7 @@ impl Text {
 #[unsafe(no_mangle)]
 extern "C" fn axrime_session_new() -> *mut InputSession {
     let settings = SettingsStore::for_user().ok();
-    let engine = ENGINE.get_or_init(|| {
-        DictionaryEngine::new(settings.as_ref().map(SettingsStore::pinyin_dictionary_path))
-    });
+    let engine = ENGINE.get_or_init(|| DictionaryEngine::new(settings.as_ref()));
     match engine {
         Ok(engine) => Box::into_raw(Box::new(InputSession {
             session: engine.current().new_session(),

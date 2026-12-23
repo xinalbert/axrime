@@ -5,6 +5,7 @@
 mod learning;
 mod learning_sync;
 mod personal_sync;
+mod pinyin_dictionary;
 mod snapshot;
 mod user_dictionaries;
 
@@ -327,11 +328,6 @@ impl SettingsStore {
 
     pub fn path(&self) -> &Path {
         &self.path
-    }
-
-    /// Optional full-pinyin dictionary selected for the input method on this profile.
-    pub fn pinyin_dictionary_path(&self) -> PathBuf {
-        self.path_with_suffix(".pinyin.dict.yaml")
     }
 
     fn path_with_suffix(&self, suffix: &str) -> PathBuf {

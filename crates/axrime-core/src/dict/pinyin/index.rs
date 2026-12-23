@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::str;
@@ -18,6 +18,16 @@ const ENTRY_SIZE: usize = 28;
 const NODE_SIZE: usize = 16;
 const EDGE_SIZE: usize = 8;
 const STRING_SIZE: usize = 8;
+// A versioned envelope holds the index length, YAML length, and YAML digest.
+// The index and the original YAML follow, with independently checked contents.
+const DICTIONARY_MAGIC: &[u8; 8] = b"AXDICT\x01\0";
+const DICTIONARY_HEADER_SIZE: usize = 48;
+
+struct CompiledDictionary {
+    index_len: u64,
+    yaml_len: usize,
+    stamp: blake3::Hash,
+}
 
 #[derive(Debug)]
 struct Sections {
@@ -120,6 +130,62 @@ impl Index {
 }
 
 impl PinyinDictionary {
+    /// Read a standalone YAML source or an AxRime `.axdict` file.
+    pub fn load(path: &Path) -> io::Result<Self> {
+        if path.extension().is_some_and(|ext| ext == "axdict") {
+            Self::load_compiled(path)
+        } else {
+            Self::parse(&fs::read_to_string(path)?).map_err(invalid)
+        }
+    }
+
+    /// Compile a standalone full-pinyin YAML source and publish it atomically.
+    pub fn compile_yaml(path: &Path, yaml: &str) -> io::Result<()> {
+        let dictionary = Self::parse(yaml).map_err(invalid)?;
+        if dictionary.is_empty() {
+            return Err(invalid("dictionary has no entries"));
+        }
+        let stamp = blake3::hash(yaml.as_bytes());
+        let index = encode(&dictionary, stamp)?;
+        let index_len = encode_number(index.len())?;
+        let yaml_len = encode_number(yaml.len())?;
+        persist(path, |file| {
+            file.write_all(DICTIONARY_MAGIC)?;
+            file.write_all(&index_len)?;
+            file.write_all(&yaml_len)?;
+            file.write_all(stamp.as_bytes())?;
+            file.write_all(&index)?;
+            file.write_all(yaml.as_bytes())
+        })
+    }
+
+    /// Load the compiled index, reading the embedded YAML only if the index is unusable.
+    pub fn load_compiled(path: &Path) -> io::Result<Self> {
+        let mut file = File::open(path)?;
+        let header = CompiledDictionary::read(&mut file)?;
+        let snapshot = map_private(|private| {
+            let mut index =
+                BufReader::with_capacity(1024 * 1024, (&mut file).take(header.index_len));
+            if io::copy(&mut index, private)? != header.index_len {
+                return Err(invalid("truncated AxRime dictionary index"));
+            }
+            Ok(())
+        });
+        match snapshot.and_then(|index| decode(index, header.stamp)) {
+            Ok(dictionary) => Ok(dictionary),
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                Self::parse(&header.read_yaml(&mut file)?).map_err(invalid)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Recover the original YAML bytes from an AxRime `.axdict` file.
+    pub fn compiled_yaml(path: &Path) -> io::Result<String> {
+        let mut file = File::open(path)?;
+        CompiledDictionary::read(&mut file)?.read_yaml(&mut file)
+    }
+
     /// Read a managed YAML dictionary, reusing its compiled index when available.
     /// The YAML file is the source of truth. An unreadable or stale index is rebuilt.
     pub fn load_cached(path: &Path) -> io::Result<Self> {
@@ -137,7 +203,7 @@ impl PinyinDictionary {
                 map_private(|file| file.write_all(&bytes)).and_then(|map| decode(map, stamp))
         {
             drop(dictionary);
-            let _ = persist(&cache, &bytes);
+            let _ = persist(&cache, |file| file.write_all(&bytes));
             return Ok(mapped);
         }
         Ok(dictionary)
@@ -145,10 +211,8 @@ impl PinyinDictionary {
 
     /// Cache a dictionary parsed from the exact YAML for `path`.
     pub fn cache_parsed_yaml(&self, path: &Path, yaml: &str) -> io::Result<()> {
-        persist(
-            &cache_path(path),
-            &encode(self, blake3::hash(yaml.as_bytes()))?,
-        )
+        let bytes = encode(self, blake3::hash(yaml.as_bytes()))?;
+        persist(&cache_path(path), |file| file.write_all(&bytes))
     }
 
     /// Discard the derived index for a managed YAML dictionary.
@@ -160,16 +224,48 @@ impl PinyinDictionary {
     }
 }
 
+impl CompiledDictionary {
+    fn read(file: &mut File) -> io::Result<Self> {
+        let mut bytes = [0; DICTIONARY_HEADER_SIZE];
+        file.read_exact(&mut bytes)?;
+        if &bytes[..8] != DICTIONARY_MAGIC {
+            return Err(invalid("unsupported AxRime dictionary format"));
+        }
+        let index_len = number(&bytes, 8) as u64;
+        let yaml_len = number(&bytes, 12);
+        if DICTIONARY_HEADER_SIZE as u64 + index_len + yaml_len as u64 != file.metadata()?.len() {
+            return Err(invalid("invalid AxRime dictionary section lengths"));
+        }
+        Ok(Self {
+            index_len,
+            yaml_len,
+            stamp: blake3::Hash::from_bytes(bytes[16..].try_into().unwrap()),
+        })
+    }
+
+    fn read_yaml(&self, file: &mut File) -> io::Result<String> {
+        file.seek(SeekFrom::Start(
+            DICTIONARY_HEADER_SIZE as u64 + self.index_len,
+        ))?;
+        let mut yaml = Vec::new();
+        file.take(self.yaml_len as u64).read_to_end(&mut yaml)?;
+        if yaml.len() != self.yaml_len || blake3::hash(&yaml) != self.stamp {
+            return Err(invalid("invalid embedded AxRime dictionary YAML"));
+        }
+        String::from_utf8(yaml).map_err(invalid)
+    }
+}
+
 fn cache_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
     name.push(".axidx");
     name.into()
 }
 
-fn persist(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn persist(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     let parent = path.parent().filter(|path| !path.as_os_str().is_empty());
     let mut file = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
-    file.write_all(bytes)?;
+    write(file.as_file_mut())?;
     file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(())
@@ -456,6 +552,37 @@ mod tests {
             &mapped.with_pinyin_layout(PinyinLayout::Flypy),
             "nihc",
         );
+    }
+
+    #[test]
+    fn compiled_dictionary_loads_independently_and_recovers_from_index_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pinyin.axdict");
+        PinyinDictionary::compile_yaml(&path, SOURCE).unwrap();
+        assert_eq!(PinyinDictionary::compiled_yaml(&path).unwrap(), SOURCE);
+        let first = PinyinDictionary::load(&path).unwrap();
+        assert!(matches!(first.index, PhraseIndex::Mapped(_)));
+        let original = fs::read(&path).unwrap();
+
+        let mut damaged_source = original.clone();
+        *damaged_source.last_mut().unwrap() ^= 1;
+        fs::write(&path, &damaged_source).unwrap();
+        assert!(matches!(
+            PinyinDictionary::load(&path).unwrap().index,
+            PhraseIndex::Mapped(_)
+        ));
+        assert!(PinyinDictionary::compiled_yaml(&path).is_err());
+
+        let mut damaged_index = original.clone();
+        damaged_index[DICTIONARY_HEADER_SIZE + 6] ^= 1;
+        fs::write(&path, damaged_index).unwrap();
+        let rebuilt = PinyinDictionary::load(&path).unwrap();
+        assert!(matches!(rebuilt.index, PhraseIndex::Heap(_)));
+        assert!(rebuilt.contains_phrase("早上好☀️", "zao shang hao"));
+
+        fs::write(&path, &original[..DICTIONARY_HEADER_SIZE]).unwrap();
+        assert!(PinyinDictionary::load(&path).is_err());
+        assert!(first.contains_phrase("早上好☀️", "zao shang hao"));
     }
 
     #[test]

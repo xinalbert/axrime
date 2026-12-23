@@ -1,8 +1,9 @@
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+use axrime_config::Error as ConfigError;
 use axrime_core::PinyinDictionary;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{StatusCode, header};
@@ -32,9 +33,15 @@ struct DictionaryStatus {
 }
 
 async fn status(State(state): State<Arc<Server>>) -> Result<Json<DictionaryStatus>, ApiError> {
-    let path = state.store.pinyin_dictionary_path();
     blocking(move || {
-        let custom = path.try_exists().map_err(|error| io_error(&path, error))?;
+        let compiled = state.store.compiled_pinyin_dictionary_path();
+        let legacy = state.store.pinyin_dictionary_path();
+        let custom = compiled
+            .try_exists()
+            .map_err(|error| io_error(&compiled, error))?
+            || legacy
+                .try_exists()
+                .map_err(|error| io_error(&legacy, error))?;
         Ok(Json(DictionaryStatus { custom }))
     })
     .await
@@ -44,40 +51,34 @@ async fn import(
     State(state): State<Arc<Server>>,
     source: String,
 ) -> Result<Json<DictionaryStatus>, ApiError> {
-    let path = state.store.pinyin_dictionary_path();
     blocking(move || {
-        let dictionary = PinyinDictionary::parse(&source)
-            .map_err(|error| invalid_dictionary(error.to_string()))?;
-        if dictionary.is_empty() {
-            return Err(invalid_dictionary("dictionary has no entries".into()));
-        }
-
-        let parent = path.parent().filter(|path| !path.as_os_str().is_empty());
-        let parent = parent.unwrap_or(Path::new("."));
-        fs::create_dir_all(parent).map_err(|error| io_error(&path, error))?;
-        let mut file =
-            tempfile::NamedTempFile::new_in(parent).map_err(|error| io_error(&path, error))?;
-        file.write_all(source.as_bytes())
-            .and_then(|()| file.as_file().sync_all())
-            .map_err(|error| io_error(&path, error))?;
-        // Publish the derived index first so the dictionary watcher can reuse it
-        // as soon as it sees the new YAML. Readers verify the source digest.
-        if let Err(error) = dictionary.cache_parsed_yaml(&path, &source) {
-            eprintln!(
-                "AxRime: {}: could not cache pinyin dictionary: {error}",
-                path.display()
-            );
-        }
-        file.persist(&path)
-            .map_err(|error| io_error(&path, error.error))?;
+        state
+            .store
+            .import_pinyin_dictionary(&source)
+            .map_err(|error| match error {
+                ConfigError::Io { source, .. } if source.kind() == io::ErrorKind::InvalidData => {
+                    invalid_dictionary(source.to_string())
+                }
+                error => dictionary_error(error),
+            })?;
         Ok(Json(DictionaryStatus { custom: true }))
     })
     .await
 }
 
 async fn export(State(state): State<Arc<Server>>) -> Result<impl IntoResponse, ApiError> {
-    let path = state.store.pinyin_dictionary_path();
-    let data = blocking(move || fs::read(&path).map_err(|error| io_error(&path, error))).await?;
+    let data = blocking(move || {
+        let compiled = state.store.compiled_pinyin_dictionary_path();
+        match PinyinDictionary::compiled_yaml(&compiled) {
+            Ok(yaml) => Ok(yaml.into_bytes()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let legacy = state.store.pinyin_dictionary_path();
+                fs::read(&legacy).map_err(|error| io_error(&legacy, error))
+            }
+            Err(error) => Err(io_error(&compiled, error)),
+        }
+    })
+    .await?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/yaml; charset=utf-8"),
@@ -91,22 +92,21 @@ async fn export(State(state): State<Arc<Server>>) -> Result<impl IntoResponse, A
 }
 
 async fn reset(State(state): State<Arc<Server>>) -> Result<Json<DictionaryStatus>, ApiError> {
-    let path = state.store.pinyin_dictionary_path();
     blocking(move || {
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(io_error(&path, error)),
-        }
-        if let Err(error) = PinyinDictionary::discard_cached_index(&path) {
-            eprintln!(
-                "AxRime: {}: could not remove pinyin index: {error}",
-                path.display()
-            );
-        }
+        state
+            .store
+            .reset_pinyin_dictionary()
+            .map_err(dictionary_error)?;
         Ok(Json(DictionaryStatus { custom: false }))
     })
     .await
+}
+
+fn dictionary_error(error: ConfigError) -> ApiError {
+    match error {
+        ConfigError::Io { path, source } => io_error(&path, source),
+        error => error.into(),
+    }
 }
 
 fn invalid_dictionary(detail: String) -> ApiError {

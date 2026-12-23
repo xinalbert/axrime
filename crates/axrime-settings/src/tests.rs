@@ -349,8 +349,10 @@ fn import(body: impl Into<Body>, origin: &str) -> Request {
 async fn pinyin_dictionary_import_export_and_reset_preserve_the_selected_source() {
     let dir = tempfile::tempdir().unwrap();
     let app = test_router(dir.path());
-    let dictionary = SettingsStore::new(dir.path().join("config.yaml")).pinyin_dictionary_path();
-    let index = dictionary.with_extension("yaml.axidx");
+    let store = SettingsStore::new(dir.path().join("config.yaml"));
+    let legacy = store.pinyin_dictionary_path();
+    let dictionary = store.compiled_pinyin_dictionary_path();
+    let index = legacy.with_extension("yaml.axidx");
     let header = "---\nname: local\nversion: '1'\n...\n";
     let source = format!("{header}星河\txing he\t50\n");
     let import_path = "/api/dictionary/pinyin/import";
@@ -370,6 +372,17 @@ async fn pinyin_dictionary_import_export_and_reset_preserve_the_selected_source(
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert!(!dictionary.exists());
 
+    // Older profiles can upgrade without reimporting the YAML or its derived index.
+    let older = format!("{header}银河\tyin he\t50\n");
+    std::fs::write(&legacy, &older).unwrap();
+    axrime_core::PinyinDictionary::load_cached(&legacy).unwrap();
+    assert!(index.exists());
+    store.migrate_pinyin_dictionary().unwrap();
+    assert_eq!(
+        axrime_core::PinyinDictionary::compiled_yaml(&dictionary).unwrap(),
+        older
+    );
+
     let response = app
         .clone()
         .oneshot(dictionary_request(
@@ -381,8 +394,14 @@ async fn pinyin_dictionary_import_export_and_reset_preserve_the_selected_source(
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(std::fs::read_to_string(&dictionary).unwrap(), source);
-    let compiled = std::fs::read(&index).unwrap();
+    assert_eq!(
+        axrime_core::PinyinDictionary::load(&dictionary)
+            .unwrap()
+            .name(),
+        "local"
+    );
+    let compiled = std::fs::read(&dictionary).unwrap();
+    store.migrate_pinyin_dictionary().unwrap();
 
     for invalid in [header.to_owned(), format!("{header}星河\tXING HE\t50\n")] {
         let response = app
@@ -396,8 +415,8 @@ async fn pinyin_dictionary_import_export_and_reset_preserve_the_selected_source(
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(std::fs::read_to_string(&dictionary).unwrap(), source);
-        assert_eq!(std::fs::read(&index).unwrap(), compiled);
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), older);
+        assert_eq!(std::fs::read(&dictionary).unwrap(), compiled);
     }
 
     let response = app
@@ -428,6 +447,7 @@ async fn pinyin_dictionary_import_export_and_reset_preserve_the_selected_source(
         );
     }
     assert!(!dictionary.exists());
+    assert!(!legacy.exists());
     assert!(!index.exists());
 
     let response = app
@@ -440,7 +460,11 @@ async fn pinyin_dictionary_import_export_and_reset_preserve_the_selected_source(
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(std::fs::read_to_string(dictionary).unwrap(), source);
+    assert_eq!(
+        axrime_core::PinyinDictionary::compiled_yaml(&dictionary).unwrap(),
+        source
+    );
+    assert!(!legacy.exists());
 }
 
 fn dictionary_request(method: Method, path: &str, body: impl Into<Body>, origin: &str) -> Request {

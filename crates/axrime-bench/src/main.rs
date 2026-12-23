@@ -249,8 +249,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         None
     };
     let start = Instant::now();
-    let dictionary_source = read_source(dictionary_path)?;
-    let dictionary = PinyinDictionary::parse(&dictionary_source)
+    let dictionary = PinyinDictionary::load(dictionary_path)
         .map_err(|error| format!("{}: {error}", dictionary_path.display()))?;
     let (dictionary, mode) = if let Some(path) = algebra_path.as_deref().map(Path::new) {
         let algebra = SpellingAlgebra::from_schema_yaml(&read_source(path)?)
@@ -273,13 +272,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         engine
     };
     let dictionary_load_ms = start.elapsed().as_secs_f64() * 1_000.0;
+    let dictionary_bytes = fs::metadata(dictionary_path)?.len();
     println!(
         "engine=axrime\tversion={}\tmode={mode}\tpage_size={PAGE_SIZE}\trepeats={repeats}\tbigram={bigram_path:?}\tmixed={mixed}",
         env!("CARGO_PKG_VERSION"),
     );
     println!(
-        "dictionary={dictionary_path:?}\tcases={cases_path:?}\tdictionary_bytes={}\tdictionary_load_ms={dictionary_load_ms:.3}",
-        dictionary_source.len(),
+        "dictionary={dictionary_path:?}\tcases={cases_path:?}\tdictionary_bytes={dictionary_bytes}\tdictionary_load_ms={dictionary_load_ms:.3}",
     );
     report_accuracy(&engine, &cases);
     report_latency(&engine, &cases, repeats)?;

@@ -29,6 +29,16 @@ printf '%s\n' 'xian 2' "xi'an 1" 'nihao 2 1' | cargo run -q -p axrime-cli -- --p
 
 常规全拼和纠错找不到完整候选时，会尝试简拼、全拼与简拼混用和末尾音节补全。已有的首选前缀仍可用空格选中。词库给不出完整或常规前缀候选时，候选窗会提供原始输入，后面也可选择能匹配的简拼前缀。回车可直接上屏原码。
 
+### 编译全拼词库
+
+macOS 设置页导入 `.dict.yaml` 时会自动生成 `.axdict`。CLI 也可以编译、直接加载以及导回原始 YAML。
+
+```sh
+axrime dictionary compile pinyin.dict.yaml pinyin.axdict
+printf 'nihao 1\n' | axrime pinyin.axdict
+axrime dictionary export pinyin.axdict > pinyin-export.dict.yaml
+```
+
 ### 中文标点
 
 全拼模式下直接输入 `nihao,` 可以上屏「你好，」。按键对应关系、引号行为和参考规范见[中文标点键位表](docs/punctuation.md)。
