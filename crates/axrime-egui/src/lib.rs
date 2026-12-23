@@ -1,6 +1,6 @@
 //! Candidate panel shared by egui front ends.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 use std::sync::Arc;
 

@@ -91,32 +91,87 @@ impl HanVariant {
 
 struct SystemFace {
     name: &'static str,
-    bytes: Vec<u8>,
+    bytes: FaceBytes,
     index: u32,
+}
+
+enum FaceBytes {
+    Owned(Vec<u8>),
+    #[cfg(target_os = "macos")]
+    Mapped(memmap2::Mmap),
+}
+
+impl AsRef<[u8]> for FaceBytes {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            #[cfg(target_os = "macos")]
+            Self::Mapped(bytes) => bytes,
+        }
+    }
 }
 
 fn first_face(database: &Database, families: &[&'static str]) -> Option<SystemFace> {
     families.iter().find_map(|&name| {
-        let id = database.query(&Query {
-            families: &[Family::Name(name)],
-            ..Query::default()
-        })?;
-        database.with_face_data(id, |bytes, index| {
-            // egui panics if its glyph parser rejects a registered face.
-            ab_glyph::FontRef::try_from_slice_and_index(bytes, index).ok()?;
-            Some(SystemFace {
+        let id = face_id(database, name)?;
+        #[cfg(target_os = "macos")]
+        if let Some((bytes, index)) = map_system_face(database, id) {
+            return Some(SystemFace {
                 name,
-                bytes: bytes.to_vec(),
+                bytes: FaceBytes::Mapped(bytes),
                 index,
-            })
-        })?
+            });
+        }
+        let (bytes, index) = copy_face(database, id)?;
+        let bytes = FaceBytes::Owned(bytes);
+        Some(SystemFace { name, bytes, index })
     })
+}
+
+fn face_id(database: &Database, name: &str) -> Option<fontdb::ID> {
+    database.query(&Query {
+        families: &[Family::Name(name)],
+        ..Query::default()
+    })
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn map_system_face(database: &Database, id: fontdb::ID) -> Option<(memmap2::Mmap, u32)> {
+    use std::fs::File;
+    use std::path::Path;
+
+    let (source, index) = database.face_source(id)?;
+    let path = match source {
+        fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => path,
+        fontdb::Source::Binary(_) => return None,
+    };
+    let path = path.canonicalize().ok()?;
+    if !path.starts_with(Path::new("/System/Library/Fonts")) {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    // SAFETY: the resolved file is on the read-only macOS system volume.
+    let bytes = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    ab_glyph::FontRef::try_from_slice_and_index(&bytes, index).ok()?;
+    Some((bytes, index))
+}
+
+fn copy_face(database: &Database, id: fontdb::ID) -> Option<(Vec<u8>, u32)> {
+    database.with_face_data(id, |bytes, index| {
+        // egui panics if its glyph parser rejects a registered face.
+        ab_glyph::FontRef::try_from_slice_and_index(bytes, index).ok()?;
+        Some((bytes.to_vec(), index))
+    })?
 }
 
 fn font_definitions(faces: impl IntoIterator<Item = &'static SystemFace>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     for face in faces {
-        let mut data = FontData::from_static(&face.bytes);
+        let mut data = FontData::from_static(face.bytes.as_ref());
         data.index = face.index;
         fonts.font_data.insert(face.name.to_owned(), data.into());
         for family in [FontFamily::Proportional, FontFamily::Monospace] {
@@ -175,5 +230,20 @@ mod tests {
         let face = first_face(&Database::new(), SIMPLIFIED);
         assert!(face.is_none());
         assert_eq!(font_definitions(None), FontDefinitions::default());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn hiragino_system_file_uses_read_only_mapping() {
+        use std::path::Path;
+
+        let path = Path::new("/System/Library/Fonts/Hiragino Sans GB.ttc");
+        if !path.is_file() {
+            return;
+        }
+        let mut database = Database::new();
+        database.load_font_file(path).unwrap();
+        let face = first_face(&database, &["Hiragino Sans GB"]).unwrap();
+        assert!(matches!(face.bytes, FaceBytes::Mapped(_)));
     }
 }

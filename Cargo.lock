@@ -122,6 +122,7 @@ dependencies = [
  "egui_software_backend",
  "fluent-bundle",
  "fontdb",
+ "memmap2",
  "png",
  "unic-langid",
 ]

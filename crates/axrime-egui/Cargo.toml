@@ -18,3 +18,6 @@ fluent-bundle = "0.16"
 fontdb = "0.24"
 png = "0.18"
 unic-langid = "0.9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+memmap2 = "0.9"
