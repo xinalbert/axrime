@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
   <title>AxRime</title>
-  <rect x="32" y="32" width="192" height="192" rx="41" fill="#fff"/>
-  <g fill="none" stroke="#2649c7" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M121 70 Q129 76 133 85"/>
-    <path d="M78 104 H178"/>
-    <path d="M157 105 C151 140 123 169 75 185"/>
-    <path d="M99 105 C109 142 139 170 181 185"/>
+  <rect x="28" y="28" width="200" height="200" rx="47" fill="#303030"/>
+  <g fill="#FFFFFF">
+    <rect x="64" y="80" width="32" height="36" rx="8"/>
+    <rect x="112" y="80" width="32" height="36" rx="8"/>
+    <rect x="64" y="136" width="80" height="40" rx="9"/>
   </g>
+  <path d="M166 87h24m-12 0v82m-12 0h24" fill="none" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round"/>
 </svg>
