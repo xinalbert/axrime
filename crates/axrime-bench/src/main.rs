@@ -8,19 +8,20 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use axrime_core::{
-    BigramModel, Candidate, Engine, EnglishDictionary, KeyEvent, PinyinDictionary, PinyinLayout,
-    Session, SpellingAlgebra,
+    BigramModel, Candidate, Engine, EnglishDictionary, KeyEvent, PersonalDictionary,
+    PinyinDictionary, PinyinLayout, Session, SpellingAlgebra,
 };
 
 const PAGE_SIZE: usize = 5;
 const DEFAULT_REPEATS: usize = 1_000;
-const USAGE: &str = "Usage: axrime-bench [--bigram MODEL.tsv] [--mixed | --english DICT | --flypy | --layout LAYOUT | --speller-algebra SCHEMA.yaml] DICTIONARY CASES.tsv [REPEATS]";
+const USAGE: &str = "Usage: axrime-bench [--bigram MODEL.tsv] [--personal FILE.yaml] [--pages N] [--mixed | --english DICT | --flypy | --layout LAYOUT | --speller-algebra SCHEMA.yaml] DICTIONARY CASES.tsv [REPEATS]";
 
 struct Case<'a> {
     id: &'a str,
     group: &'a str,
     keys: &'a str,
     expected: &'a str,
+    expected_end: usize,
     previous_word: Option<&'a str>,
 }
 
@@ -34,12 +35,14 @@ impl Case<'_> {
 
 fn parse_cases(source: &str) -> Result<Vec<Case<'_>>, String> {
     let mut lines = source.lines();
-    let has_previous_word = match lines.next() {
-        Some("id\tgroup\tkeys\texpected") => false,
-        Some("id\tgroup\tkeys\tprevious_word\texpected") => true,
+    let (has_previous_word, has_expected_end) = match lines.next() {
+        Some("id\tgroup\tkeys\texpected") => (false, false),
+        Some("id\tgroup\tkeys\tprevious_word\texpected") => (true, false),
+        Some("id\tgroup\tkeys\texpected\texpected_end") => (false, true),
+        Some("id\tgroup\tkeys\tprevious_word\texpected\texpected_end") => (true, true),
         _ => {
             return Err(
-                "expected TSV header id, group, keys, optional previous_word, expected".into(),
+                "expected TSV header id, group, keys, optional previous_word, expected, optional expected_end".into(),
             );
         }
     };
@@ -48,16 +51,15 @@ fn parse_cases(source: &str) -> Result<Vec<Case<'_>>, String> {
     for (index, line) in lines.enumerate() {
         let line_number = index + 2;
         let columns: Vec<_> = line.split('\t').collect();
-        let (id, group, keys, expected, previous_word) =
-            match (has_previous_word, columns.as_slice()) {
-                (false, &[id, group, keys, expected]) => (id, group, keys, expected, ""),
-                (true, &[id, group, keys, word, expected]) => (id, group, keys, expected, word),
-                _ => {
-                    return Err(format!(
-                        "line {line_number}: TSV fields do not match the header"
-                    ));
-                }
-            };
+        let expected_column = 3 + usize::from(has_previous_word);
+        if columns.len() != expected_column + 1 + usize::from(has_expected_end) {
+            return Err(format!(
+                "line {line_number}: TSV fields do not match the header"
+            ));
+        }
+        let (id, group, keys) = (columns[0], columns[1], columns[2]);
+        let expected = columns[expected_column];
+        let previous_word = if has_previous_word { columns[3] } else { "" };
         if [id, group, keys, expected]
             .iter()
             .any(|field| field.trim().is_empty())
@@ -80,11 +82,26 @@ fn parse_cases(source: &str) -> Result<Vec<Case<'_>>, String> {
         {
             return Err(format!("line {line_number}: invalid pinyin keystrokes"));
         }
+        let expected_end = if has_expected_end {
+            columns[expected_column + 1]
+                .parse::<usize>()
+                .ok()
+                .filter(|end| (1..=keys.len()).contains(end))
+                .ok_or_else(|| {
+                    format!(
+                        "line {line_number}: expected_end must be in 1..={}",
+                        keys.len()
+                    )
+                })?
+        } else {
+            keys.len()
+        };
         cases.push(Case {
             id,
             group,
             keys,
             expected,
+            expected_end,
             previous_word: (!previous_word.is_empty()).then_some(previous_word),
         });
     }
@@ -99,7 +116,7 @@ fn candidate_rank(candidates: &[Candidate], case: &Case<'_>) -> Option<usize> {
         .iter()
         .position(|candidate| {
             candidate.text.as_ref() == case.expected
-                && candidate.input_range == (0..case.keys.len())
+                && candidate.input_range == (0..case.expected_end)
         })
         .map(|index| index + 1)
 }
@@ -107,6 +124,7 @@ fn candidate_rank(candidates: &[Candidate], case: &Case<'_>) -> Option<usize> {
 #[derive(Default)]
 struct Accuracy {
     cases: usize,
+    hits: usize,
     top1: usize,
     top5: usize,
     reciprocal_rank: f64,
@@ -115,14 +133,15 @@ struct Accuracy {
 impl Accuracy {
     fn record(&mut self, rank: Option<usize>) {
         self.cases += 1;
-        if let Some(rank) = rank {
+        self.hits += usize::from(rank.is_some());
+        if let Some(rank) = rank.filter(|&rank| rank <= PAGE_SIZE) {
             self.top1 += usize::from(rank == 1);
             self.top5 += 1;
             self.reciprocal_rank += 1.0 / rank as f64;
         }
     }
 
-    fn print(&self, group: &str) {
+    fn print(&self, group: &str, pages: usize) {
         println!(
             "quality\t{group}\tcases={}\ttop1={}\ttop5={}\tmrr_at_5={:.4}",
             self.cases,
@@ -130,10 +149,30 @@ impl Accuracy {
             self.top5,
             self.reciprocal_rank / self.cases as f64,
         );
+        if pages > 1 {
+            println!(
+                "coverage\t{group}\tcases={}\thits={}\tpages={pages}",
+                self.cases, self.hits
+            );
+        }
     }
 }
 
-fn report_accuracy(engine: &Engine, cases: &[Case<'_>]) {
+fn rank_across_pages(session: &mut Session, case: &Case<'_>, pages: usize) -> Option<usize> {
+    for page_index in 0..pages {
+        let page = session.view().page?;
+        if let Some(rank) = candidate_rank(page.candidates, case) {
+            return Some(page_index * PAGE_SIZE + rank);
+        }
+        if page.is_last || page_index + 1 == pages {
+            break;
+        }
+        session.process_key(KeyEvent::PageDown);
+    }
+    None
+}
+
+fn report_accuracy(engine: &Engine, cases: &[Case<'_>], pages: usize) {
     let mut overall = Accuracy::default();
     let mut groups = BTreeMap::<&str, Accuracy>::new();
     for case in cases {
@@ -141,18 +180,15 @@ fn report_accuracy(engine: &Engine, cases: &[Case<'_>]) {
         for key in case.keys.chars() {
             session.process_key(KeyEvent::Char(key));
         }
-        let rank = session
-            .view()
-            .page
-            .and_then(|page| candidate_rank(page.candidates, case));
+        let rank = rank_across_pages(&mut session, case, pages);
         overall.record(rank);
         groups.entry(case.group).or_default().record(rank);
         let rank = rank.map_or_else(|| "miss".into(), |rank| rank.to_string());
         println!("case\t{}\t{}\t{rank}", case.id, case.group);
     }
-    overall.print("overall");
+    overall.print("overall", pages);
     for (group, accuracy) in groups {
-        accuracy.print(&format!("group:{group}"));
+        accuracy.print(&format!("group:{group}"), pages);
     }
 }
 
@@ -199,6 +235,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut english = None;
     let mut layout = None;
     let mut algebra_path = None;
+    let mut personal_path = None;
+    let mut pages = None;
     let dictionary_path = loop {
         let arg = args.next().ok_or(USAGE)?;
         if arg == "--bigram" && bigram_path.is_none() {
@@ -214,6 +252,17 @@ fn run() -> Result<(), Box<dyn Error>> {
             layout = Some(value.to_str().ok_or(USAGE)?.parse()?);
         } else if arg == "--speller-algebra" && algebra_path.is_none() {
             algebra_path = Some(args.next().ok_or(USAGE)?);
+        } else if arg == "--personal" && personal_path.is_none() {
+            personal_path = Some(args.next().ok_or(USAGE)?);
+        } else if arg == "--pages" && pages.is_none() {
+            let value = args.next().ok_or(USAGE)?;
+            pages = Some(
+                value
+                    .to_str()
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .filter(|&value| value > 0)
+                    .ok_or("PAGES must be a positive integer")?,
+            );
         } else {
             break arg;
         }
@@ -285,16 +334,25 @@ fn run() -> Result<(), Box<dyn Error>> {
     } else {
         engine
     };
+    let personal_path = personal_path.as_deref().map(Path::new);
+    let engine = if let Some(path) = personal_path {
+        let personal = PersonalDictionary::parse(&read_source(path)?)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        engine.with_personal_dictionary(personal)?
+    } else {
+        engine
+    };
     let dictionary_load_ms = start.elapsed().as_secs_f64() * 1_000.0;
     let dictionary_bytes = fs::metadata(dictionary_path)?.len();
+    let pages = pages.unwrap_or(1);
     println!(
         "engine=axrime\tversion={}\tmode={mode}\tpage_size={PAGE_SIZE}\trepeats={repeats}\tbigram={bigram_path:?}\tmixed={mixed}",
         env!("CARGO_PKG_VERSION"),
     );
     println!(
-        "dictionary={dictionary_path:?}\tcases={cases_path:?}\tdictionary_bytes={dictionary_bytes}\tdictionary_load_ms={dictionary_load_ms:.3}",
+        "dictionary={dictionary_path:?}\tcases={cases_path:?}\tdictionary_bytes={dictionary_bytes}\tdictionary_load_ms={dictionary_load_ms:.3}\tpersonal={personal_path:?}",
     );
-    report_accuracy(&engine, &cases);
+    report_accuracy(&engine, &cases, pages);
     report_latency(&engine, &cases, repeats)?;
     Ok(())
 }
@@ -322,6 +380,7 @@ mod tests {
             group: "test",
             keys: "abc",
             expected: "甲",
+            expected_end: 3,
             previous_word: None,
         };
         let partial = Candidate {

@@ -125,3 +125,32 @@ fn compares_sentence_quality_with_and_without_word_transitions() {
         assert!(stdout.lines().any(|line| line == expected), "{stdout}");
     }
 }
+
+#[test]
+fn reports_personal_words_and_partial_matches_across_pages() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/fixtures");
+    let output = Command::new(env!("CARGO_BIN_EXE_axrime-bench"))
+        .arg("--personal")
+        .arg(fixtures.join("pinyin-personal-v1.personal.yaml"))
+        .args(["--pages", "2", "--speller-algebra"])
+        .arg(fixtures.join("pinyin-personal-abbrev-v1.schema.yaml"))
+        .arg(fixtures.join("pinyin-personal-v1.dict.yaml"))
+        .arg(fixtures.join("pinyin-personal-abbrev-v1.tsv"))
+        .arg("1")
+        .output()
+        .expect("run personal dictionary benchmark");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    for expected in [
+        "case\tname-schema-initials\tinitials\t3",
+        "case\tname-schema-prefix\tpartial\t10",
+        "quality\toverall\tcases=2\ttop1=0\ttop5=1\tmrr_at_5=0.1667",
+        "coverage\toverall\tcases=2\thits=2\tpages=2",
+    ] {
+        assert!(stdout.lines().any(|line| line == expected), "{stdout}");
+    }
+}

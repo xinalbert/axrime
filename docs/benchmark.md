@@ -42,6 +42,41 @@ cargo run --release --locked -p axrime-bench -- \
 
 在 Apple M4 上用 Wine 9.0 x86-64 运行 release 构建，沿用内置词库、空白档案和每页两个候选。受控 COM 客户端通过 TSF 编辑会话回放 `ni → 2 → ni → Space`，基线 `dbf9cc7` 得到「妮你」，接入学习后得到「妮妮」。用三个进程共享同一档案检查分段造词、重载和删词，最终保留「妮」3 次和「好」1 次，已删除的「妮好」为 0 次。回放还注入写锁拒绝、文本写入失败、结束预编辑失败和编辑会话错误，均未新增词频。[Windows 回放步骤](windows.md#个人词库和学习)
 
+## 对照个人词库查询
+
+`pinyin-personal-v1` 使用项目自编的 10 条系统词、3 条个人词和 12 条输入，覆盖完整拼写、简拼、补全、纠错、分段选词、组句和中英混输。`pinyin-personal-abbrev-v1` 复用同一词库，用简拼方案检查部分候选的原始编码范围和翻页。用例和词条随项目许可分发。两组回放均关闭词频学习，每页 5 项，最多查前两页。
+
+```sh
+cargo run --release --locked -p axrime-bench -- --mixed --pages 2 \
+  --personal benchmarks/fixtures/pinyin-personal-v1.personal.yaml \
+  benchmarks/fixtures/pinyin-personal-v1.dict.yaml \
+  benchmarks/fixtures/pinyin-personal-v1.tsv 3000
+
+cargo run --release --locked -p axrime-bench -- --pages 2 \
+  --personal benchmarks/fixtures/pinyin-personal-v1.personal.yaml \
+  --speller-algebra benchmarks/fixtures/pinyin-personal-abbrev-v1.schema.yaml \
+  benchmarks/fixtures/pinyin-personal-v1.dict.yaml \
+  benchmarks/fixtures/pinyin-personal-abbrev-v1.tsv 3000
+```
+
+| 回放 | 用例数 | build 11 首选 / 首屏 / 前两页 | build 12 首选 / 首屏 / 前两页 |
+| --- | ---: | ---: | ---: |
+| 默认全拼与中英混输 | 12 | 5 / 5 / 5 | 10 / 12 / 12 |
+| 方案简拼 | 2 | 0 / 1 / 1 | 0 / 1 / 2 |
+
+`zyrou` 的「章易若」在 build 12 排第 10，覆盖原始按键 `0..3`。这个用例增加两页覆盖率，首屏命中率保持原值。在 Apple M1 Pro、macOS 15.7.4、Rust 1.97.1 的 release 构建上，build 12 的全拼样本每次采样 375,000 键，P50/P95/P99 为 2.334/6.500/9.958 µs。方案简拼样本每次采样 24,000 键，P50/P95/P99 为 2.667/5.375/5.583 µs。这是小词库的功能回放。
+
+同一台机器用两版安装包相同的中文词库和英文词库复测 `pinyin-mixed-v1` 与 `pinyin-correction-v1` 的 80 条用例。中文为 2026-12-13 的 CC-CEDICT 改编词库，共 121,700 条，英文为 wordfreq 3.1.1 改编词库，共 28,003 条。关闭学习和二元词频。压力组加入 1,024 条合成个人词，`zhang yi ruo`、`zhu shi xin`、`xing he`、`zhong guo`、`ke xue`、`ni hao`、`xin xi`、`ji shu` 各 128 条。
+
+逐键计时只测 `process_key`。每次预热 15 轮，再回放 100 轮，采样 77,000 键。两版按 `11 → 12`、`12 → 11`、`11 → 12` 串行执行，表中为三次 P95 的中位数。
+
+| 词库配置 | build 11 P95 | build 12 P95 |
+| --- | ---: | ---: |
+| 中英词库 | 161.666 µs | 179.000 µs |
+| 中英词库及合成个人词库 | 163.000 µs | 189.416 µs |
+
+两种配置下各有 79 条用例的首屏目标位次相同。`zho` 的目标「中」在 build 12 进入首屏第 2 项。
+
 ## 对照中英混输
 
 用[白霜拼音基础档](#对照全拼词库索引)和 `benchmarks/fixtures/pinyin-mixed-v1.tsv` 测量。用例含 65 条自编日常拼音回放和 4 条中英混输回放。相同 release 构建交替关闭和开启 `--mixed` 各三次，无前文和二元词频，每页 5 项，每次回放 400 轮。
@@ -298,12 +333,13 @@ Apple M4、macOS 15.7.7、Rust 1.99.0 release 下串行交替跑三组，每次�
 
 | 输出 | 口径 |
 | --- | --- |
-| `case` | 每条用例从新会话逐键输入。最后一个按键处理完毕后，在第一页的 5 个槽位中找与目标相同、且覆盖全部原始按键的候选。输出原候选位次或 `miss`。部分候选仍占用原槽位。 |
+| `case` | 每条用例从新会话逐键输入。最后一个按键处理完毕后，查找与目标相同且覆盖预期原始编码范围的候选。默认只查第一页的 5 个槽位。`--pages N` 指定最多检查的页数。输出跨页位次或 `miss`。其他候选仍占用原槽位。 |
 | `quality` | 按组及整体报告用例数、Top-1 和 Top-5 命中数、MRR@5。未命中的倒数排名为 0，命中率可用对应命中数除以用例数。重复计时轮次与准确率样本数无关。 |
+| `coverage` | 使用 `--pages` 查看多页时，报告各组和整体在指定页数内的命中数。 |
 | `key_latency_us` | 质量回放同时预热一次。计时测核心的 `process_key` 和 `view`，每个按键记一次。P50、P95、P99 使用最近秩法。会话创建、报告输出和 CLI 渲染位于计时区间外。 |
-| `dictionary_bytes` 和 `dictionary_load_ms` | 源文件字节数以及读取、解析和构建索引的合计时间。完整进程冷启动和峰值内存后续单独测量。 |
+| `dictionary_bytes` 和 `dictionary_load_ms` | 系统词库文件字节数以及预读词库、解析和构建索引的合计时间。使用 `--personal` 或 `--english` 时，计时包含相应词库的加载。完整进程冷启动和峰值内存后续单独测量。 |
 
-自定义用例使用 UTF-8 TSV，首行为 `id`、`group`、`keys`、`expected`，或在 `expected` 前插入 `previous_word` 列。`previous_word` 留空表示无前词。`id` 唯一，`keys` 当前只接受小写字母和拼音撇号。报告记录用例 ID、组和排名，运行时从本地读取用例与词典。
+自定义用例使用 UTF-8 TSV，首行为 `id`、`group`、`keys`、`expected`，可在 `expected` 前插入 `previous_word`，或在末尾追加 `expected_end`。`previous_word` 留空表示无前词。省略 `expected_end` 时，目标候选覆盖全部按键。指定该列时，填写候选覆盖范围的结束字节偏移，起点为 0。`id` 唯一，`keys` 当前只接受小写字母和拼音撇号。`--personal` 读取 `version: 1` 格式的个人词库 YAML。报告记录用例 ID、组和排名，运行时从本地读取用例与词典。
 
 ## 如何做可比的对照
 

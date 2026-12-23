@@ -1,0 +1,15 @@
+---
+name: pinyin_personal_v1
+version: "1"
+sort: by_weight
+...
+张	zhang	100
+易	yi	60
+若	ruo	80
+欧	ou	70
+你	ni	50
+好	hao	70
+中	zhong	90
+煮羊肉	zhu yang rou	130
+走油肉	zou you rou	90
+我	wo	100

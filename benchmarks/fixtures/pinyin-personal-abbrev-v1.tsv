@@ -1,0 +1,3 @@
+id	group	keys	expected	expected_end
+name-schema-initials	initials	zyr	章易若	3
+name-schema-prefix	partial	zyrou	章易若	3

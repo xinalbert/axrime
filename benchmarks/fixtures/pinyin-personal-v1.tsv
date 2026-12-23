@@ -1,0 +1,13 @@
+id	group	keys	expected	expected_end
+name-exact	exact	zhangyiruo	章易若	10
+name-initials	initials	zyr	章易若	3
+name-mixed-initials	initials	zhangyr	章易若	7
+name-last-syllable	completion	zhangyiru	章易若	9
+char-incomplete	completion	zho	钟	3
+name-transpose	correction	zhagnyiruo	章易若	10
+name-prefix	partial	zhangyiruoou	章易若	10
+name-prefix-separated	partial	zhangyiruo'ou	章易若	11
+name-trailing-separator	exact	zhangyiruo'	章易若	11
+name-in-sentence	sentence	wozhangyiruo	我章易若	12
+name-before-english	mixed	zhangyiruo'python'	章易若 Python	18
+name-after-english	mixed	python'zhangyiruo	Python 章易若	17
