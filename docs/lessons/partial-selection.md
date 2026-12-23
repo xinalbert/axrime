@@ -20,7 +20,11 @@ AxRime 在确认整段预编辑时拼接用户逐段选中的文字和规范拼�
 
 用 Squirrel 随附的 librime 1.16.0 回放 `script_translator`、`enable_user_dict: true` 和拼写规则 `abbrev/^([a-z]).+$/$1/`。系统词典包含 `章 / zhang`、`易 / yi`、`若 / ruo`、`欧 / ou`、`煮羊肉 / zhu yang rou`、`走油肉 / zou you rou`，用户词典只导入 `章易若 / zhang yi ruo`。`zyr`、`zhangyr`、`zyiruo`、`zhangyiruo` 均可选首项上屏「章易若」。`zyrou` 前两项覆盖整段编码，第三项「章易若」覆盖 `0..3`。选第三项后预编辑为 `章易若ou`，该次选词没有提交事件。移除词典中的 `欧 / ou` 后，最小方案的 `zyrou` 未显示该部分候选。源码对照入口为 `ScriptTranslation::Evaluate` 和 `ScriptTranslation::PrepareCandidate`，使用上文同一参考提交。
 
-在 AxRime `dbf9cc7` 的工作区上用相同词条、个人词条及按键进行回放。`zhangyiruo` 命中个人词，`zyr`、`zyiruo`、`zyrou` 的首屏没有「章易若」。`zhangyr` 在移除个人词条前后都从系统词条组出相同的第二候选，因此验证简拼是否查到用户词时，需要加一个移除个人词条的对照。[个人词查找](../../crates/axrime-core/src/translator/script.rs)目前要求普通拼写图中的匹配覆盖整个输入。
+在 AxRime `dbf9cc7` 的工作区上用相同词条、个人词条及按键进行回放。`zhangyiruo` 命中个人词，`zyr`、`zyiruo`、`zyrou` 的首屏没有「章易若」。`zhangyr` 在移除个人词条前后都从系统词条组出相同的第二候选，因此验证简拼是否查到用户词时，需要加一个移除个人词条的对照。
+
+系统词库和个人词库使用同一份拼写图。两份词库通过音节编号映射各自查询，保留系统词库的编译索引。拼写图包含仅在个人词库里的音节，分段选词、补全、纠错、直接辅码及组句都从相同的词库集合取词。完整匹配和已有的分段候选仍按方案排序。[拼音词库查找](../../crates/axrime-core/src/dict/pinyin/lexicon.rs)
+
+用「章易若 / zhang yi ruo」分别放入系统词库和个人词库，回放核对 `zhagnyiruo` 的纠错、`zhangyiruo'ou` 的部分选词、`zhangyiruo'` 的候选、`zyrou` 的方案简拼、`wozhangyiruo` 的整句和 `zhangyiruo'python'` 的中英混输。两种放法都能选到目标。选中 `zhangyiruo'ou` 的开头部分后，预编辑为「章易若ou」，剩余候选从原始编码的第 11 个字节开始。另用 `zsx`、`zho`、双拼 `nih` 和注音 `su3c` 检查补全及上屏。[全拼会话回放](../../crates/axrime-core/tests/pinyin_session.rs) · [各拼写方案回放](../../crates/axrime-core/tests/input_schemes.rs)
 
 ## 候选窗删词
 

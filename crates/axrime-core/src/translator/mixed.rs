@@ -1,6 +1,7 @@
 use std::ops::Range;
 
-use crate::{BigramModel, Candidate, EnglishDictionary, MatchKind, PinyinDictionary, PinyinLayout};
+use crate::dict::PinyinLexicon;
+use crate::{BigramModel, Candidate, EnglishDictionary, MatchKind, PinyinLayout};
 
 use super::script;
 
@@ -31,7 +32,7 @@ struct EnglishSegment<'a> {
 }
 
 pub(crate) fn translate(
-    dictionary: &PinyinDictionary,
+    dictionary: PinyinLexicon<'_>,
     english: Option<&EnglishDictionary>,
     input: &str,
     model: Option<&BigramModel>,
@@ -76,7 +77,7 @@ pub(crate) fn translate(
 
 fn next_term<'a>(
     input: &'a str,
-    dictionary: &PinyinDictionary,
+    dictionary: PinyinLexicon<'_>,
     english: Option<&'a EnglishDictionary>,
 ) -> Option<EnglishSegment<'a>> {
     let known = ENGLISH_TERMS
@@ -120,7 +121,8 @@ fn next_term<'a>(
                 });
             }
             let can_spell_pinyin = dictionary
-                .graph(code, PinyinLayout::Full)
+                .syllables()
+                .graph(code, PinyinLayout::Full, false)
                 .iter()
                 .any(|edges| edges.iter().any(|edge| edge.end == code.len()));
             if !code.is_empty() && !can_spell_pinyin {
@@ -185,7 +187,7 @@ pub(crate) fn merge_english(
 
 fn chinese_segment(
     pinyin: &str,
-    dictionary: &PinyinDictionary,
+    dictionary: PinyinLexicon<'_>,
     model: Option<&BigramModel>,
     previous_word: Option<&str>,
 ) -> Option<Candidate> {

@@ -30,6 +30,7 @@ pub(super) fn translate_matches<'a>(
                 end: input.len(),
                 entry: EntryRef::Heap(entry),
                 quality: Default::default(),
+                personal: false,
             },
         )
     });

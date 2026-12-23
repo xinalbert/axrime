@@ -1,4 +1,6 @@
-use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, PinyinLayout, Session};
+use axrime_core::{
+    Engine, KeyEvent, KeyOutcome, PersonalDictionary, PinyinDictionary, PinyinLayout, Session,
+};
 
 const PHONETIC: &str = "---
 name: input_schemes
@@ -46,6 +48,52 @@ fn assert_spelling(engine: &Engine, keys: &str, text: &str, code: &str) {
         session.process_key(KeyEvent::Space),
         KeyOutcome::Commit(text.into())
     );
+}
+
+#[test]
+fn personal_words_complete_the_last_syllable_in_double_pinyin_and_zhuyin() {
+    for (layout, input) in [
+        (PinyinLayout::Flypy, "nih"),
+        (PinyinLayout::Ziranma, "nih"),
+        (PinyinLayout::Microsoft, "nih"),
+        (PinyinLayout::Sogou, "nih"),
+        (PinyinLayout::Abc, "nih"),
+        (PinyinLayout::Xiaolang, "nih"),
+        (PinyinLayout::Shoudao, "nih"),
+        (PinyinLayout::Jiajia, "nih"),
+        (PinyinLayout::Ziguang, "nih"),
+        (PinyinLayout::Zhuyin, "su3c"),
+    ] {
+        let mut personal = PersonalDictionary::default();
+        personal.insert("拟好", "ni hao").unwrap();
+        let mut session = phonetic(layout)
+            .with_personal_dictionary(personal)
+            .unwrap()
+            .new_session();
+        type_keys(&mut session, input);
+        let view = session.view();
+        if layout == PinyinLayout::Zhuyin {
+            assert_eq!(view.preedit, "ㄋㄧˇㄏ");
+        } else {
+            assert_eq!(view.preedit, input);
+        }
+        let page = view.page.unwrap();
+        assert_eq!(page.candidates[0].text.as_ref(), "你", "{layout:?}");
+        let completed = &page.candidates[1];
+        assert_eq!(completed.text.as_ref(), "拟好", "{layout:?}");
+        assert_eq!(completed.code.as_ref(), "ni hao");
+        assert_eq!(completed.input_range, 0..input.len());
+        assert!(
+            page.candidates
+                .iter()
+                .any(|word| word.text.as_ref() == "你好")
+        );
+        assert_eq!(
+            session.process_key(KeyEvent::SelectCandidate(1)),
+            KeyOutcome::Commit("拟好".into())
+        );
+        assert!(session.view().preedit.is_empty());
+    }
 }
 
 #[test]
@@ -335,6 +383,23 @@ fn daqian_tones_preedit_selection_and_paging() {
         assert_eq!(session.view().preedit, preedit);
         assert_eq!(session.commit_preedit(), KeyOutcome::Commit(text.into()));
     }
+}
+
+#[test]
+fn direct_auxiliary_uses_syllables_from_both_word_lists() {
+    use axrime_core::{AuxiliaryCodes, TableDictionary};
+
+    let system = PinyinDictionary::parse("name: system\nversion: 1\n...\n我\two\t50\n").unwrap();
+    let table = TableDictionary::parse("name: auxiliary\nversion: 1\n...\n拟\trf\n").unwrap();
+    let mut personal = PersonalDictionary::default();
+    personal.insert("拟", "ni").unwrap();
+    let engine = Engine::new_pinyin(system, 5)
+        .unwrap()
+        .with_pinyin_layout(PinyinLayout::Flypy)
+        .with_personal_dictionary(personal)
+        .unwrap()
+        .with_direct_auxiliary_codes(AuxiliaryCodes::new(&table));
+    assert_spelling(&engine, "nirf/wo", "拟我", "ni wo");
 }
 
 #[test]

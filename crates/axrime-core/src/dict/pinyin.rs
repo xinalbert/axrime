@@ -1,12 +1,13 @@
 use std::ops::Range;
 
 use crate::spelling::{DirectGraph, Edge, SpellingQuality, SyllableId, SyllableIndex};
-use crate::{AuxiliaryCodes, PinyinLayout, SpellingAlgebra};
+use crate::{PinyinLayout, SpellingAlgebra};
 
 use super::{DictionaryError, Entry, EntryRef, PhraseMatch, SortOrder, source};
 
 mod batch;
 pub(super) mod index;
+pub(crate) mod lexicon;
 pub use batch::PinyinImportReport;
 pub(super) use batch::merge_tables;
 
@@ -156,14 +157,6 @@ impl PinyinDictionary {
         layout == PinyinLayout::Full && self.syllables.algebra().is_none()
     }
 
-    pub(crate) fn project_personal(&self, personal: Self) -> Self {
-        if let Some(algebra) = self.syllables.algebra() {
-            personal.with_spelling_algebra(algebra.clone())
-        } else {
-            personal
-        }
-    }
-
     /// Build the lookup index for a validated personal dictionary.
     pub fn from_personal(dictionary: &crate::PersonalDictionary) -> Option<Self> {
         if dictionary.entries().is_empty() {
@@ -259,54 +252,27 @@ impl PinyinDictionary {
         self.sentence_weight_normalizer
     }
 
-    pub(crate) fn graph(&self, input: &str, layout: PinyinLayout) -> Vec<Vec<Edge>> {
-        self.syllables.graph(input, layout, false)
-    }
-
-    pub(crate) fn fuzzy_graph(&self, input: &str, layout: PinyinLayout) -> Vec<Vec<Edge>> {
-        self.syllables.graph(input, layout, true)
-    }
-
-    pub(crate) fn tail_completion_graph(
-        &self,
-        input: &str,
-        exact: &[Vec<Edge>],
-    ) -> Option<Vec<Vec<Edge>>> {
-        self.syllables.tail_completion_graph(input, exact)
-    }
-
-    pub(crate) fn correction_graph(
-        &self,
-        input: &str,
-        exact: &[Vec<Edge>],
-    ) -> Option<Vec<Vec<Edge>>> {
-        self.syllables.correction_graph(input, exact)
-    }
-
-    pub(crate) fn direct_graph<'a>(
-        &self,
-        input: &'a str,
-        layout: PinyinLayout,
-        codes: &'a AuxiliaryCodes,
-    ) -> Option<DirectGraph<'a>> {
-        self.syllables.direct_graph(input, layout, codes)
-    }
-
-    pub(crate) fn lookup_direct(
+    fn lookup_direct(
         &self,
         graph: &DirectGraph<'_>,
         start: usize,
+        syllable_ids: Option<&[Option<SyllableId>]>,
     ) -> Vec<PhraseMatch<'_>> {
         match &self.index {
-            PhraseIndex::Heap(index) => lookup_direct(index, graph, start),
-            PhraseIndex::Mapped(index) => lookup_direct(index.view(), graph, start),
+            PhraseIndex::Heap(index) => lookup_direct(index, graph, start, syllable_ids),
+            PhraseIndex::Mapped(index) => lookup_direct(index.view(), graph, start, syllable_ids),
         }
     }
 
-    pub(crate) fn lookup(&self, edges: &[Vec<Edge>], start: usize) -> Vec<PhraseMatch<'_>> {
+    fn lookup(
+        &self,
+        edges: &[Vec<Edge>],
+        start: usize,
+        syllable_ids: Option<&[Option<SyllableId>]>,
+    ) -> Vec<PhraseMatch<'_>> {
         match &self.index {
-            PhraseIndex::Heap(index) => lookup(index, edges, start),
-            PhraseIndex::Mapped(index) => lookup(index.view(), edges, start),
+            PhraseIndex::Heap(index) => lookup(index, edges, start, syllable_ids),
+            PhraseIndex::Mapped(index) => lookup(index.view(), edges, start, syllable_ids),
         }
     }
 }
@@ -315,6 +281,7 @@ fn lookup<'a>(
     index: impl PhraseStorage<'a>,
     edges: &[Vec<Edge>],
     start: usize,
+    syllable_ids: Option<&[Option<SyllableId>]>,
 ) -> Vec<PhraseMatch<'a>> {
     let mut stack = vec![(start, 0, SpellingQuality::default())];
     let mut matches = Vec::new();
@@ -324,9 +291,13 @@ fn lookup<'a>(
             end: offset,
             entry,
             quality,
+            personal: syllable_ids.is_some(),
         }));
         for edge in &edges[offset] {
-            if let Some(child) = index.child(node.edges.clone(), edge.syllable) {
+            if let Some(syllable) =
+                syllable_ids.map_or(Some(edge.syllable), |ids| ids[edge.syllable])
+                && let Some(child) = index.child(node.edges.clone(), syllable)
+            {
                 stack.push((edge.end, child, quality.combine(edge.quality)));
             }
         }
@@ -347,6 +318,7 @@ fn lookup_direct<'a>(
     index: impl PhraseStorage<'a>,
     graph: &DirectGraph<'_>,
     start: usize,
+    syllable_ids: Option<&[Option<SyllableId>]>,
 ) -> Vec<PhraseMatch<'a>> {
     let mut stack = vec![DirectPath {
         offset: start,
@@ -385,11 +357,15 @@ fn lookup_direct<'a>(
                     end: path.offset,
                     entry,
                     quality: path.quality,
+                    personal: syllable_ids.is_some(),
                 });
             }
         }
         for edge in &graph.edges[path.offset] {
-            if let Some(child) = index.child(node.edges.clone(), edge.spelling.syllable) {
+            let id = edge.spelling.syllable;
+            if let Some(syllable) = syllable_ids.map_or(Some(id), |ids| ids[id])
+                && let Some(child) = index.child(node.edges.clone(), syllable)
+            {
                 let mut quality = path.quality.combine(edge.spelling.quality);
                 let constraint = if let Some(prefix) = edge.prefix {
                     let id = constraints.len();

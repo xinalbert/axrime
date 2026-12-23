@@ -26,12 +26,21 @@ fn ordered_candidates<'a>(
         })
         .collect();
     let is_completion = |kind| kind == MatchKind::Completion;
+    let source_priority = |kind, personal| match (kind, personal) {
+        (MatchKind::Abbreviation | MatchKind::FuzzySpelling | MatchKind::Partial, true) => 2,
+        (_, true) => 0,
+        (_, false) => 1,
+    };
     matches.sort_unstable_by(
         |(left_kind, left, left_weight), (right_kind, right, right_weight)| {
             right
                 .end
                 .cmp(&left.end)
                 .then_with(|| is_completion(*left_kind).cmp(&is_completion(*right_kind)))
+                .then_with(|| {
+                    source_priority(*left_kind, left.personal)
+                        .cmp(&source_priority(*right_kind, right.personal))
+                })
                 .then_with(|| match sort_order {
                     SortOrder::ByWeight => right_weight.total_cmp(left_weight),
                     SortOrder::Original => std::cmp::Ordering::Equal,

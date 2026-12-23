@@ -11,6 +11,7 @@ use std::{
 use crate::spelling::SpellingQuality;
 
 use pinyin::index::PackedEntry;
+pub(crate) use pinyin::lexicon::{PersonalSyllables, PinyinLexicon};
 pub(crate) use pinyin::validate_pinyin_code;
 pub use pinyin::{PinyinDictionary, PinyinImportReport};
 pub use source::DictionaryError;
@@ -79,6 +80,7 @@ pub(crate) struct PhraseMatch<'a> {
     pub end: usize,
     pub entry: EntryRef<'a>,
     pub quality: SpellingQuality,
+    pub personal: bool,
 }
 
 #[derive(Debug)]

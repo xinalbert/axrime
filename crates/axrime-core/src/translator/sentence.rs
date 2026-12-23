@@ -2,9 +2,9 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 
 use crate::bigram::Continuations;
-use crate::dict::{EntryRef, PhraseMatch};
+use crate::dict::{EntryRef, PhraseMatch, PinyinLexicon};
 use crate::spelling::Edge;
-use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary};
+use crate::{BigramModel, Candidate, MatchKind};
 
 const MAX_SENTENCES: usize = 5;
 
@@ -59,7 +59,7 @@ impl<'a> Frontier<'a> {
 }
 
 pub(super) fn compose(
-    dictionary: &PinyinDictionary,
+    dictionary: PinyinLexicon<'_>,
     graph: &[Vec<Edge>],
     first_matches: &[PhraseMatch<'_>],
     model: Option<&BigramModel>,
@@ -68,7 +68,7 @@ pub(super) fn compose(
     mode: SentenceMode<'_>,
 ) -> Vec<Candidate> {
     compose_with_lookup(
-        dictionary.sentence_weight_normalizer(),
+        dictionary.system.sentence_weight_normalizer(),
         graph.len() - 1,
         first_matches,
         model,
@@ -122,6 +122,7 @@ pub(super) fn compose_with_lookup<'a>(
                 end,
                 entry,
                 quality,
+                ..
             },
         ) in matches.iter().enumerate()
         {

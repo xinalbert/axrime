@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::dict::{PersonalSyllables, PinyinLexicon};
 use crate::engine::{EngineDictionary, validate_page_size};
 use crate::menu::Menu;
 use crate::punctuation::{Punctuation, Quotes};
@@ -21,6 +22,7 @@ pub struct SessionView<'a> {
 pub struct Session {
     dictionary: Arc<EngineDictionary>,
     personal: Option<Arc<PinyinDictionary>>,
+    personal_syllables: Option<PersonalSyllables>,
     mixed_input: bool,
     english: Option<Arc<EnglishDictionary>>,
     wubi: Option<Arc<TableDictionary>>,
@@ -43,9 +45,10 @@ pub struct Session {
 
 impl Session {
     pub(crate) fn new(engine: &Engine) -> Self {
-        Self {
+        let mut session = Self {
             dictionary: engine.dictionary.clone(),
-            personal: engine.personal.clone(),
+            personal: None,
+            personal_syllables: None,
             mixed_input: engine.mixed_input,
             english: engine.english.clone(),
             wubi: engine.wubi.clone(),
@@ -64,7 +67,9 @@ impl Session {
             preedit: String::new(),
             menu: Menu::new(engine.page_size),
             quotes: Quotes::default(),
-        }
+        };
+        session.set_personal_dictionary(engine.personal.clone());
+        session
     }
 
     pub fn view(&self) -> SessionView<'_> {
@@ -98,17 +103,46 @@ impl Session {
 
     /// Replace the personal dictionary for subsequent lookups without changing the visible menu.
     pub fn set_personal_dictionary(&mut self, dictionary: Option<Arc<PinyinDictionary>>) {
+        if matches!((&self.personal, &dictionary), (Some(old), Some(new)) if Arc::ptr_eq(old, new))
+        {
+            return;
+        }
         self.personal = dictionary;
+        self.update_personal_syllables();
     }
 
     /// Switch the system dictionary between compositions, preserving session settings and state.
     pub fn set_dictionary_from(&mut self, engine: &Engine) {
         if self.input.is_empty() {
-            self.dictionary = Arc::clone(&engine.dictionary);
+            if !Arc::ptr_eq(&self.dictionary, &engine.dictionary) {
+                self.dictionary = Arc::clone(&engine.dictionary);
+                self.update_personal_syllables();
+            }
+            self.mixed_input = engine.mixed_input;
+            self.english.clone_from(&engine.english);
             self.wubi.clone_from(&engine.wubi);
             self.auxiliary.clone_from(&engine.auxiliary);
             self.direct_auxiliary = engine.direct_auxiliary;
             self.zhuyin_tones.clone_from(&engine.zhuyin_tones);
+        }
+    }
+
+    fn update_personal_syllables(&mut self) {
+        self.personal_syllables = match (self.dictionary.as_ref(), self.personal.as_deref()) {
+            (EngineDictionary::Pinyin { dictionary, .. }, Some(personal)) => {
+                Some(PersonalSyllables::new(dictionary, personal))
+            }
+            _ => None,
+        };
+    }
+
+    fn lexicon<'a>(&'a self, system: &'a PinyinDictionary) -> PinyinLexicon<'a> {
+        PinyinLexicon {
+            system,
+            personal: self
+                .personal
+                .as_deref()
+                .zip(self.personal_syllables.as_ref()),
         }
     }
 
@@ -511,8 +545,10 @@ impl Session {
             .as_bytes()
             .last()
             .is_some_and(|&last| zhuyin::tone(last).is_none())
-            && dictionary
-                .graph(suffix, self.pinyin_layout)
+            && self
+                .lexicon(dictionary)
+                .syllables()
+                .graph(suffix, self.pinyin_layout, false)
                 .iter()
                 .flatten()
                 .any(|edge| edge.end == suffix.len())
@@ -563,7 +599,8 @@ impl Session {
         probe.push_str(prefix);
         probe.push_str(locked);
         probe.push('/');
-        dictionary
+        self.lexicon(dictionary)
+            .syllables()
             .direct_graph(&probe, self.pinyin_layout, codes)
             .is_some_and(|graph| {
                 graph.edges[start]
@@ -597,10 +634,11 @@ impl Session {
         if !b"bdjlmnpqtxy".contains(&initial) {
             return false;
         }
+        let syllables = self.lexicon(dictionary).syllables();
         prefix.is_empty()
             || (!suffix.contains('/')
-                && dictionary
-                    .graph(&suffix[..prefix.len()], self.pinyin_layout)
+                && syllables
+                    .graph(&suffix[..prefix.len()], self.pinyin_layout, false)
                     .iter()
                     .flatten()
                     .any(|edge| edge.end == prefix.len()))
@@ -609,7 +647,7 @@ impl Session {
                     .auxiliary
                     .as_deref()
                     .and_then(|codes| {
-                        dictionary.direct_graph(&suffix[..prefix.len()], self.pinyin_layout, codes)
+                        syllables.direct_graph(&suffix[..prefix.len()], self.pinyin_layout, codes)
                     })
                     .is_some_and(|graph| {
                         graph
@@ -639,8 +677,9 @@ impl Session {
             EngineDictionary::Table(dictionary) => table::translate(dictionary, suffix),
             EngineDictionary::Pinyin { .. } if locked_auxiliary => Vec::new(),
             EngineDictionary::Pinyin { dictionary, bigram } => {
+                let lexicon = self.lexicon(dictionary);
                 let mut candidates = script::translate(
-                    dictionary,
+                    lexicon,
                     suffix,
                     self.pinyin_layout,
                     bigram.as_deref(),
@@ -651,7 +690,7 @@ impl Session {
                         mixed::merge_english(english, suffix, &mut candidates);
                     }
                     if let Some(candidate) = mixed::translate(
-                        dictionary,
+                        lexicon,
                         self.english.as_deref(),
                         suffix,
                         bigram.as_deref(),
@@ -670,28 +709,9 @@ impl Session {
                 candidates
             }
         };
-        let personal_count =
-            self.personal
-                .as_ref()
-                .filter(|_| !locked_auxiliary)
-                .map_or(0, |dictionary| {
-                    script::prepend_personal_matches(
-                        dictionary,
-                        suffix,
-                        self.pinyin_layout,
-                        &mut candidates,
-                    )
-                });
-        if !self.sensitive
-            && let Some(learning) = &self.learning
-        {
-            let (personal, system) = candidates.split_at_mut(personal_count);
-            learning.rank_exact(personal);
-            for exact in system.split_mut(|candidate| candidate.match_kind != MatchKind::Exact) {
-                learning.rank_exact(exact);
-            }
-        }
+        self.rank_learned(&mut candidates);
         if let EngineDictionary::Pinyin { dictionary, bigram } = self.dictionary.as_ref() {
+            let lexicon = self.lexicon(dictionary);
             if start == 0 && dictionary.uses_full_pinyin(self.pinyin_layout) {
                 shortcut::insert(suffix, &mut candidates);
             }
@@ -700,7 +720,7 @@ impl Session {
             }
             if !locked_auxiliary {
                 script::add_fallback(
-                    dictionary,
+                    lexicon,
                     suffix,
                     self.pinyin_layout,
                     bigram.as_deref(),
@@ -711,33 +731,14 @@ impl Session {
             if self.uses_direct_auxiliary() && suffix.len() >= 3 {
                 let codes = self.auxiliary.as_deref().expect("auxiliary codes enabled");
                 let mut direct = script::translate_direct(
-                    dictionary,
+                    lexicon,
                     suffix,
                     self.pinyin_layout,
                     codes,
                     bigram.as_deref(),
                     previous_word,
                 );
-                if let Some(personal) = &self.personal {
-                    let personal = script::translate_direct(
-                        personal,
-                        suffix,
-                        self.pinyin_layout,
-                        codes,
-                        None,
-                        None,
-                    );
-                    script::merge_direct(&mut direct, personal, suffix.len());
-                }
-                if !self.sensitive
-                    && let Some(learning) = &self.learning
-                {
-                    for exact in
-                        direct.split_mut(|candidate| candidate.match_kind != MatchKind::Exact)
-                    {
-                        learning.rank_exact(exact);
-                    }
-                }
+                self.rank_learned(&mut direct);
                 if locked_auxiliary {
                     candidates = direct;
                 } else {
@@ -787,6 +788,24 @@ impl Session {
             }
         }
         self.menu.replace(candidates);
+    }
+
+    fn rank_learned(&self, candidates: &mut [Candidate]) {
+        if !self.sensitive
+            && let Some(learning) = &self.learning
+        {
+            let personal_count = match self.dictionary.as_ref() {
+                EngineDictionary::Pinyin { dictionary, .. } => {
+                    self.lexicon(dictionary).personal_exact_count(candidates)
+                }
+                EngineDictionary::Table(_) => 0,
+            };
+            let (personal, system) = candidates.split_at_mut(personal_count);
+            learning.rank_exact(personal);
+            for exact in system.split_mut(|candidate| candidate.match_kind != MatchKind::Exact) {
+                learning.rank_exact(exact);
+            }
+        }
     }
 }
 

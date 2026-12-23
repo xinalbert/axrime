@@ -175,6 +175,14 @@ struct Projection {
 }
 
 impl SyllableIndex {
+    pub(crate) fn id(&self, spelling: &str) -> Option<SyllableId> {
+        self.ids.get(spelling).copied()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.ids.len()
+    }
+
     pub(crate) fn syllables_in_id_order(&self) -> Vec<&str> {
         let mut syllables = vec![""; self.ids.len()];
         for (syllable, &id) in &self.ids {

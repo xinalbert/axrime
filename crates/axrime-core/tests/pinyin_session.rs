@@ -666,6 +666,174 @@ fn personal_pinyin_matches_are_selectable_without_removing_system_words() {
 }
 
 #[test]
+fn personal_names_match_full_pinyin_and_initials() {
+    let system = concat!(
+        "name: names\nversion: 1\n...\n",
+        "只剩下\tzhi sheng xia\t100\n注释新\tzhu shi xin\t50\n",
+        "是\tshi\t20\n心\txin\t20\n朱\tzhu\t20\n",
+    );
+    let personal =
+        PersonalDictionary::parse("version: 1\nentries:\n- {text: 朱时新, code: zhu shi xin}\n")
+            .unwrap();
+    let mut session = Engine::new_pinyin(PinyinDictionary::parse(system).unwrap(), 1)
+        .unwrap()
+        .with_personal_dictionary(personal)
+        .unwrap()
+        .new_session();
+
+    for input in ["zhushixin", "zsx", "zhsx", "zhushx", "zshixin", "z's'x"] {
+        type_code(&mut session, input);
+        let view = session.view();
+        assert_eq!(view.preedit, input);
+        assert_eq!(view.caret_byte, input.len());
+        let candidate = &view.page.unwrap().candidates[0];
+        assert_eq!(candidate.text.as_ref(), "朱时新", "{input}");
+        assert_eq!(candidate.code.as_ref(), "zhu shi xin");
+        assert_eq!(candidate.input_range, 0..input.len());
+        assert_eq!(
+            session.process_key(KeyEvent::Space),
+            KeyOutcome::Commit("朱时新".into())
+        );
+        assert!(session.view().preedit.is_empty());
+    }
+
+    type_code(&mut session, "zsx");
+    assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Commit("只剩下".into())
+    );
+    type_code(&mut session, "zhu");
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("朱".into())
+    );
+}
+
+#[test]
+fn personal_words_participate_in_correction_segmentation_and_mixed_sentences() {
+    let system = "name: shared\nversion: 1\n...\n我\two\t100\n欧\tou\t90\n";
+    let mut personal = PersonalDictionary::default();
+    personal.insert("章易若", "zhang yi ruo").unwrap();
+    let engine = Engine::new_pinyin(PinyinDictionary::parse(system).unwrap(), 1)
+        .unwrap()
+        .with_mixed_input()
+        .with_personal_dictionary(personal)
+        .unwrap();
+    let mut session = engine.new_session();
+
+    for (input, text, kind) in [
+        ("zhagnyiruo", "章易若", MatchKind::Correction),
+        ("zhangyiruo'", "章易若", MatchKind::Exact),
+        ("wozhangyiruo", "我章易若", MatchKind::Sentence),
+        ("zhangyiruowo", "章易若我", MatchKind::Sentence),
+        ("zhangyiruo'python'", "章易若 Python", MatchKind::Sentence),
+        ("python'zhangyiruo", "Python 章易若", MatchKind::Sentence),
+    ] {
+        type_code(&mut session, input);
+        let view = session.view();
+        assert_eq!(view.preedit, input);
+        let first = &view.page.unwrap().candidates[0];
+        assert_eq!(first.text.as_ref(), text, "{input}");
+        assert_eq!(first.input_range, 0..input.len());
+        assert_eq!(first.match_kind, kind);
+        assert_eq!(
+            session.process_key(KeyEvent::Space),
+            KeyOutcome::Commit(text.into())
+        );
+    }
+
+    type_code(&mut session, "zhangyiruo'ou");
+    assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    let part = &session.view().page.unwrap().candidates[0];
+    assert_eq!(part.text.as_ref(), "章易若");
+    assert_eq!(part.code.as_ref(), "zhang yi ruo");
+    assert_eq!(part.input_range, 0..11);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Handled
+    );
+    let view = session.view();
+    assert_eq!(view.preedit, "章易若ou");
+    assert_eq!(view.caret_byte, "章易若ou".len());
+    assert_eq!(view.page.unwrap().candidates[0].input_range, 11..13);
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("章易若欧".into())
+    );
+}
+
+#[test]
+fn reloading_the_engine_updates_english_and_personal_syllable_ids_between_compositions() {
+    use axrime_core::EnglishDictionary;
+    use std::sync::Arc;
+
+    let make_engine = |entries: &str, english: &str| {
+        let dictionary =
+            PinyinDictionary::parse(&format!("name: reload\nversion: 1\n...\n{entries}")).unwrap();
+        let source = format!("name: reload_en\nversion: 1\n...\n{english}\tdictionary\t100\n");
+        let english =
+            EnglishDictionary::parse_tables(&[("reload_en.dict.yaml", source.as_str())]).unwrap();
+        Engine::new_pinyin(dictionary, 5)
+            .unwrap()
+            .with_english_dictionary(english)
+    };
+    let first = make_engine("谁\tshui\t100\n", "Old dictionary");
+    let updated = make_engine("我\two\t100\n中\tzhong\t100\n", "New dictionary");
+    let mut personal = PersonalDictionary::default();
+    personal.insert("钟", "zhong").unwrap();
+    let mut session = first.new_session();
+    session.set_personal_dictionary(PinyinDictionary::from_personal(&personal).map(Arc::new));
+
+    type_code(&mut session, "dictionary");
+    session.set_dictionary_from(&updated);
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("Old dictionary".into())
+    );
+    session.set_dictionary_from(&updated);
+    type_code(&mut session, "dictionary");
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("New dictionary".into())
+    );
+    type_code(&mut session, "wozhong");
+    let candidates = session.view().page.unwrap().candidates;
+    let index = candidates
+        .iter()
+        .position(|word| word.text.as_ref() == "我钟")
+        .unwrap();
+    assert_eq!(
+        session.process_key(KeyEvent::SelectCandidate(index)),
+        KeyOutcome::Commit("我钟".into())
+    );
+}
+
+#[test]
+fn personal_single_syllable_words_appear_in_full_pinyin_completion() {
+    let system = "name: syllable\nversion: 1\n...\n中\tzhong\t100\n";
+    let mut personal = PersonalDictionary::default();
+    personal.insert("钟", "zhong").unwrap();
+    let mut session = Engine::new_pinyin(PinyinDictionary::parse(system).unwrap(), 5)
+        .unwrap()
+        .with_personal_dictionary(personal)
+        .unwrap()
+        .new_session();
+    type_code(&mut session, "zho");
+    let view = session.view();
+    assert_eq!(view.preedit, "zho");
+    let page = view.page.unwrap();
+    assert_eq!(page.candidates[0].text.as_ref(), "钟");
+    assert_eq!(page.candidates[0].code.as_ref(), "zhong");
+    assert_eq!(page.candidates[0].input_range, 0..3);
+    assert_eq!(page.candidates[1].text.as_ref(), "中");
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("钟".into())
+    );
+}
+
+#[test]
 fn personal_dictionary_accepts_large_vocabularies_and_long_phrases() {
     use std::fmt::Write;
 

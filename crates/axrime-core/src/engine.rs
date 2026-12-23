@@ -96,17 +96,13 @@ impl Engine {
         })
     }
 
-    /// Add personal exact pinyin matches ahead of the system candidates.
+    /// Add personal words to the phonetic dictionary lookup.
     pub fn with_personal_dictionary(
         mut self,
         dictionary: PersonalDictionary,
     ) -> Result<Self, PersonalDictionaryError> {
-        if let EngineDictionary::Pinyin {
-            dictionary: system, ..
-        } = self.dictionary.as_ref()
-        {
-            self.personal = PinyinDictionary::from_personal(&dictionary.validate()?)
-                .map(|personal| Arc::new(system.project_personal(personal)));
+        if matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. }) {
+            self.personal = PinyinDictionary::from_personal(&dictionary.validate()?).map(Arc::new);
         }
         Ok(self)
     }
