@@ -8,6 +8,8 @@
 
 词条的源序号使用原文件行号。空行和注释会留下间隔，二进制索引应保留源序号和同码排序。[索引回放](../../crates/axrime-core/src/dict/pinyin/index.rs)覆盖截断、旧版索引、越界字符串，以及同字节长度的 YAML 更新。
 
+**批量导入。** Rime 的子表引用采用相对文件名，子表自身的 `name` 可能不同。librime `6ad1df9ba881d73a145a8ceeec89858d927febc5` 的 `DictSettings::GetTables` 和 `get_dict_files_from_settings` 按主表和引用文件依次读取。AxRime 设置用同批次的唯一文件名解析引用，按每份表的 `columns` 读取行，再按词文和编码去重。导出的独立表用合并后的行序生成索引，重导入时保留候选顺序。[多表回放](../../crates/axrime-settings/src/tests.rs)
+
 `.axdict` 把版本化索引和原始 YAML 存在同一个文件中，每段独立校验。启动仅读取索引段，导出才读取 YAML。索引损坏而 YAML 完整时，可以用原始 YAML 恢复词条。索引回放分别破坏两个段，并验证截断文件后已加载的会话仍可查询。
 
 设置导入通过原子替换发布词库。外部程序仍可原地修改或截断文件，影响已校验的映射。因此受管加载只直接映射操作系统可验证为不可变的文件，否则把索引读入匿名映射并设为只读。通用加载使用独占临时文件。测试覆盖原地截断以及替换、删除文件后两代会话的上屏行为。[加载与回放](../../crates/axrime-core/src/dict/pinyin/index.rs)

@@ -467,6 +467,148 @@ async fn pinyin_dictionary_import_export_and_reset_preserve_the_selected_source(
     assert!(!legacy.exists());
 }
 
+#[tokio::test]
+async fn pinyin_tables_import_together_and_preserve_the_previous_dictionary_on_error() {
+    use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = test_router(dir.path());
+    let store = SettingsStore::new(dir.path().join("config.yaml"));
+    let path = store.compiled_pinyin_dictionary_path();
+    let main = concat!(
+        "name: main\nversion: '1'\nimport_tables: [cn/base, ext]\n...\n",
+        "星河\txing he\t40\n",
+    );
+    let base = concat!(
+        "name: base\nversion: '1'\ncolumns: [code, text, weight, comment]\n...\n",
+        "xing he\t星河\t900\tduplicate\nxing he\t星合\t60\n",
+    );
+    let ext = concat!(
+        "name: extra\nversion: '1'\nuse_preset_vocabulary: true\n...\n",
+        "银河\tyin he\t20\n星禾\txing he\t10\n跳过\tT2\t2\n跳过这个\n",
+    );
+    let upload = |tables: &[(&str, &str)]| {
+        let body: Vec<_> = tables
+            .iter()
+            .map(|(file, source)| serde_json::json!({ "file": file, "source": source }))
+            .collect();
+        let mut request = dictionary_request(
+            Method::POST,
+            "/api/dictionary/pinyin/import-tables",
+            serde_json::to_vec(&body).unwrap(),
+            ORIGIN,
+        );
+        request.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        request
+    };
+    let response = app
+        .clone()
+        .oneshot(upload(&[
+            ("ext.dict.yaml", ext),
+            ("base.dict.yaml", base),
+            ("main.dict.yaml", main),
+        ]))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        serde_json::json!({ "skipped_rows": 2, "generation_tables": 1 })
+    );
+    let compiled = std::fs::read(&path).unwrap();
+    let cycle = "name: ext\nversion: '1'\nimport_tables: [main]\n...\n";
+    for (files, expected) in [
+        (vec![("main.dict.yaml", main)], "cn/base.dict.yaml"),
+        (
+            vec![
+                ("main.dict.yaml", main),
+                ("base.dict.yaml", base),
+                ("ext.dict.yaml", cycle),
+            ],
+            "circular import_tables",
+        ),
+        (
+            vec![
+                ("main.dict.yaml", main),
+                ("base.dict.yaml", base),
+                ("base.dict.yaml", base),
+            ],
+            "duplicate dictionary file",
+        ),
+    ] {
+        let response = app.clone().oneshot(upload(&files)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        assert!(String::from_utf8_lossy(&body).contains(expected));
+        assert_eq!(std::fs::read(&path).unwrap(), compiled);
+    }
+
+    let replay = |dictionary: PinyinDictionary| {
+        assert_eq!(dictionary.name(), "main");
+        let engine = Engine::new_pinyin(dictionary, 2).unwrap();
+        let mut session = engine.new_session();
+        for ch in "xinghe".chars() {
+            session.process_key(KeyEvent::Char(ch));
+        }
+        let view = session.view();
+        assert_eq!(view.preedit, "xinghe");
+        let page = view.page.unwrap();
+        assert_eq!(
+            page.candidates
+                .iter()
+                .map(|candidate| candidate.text.as_ref())
+                .collect::<Vec<_>>(),
+            ["星合", "星河"]
+        );
+        assert!(
+            page.candidates
+                .iter()
+                .all(|candidate| candidate.input_range == (0..6))
+        );
+        session.process_key(KeyEvent::PageDown);
+        let view = session.view();
+        assert_eq!(view.page.unwrap().candidates[0].text.as_ref(), "星禾");
+        assert_eq!(
+            session.process_key(KeyEvent::Char('1')),
+            KeyOutcome::Commit("星禾".into())
+        );
+        assert!(session.view().preedit.is_empty());
+        for ch in "yinhe".chars() {
+            session.process_key(KeyEvent::Char(ch));
+        }
+        assert_eq!(
+            session.process_key(KeyEvent::Space),
+            KeyOutcome::Commit("银河".into())
+        );
+    };
+    replay(PinyinDictionary::load(&path).unwrap());
+
+    let response = app
+        .clone()
+        .oneshot(dictionary_request(
+            Method::GET,
+            "/api/dictionary/pinyin/export",
+            Body::empty(),
+            ORIGIN,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let yaml = std::str::from_utf8(&body).unwrap();
+    assert!(!yaml.contains("import_tables"));
+    let response = app
+        .oneshot(upload(&[("export.dict.yaml", yaml)]))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    replay(PinyinDictionary::load(&path).unwrap());
+}
+
 fn dictionary_request(method: Method, path: &str, body: impl Into<Body>, origin: &str) -> Request {
     Request::builder()
         .method(method)

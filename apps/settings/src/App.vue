@@ -59,6 +59,8 @@ const mergeChanges = computed(() => {
 });
 const dictionaryInput = ref<HTMLInputElement>();
 const customDictionary = ref<boolean>();
+const dictionaryFiles = ref<File[]>([]);
+const dictionaryImportReport = ref<Awaited<ReturnType<typeof importDictionary>>>();
 const personalPending = ref(false);
 const learningPending = ref(false);
 const feedback = ref<{ message: string; detail?: string }>();
@@ -240,6 +242,7 @@ async function manageDictionary(operation: () => Promise<void>) {
   if (action.value) return;
   action.value = 'dictionary';
   feedback.value = undefined;
+  dictionaryImportReport.value = undefined;
   try {
     await operation();
   } catch (error) {
@@ -251,11 +254,18 @@ async function manageDictionary(operation: () => Promise<void>) {
 
 function chooseDictionary(event: Event) {
   const input = event.currentTarget as HTMLInputElement;
-  const file = input.files?.[0];
+  const files = Array.from(input.files ?? []);
   input.value = '';
-  if (!file) return;
+  const selected = new Map(dictionaryFiles.value.map((file) => [file.name, file]));
+  for (const file of files) selected.set(file.name, file);
+  dictionaryFiles.value = Array.from(selected.values());
+}
+
+function applyDictionary() {
+  if (!dictionaryFiles.value.length) return;
   void manageDictionary(async () => {
-    await importDictionary(file);
+    dictionaryImportReport.value = await importDictionary(dictionaryFiles.value);
+    dictionaryFiles.value = [];
     customDictionary.value = true;
     feedback.value = { message: 'dictionary-changed' };
   });
@@ -457,13 +467,28 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
         <p v-if="customDictionary !== undefined">{{ t(customDictionary ? 'dictionary-custom' : 'dictionary-default') }}</p>
         <p id="dictionary-description">{{ t('dictionary-description') }}</p>
         <div class="backup-actions">
-          <input ref="dictionaryInput" type="file" accept=".yaml,.yml,application/yaml" hidden @change="chooseDictionary" />
+          <input ref="dictionaryInput" type="file" accept=".yaml,.yml,application/yaml" multiple hidden @change="chooseDictionary" />
           <button type="button" aria-describedby="dictionary-description" :disabled="!!action" @click="dictionaryInput?.click()">
-            {{ t('dictionary-import') }}
+            {{ t('dictionary-add-files') }}
           </button>
           <button type="button" :disabled="!!action || !customDictionary" @click="downloadDictionary">{{ t('dictionary-export') }}</button>
           <button type="button" :disabled="!!action || !customDictionary" @click="restoreDictionary">{{ t('dictionary-reset') }}</button>
         </div>
+        <ul v-if="dictionaryFiles.length">
+          <li v-for="(file, index) in dictionaryFiles" :key="file.name">
+            {{ file.name }}
+            <button type="button" :disabled="!!action" @click="dictionaryFiles.splice(index, 1)">{{ t('dictionary-remove-file') }}</button>
+          </li>
+        </ul>
+        <button v-if="dictionaryFiles.length" type="button" :disabled="!!action" @click="applyDictionary">
+          {{ t('dictionary-import', { count: dictionaryFiles.length }) }}
+        </button>
+        <p v-if="dictionaryImportReport?.skipped_rows" role="status">
+          {{ t('dictionary-skipped', { count: dictionaryImportReport.skipped_rows }) }}
+        </p>
+        <p v-if="dictionaryImportReport?.generation_tables" role="status">
+          {{ t('dictionary-generation', { count: dictionaryImportReport.generation_tables }) }}
+        </p>
       </section>
 
       <PersonalDictionary v-if="snapshot.can_manage_user_dictionaries" :locale="locale" @pending="personalPending = $event" />

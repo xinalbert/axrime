@@ -21,7 +21,7 @@ mod zhuyin_tones;
 pub use auxiliary::AuxiliaryCodes;
 pub use bigram::{BigramFormatError, BigramModel};
 pub use candidate::{Candidate, MatchKind};
-pub use dict::{DictionaryError, PinyinDictionary, TableDictionary};
+pub use dict::{DictionaryError, PinyinDictionary, PinyinImportReport, TableDictionary};
 pub use engine::{Engine, InvalidPageSize};
 pub use key_event::{KeyEvent, KeyOutcome};
 pub use learning::{LearnedEntry, LearnedFrequencies, LearningError, RimeLearningImport};

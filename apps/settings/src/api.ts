@@ -130,7 +130,7 @@ const token = new URLSearchParams(window.location.hash.slice(1)).get('token');
 async function request(
   path: string,
   method: 'GET' | 'PUT' | 'POST' = 'GET',
-  body?: ConfigUpdate | PersonalDictionaryUpdate | PersonalSyncUpdate | LearningUpdate | LearningSyncUpdate | RimeLearningImportRequest | File,
+  body?: ConfigUpdate | PersonalDictionaryUpdate | PersonalSyncUpdate | LearningUpdate | LearningSyncUpdate | RimeLearningImportRequest | { file: string; source: string }[] | File,
 ): Promise<Response> {
   const headers = new Headers();
   if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -202,8 +202,19 @@ export async function hasCustomDictionary(): Promise<boolean> {
   return (await (await request('/api/dictionary/pinyin')).json()).custom;
 }
 
-export async function importDictionary(file: File): Promise<void> {
-  await request('/api/dictionary/pinyin/import', 'POST', file);
+export async function importDictionary(files: File[]): Promise<{ skipped_rows: number; generation_tables: number }> {
+  if (files.length === 1 && !files[0].name.endsWith('.dict.yaml')) {
+    await request('/api/dictionary/pinyin/import', 'POST', files[0]);
+    return { skipped_rows: 0, generation_tables: 0 };
+  }
+  if (files.reduce((bytes, file) => bytes + file.size, 0) > 64 * 1024 * 1024) {
+    throw new Error('Dictionary files exceed 64 MiB in total');
+  }
+  const tables = await Promise.all(files.map(async (file) => ({
+    file: file.name,
+    source: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer()),
+  })));
+  return (await request('/api/dictionary/pinyin/import-tables', 'POST', tables)).json();
 }
 
 export async function exportDictionary(): Promise<Blob> {

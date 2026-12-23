@@ -5,7 +5,9 @@ use crate::{AuxiliaryCodes, PinyinLayout, SpellingAlgebra};
 
 use super::{DictionaryError, Entry, EntryRef, PhraseMatch, SortOrder, source};
 
+mod batch;
 pub(super) mod index;
+pub use batch::PinyinImportReport;
 
 #[derive(Clone, Debug, Default)]
 struct PhraseNode {

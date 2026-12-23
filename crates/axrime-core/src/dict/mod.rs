@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use crate::spelling::SpellingQuality;
 
-pub use pinyin::PinyinDictionary;
 use pinyin::index::PackedEntry;
 pub(crate) use pinyin::validate_pinyin_code;
+pub use pinyin::{PinyinDictionary, PinyinImportReport};
 pub use source::DictionaryError;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]

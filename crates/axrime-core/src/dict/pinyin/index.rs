@@ -145,11 +145,15 @@ impl PinyinDictionary {
     /// Compile a standalone full-pinyin YAML source and publish it atomically.
     pub fn compile_yaml(path: &Path, yaml: &str) -> io::Result<()> {
         let dictionary = Self::parse(yaml).map_err(invalid)?;
-        if dictionary.is_empty() {
+        dictionary.publish(path, yaml)
+    }
+
+    pub(super) fn publish(&self, path: &Path, yaml: &str) -> io::Result<()> {
+        if self.is_empty() {
             return Err(invalid("dictionary has no entries"));
         }
         let stamp = blake3::hash(yaml.as_bytes());
-        let index = encode(&dictionary, stamp)?;
+        let index = encode(self, stamp)?;
         let index_len = encode_number(index.len())?;
         let yaml_len = encode_number(yaml.len())?;
         persist(path, |file| {

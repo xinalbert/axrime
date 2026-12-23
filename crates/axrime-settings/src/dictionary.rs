@@ -10,11 +10,12 @@ use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{ApiError, Server, blocking};
 
 const PINYIN_DICTIONARY_LIMIT: usize = 32 * 1024 * 1024;
+const PINYIN_TABLES_LIMIT: usize = 64 * 1024 * 1024;
 
 pub(super) fn routes() -> Router<Arc<Server>> {
     Router::new()
@@ -23,6 +24,10 @@ pub(super) fn routes() -> Router<Arc<Server>> {
         .route(
             "/dictionary/pinyin/import",
             post(import).layer(DefaultBodyLimit::max(PINYIN_DICTIONARY_LIMIT)),
+        )
+        .route(
+            "/dictionary/pinyin/import-tables",
+            post(import_tables).layer(DefaultBodyLimit::max(PINYIN_TABLES_LIMIT * 2)),
         )
         .route("/dictionary/pinyin/reset", post(reset))
 }
@@ -55,13 +60,48 @@ async fn import(
         state
             .store
             .import_pinyin_dictionary(&source)
-            .map_err(|error| match error {
-                ConfigError::Io { source, .. } if source.kind() == io::ErrorKind::InvalidData => {
-                    invalid_dictionary(source.to_string())
-                }
-                error => dictionary_error(error),
-            })?;
+            .map_err(import_error)?;
         Ok(Json(DictionaryStatus { custom: true }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct TableUpload {
+    file: String,
+    source: String,
+}
+
+#[derive(Serialize)]
+struct BatchStatus {
+    skipped_rows: usize,
+    generation_tables: usize,
+}
+
+async fn import_tables(
+    State(state): State<Arc<Server>>,
+    Json(tables): Json<Vec<TableUpload>>,
+) -> Result<Json<BatchStatus>, ApiError> {
+    if tables.iter().map(|table| table.source.len()).sum::<usize>() > PINYIN_TABLES_LIMIT {
+        return Err(ApiError {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            kind: "dictionary",
+            detail: "Dictionary files exceed 64 MiB in total".into(),
+        });
+    }
+    blocking(move || {
+        let files: Vec<_> = tables
+            .iter()
+            .map(|table| (table.file.as_str(), table.source.as_str()))
+            .collect();
+        let report = state
+            .store
+            .import_pinyin_tables(&files)
+            .map_err(import_error)?;
+        Ok(Json(BatchStatus {
+            skipped_rows: report.skipped_rows,
+            generation_tables: report.generation_tables,
+        }))
     })
     .await
 }
@@ -106,6 +146,15 @@ fn dictionary_error(error: ConfigError) -> ApiError {
     match error {
         ConfigError::Io { path, source } => io_error(&path, source),
         error => error.into(),
+    }
+}
+
+fn import_error(error: ConfigError) -> ApiError {
+    match error {
+        ConfigError::Io { source, .. } if source.kind() == io::ErrorKind::InvalidData => {
+            invalid_dictionary(source.to_string())
+        }
+        error => dictionary_error(error),
     }
 }
 

@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use axrime_core::PinyinDictionary;
+use axrime_core::{PinyinDictionary, PinyinImportReport};
 
 use crate::{Error, SettingsStore};
 
@@ -20,6 +20,15 @@ impl SettingsStore {
         let (_parent, _lock) = self.write_lock()?;
         let path = self.compiled_pinyin_dictionary_path();
         PinyinDictionary::compile_yaml(&path, yaml).map_err(|source| Error::Io { path, source })
+    }
+
+    pub fn import_pinyin_tables(
+        &self,
+        files: &[(&str, &str)],
+    ) -> Result<PinyinImportReport, Error> {
+        let (_parent, _lock) = self.write_lock()?;
+        let path = self.compiled_pinyin_dictionary_path();
+        PinyinDictionary::compile_tables(&path, files).map_err(|source| Error::Io { path, source })
     }
 
     /// Upgrade a legacy selection once, retaining its YAML for older clients.

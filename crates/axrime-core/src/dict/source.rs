@@ -11,7 +11,7 @@ pub struct DictionaryError {
 }
 
 impl DictionaryError {
-    fn header(message: impl Into<String>) -> Self {
+    pub(super) fn header(message: impl Into<String>) -> Self {
         Self {
             line: None,
             message: message.into(),
@@ -23,6 +23,11 @@ impl DictionaryError {
             line: Some(line),
             message: message.into(),
         }
+    }
+
+    pub(super) fn in_file(mut self, file: &str) -> Self {
+        self.message = format!("{file}: {}", self.message);
+        self
     }
 }
 
@@ -59,6 +64,8 @@ enum Column {
     Text,
     Code,
     Weight,
+    Comment,
+    Stem,
 }
 
 struct Columns {
@@ -97,24 +104,60 @@ pub(super) fn parse(
     source: &str,
     validate_code: fn(&str) -> Result<(), &'static str>,
 ) -> Result<DictionarySource, DictionaryError> {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let (header_end, header_lines) = header_end(source)?;
-    let header: Header = serde_yaml_ng::from_str(&source[..header_end]).map_err(|error| {
+    parse_source(source, validate_code, SourceMode::Standalone).map(|(source, _)| source)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SourceMode {
+    Standalone,
+    Batch,
+}
+
+pub(super) struct Imports {
+    pub tables: Vec<String>,
+    pub has_generation_rules: bool,
+    pub skipped: usize,
+}
+
+fn read_header(source: &str) -> Result<(Header, usize, usize), DictionaryError> {
+    let (end, lines) = header_end(source)?;
+    let header = serde_yaml_ng::from_str(&source[..end]).map_err(|error| {
         DictionaryError::header(format!("invalid or unsupported YAML: {error}"))
     })?;
+    Ok((header, end, lines))
+}
+
+pub(super) fn parse_source(
+    source: &str,
+    validate_code: fn(&str) -> Result<(), &'static str>,
+    mode: SourceMode,
+) -> Result<(DictionarySource, Imports), DictionaryError> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let (header, header_end, header_lines) = read_header(source)?;
     if header.name.trim().is_empty() || header.version.trim().is_empty() {
         return Err(DictionaryError::header("name and version must be nonempty"));
     }
-    if header.use_preset_vocabulary || header.vocabulary.is_some() {
-        return Err(DictionaryError::header("preset vocabulary is unsupported"));
-    }
-    if !header.import_tables.is_empty() {
-        return Err(DictionaryError::header("import_tables is unsupported"));
-    }
-    if header.encoder.is_some() {
-        return Err(DictionaryError::header("encoder rules are unsupported"));
+    let preset = header.use_preset_vocabulary || header.vocabulary.is_some();
+    let encoder = header.encoder.is_some();
+    if mode == SourceMode::Standalone {
+        if preset {
+            return Err(DictionaryError::header("preset vocabulary is unsupported"));
+        }
+        if !header.import_tables.is_empty() {
+            return Err(DictionaryError::header(
+                "import_tables requires a batch of dictionary files",
+            ));
+        }
+        if encoder {
+            return Err(DictionaryError::header("encoder rules are unsupported"));
+        }
     }
 
+    let mut imports = Imports {
+        tables: header.import_tables,
+        has_generation_rules: preset || encoder,
+        skipped: 0,
+    };
     let default_columns = &[Column::Text, Column::Code, Column::Weight];
     let columns = Columns::parse(header.columns.as_deref().unwrap_or(default_columns))?;
     let mut entries = Vec::new();
@@ -127,19 +170,27 @@ pub(super) fn parse(
             comments_enabled = line.trim_end() != "# no comment";
             continue;
         }
-        entries.push(parse_entry(
+        if let Some(entry) = parse_entry(
             line,
             header_lines + row + 1,
             &columns,
             validate_code,
-        )?);
+            mode == SourceMode::Batch,
+        )? {
+            entries.push(entry);
+        } else {
+            imports.skipped += 1;
+        }
     }
-    Ok(DictionarySource {
-        name: header.name,
-        version: header.version,
-        sort_order: header.sort,
-        entries,
-    })
+    Ok((
+        DictionarySource {
+            name: header.name,
+            version: header.version,
+            sort_order: header.sort,
+            entries,
+        },
+        imports,
+    ))
 }
 
 fn header_end(source: &str) -> Result<(usize, usize), DictionaryError> {
@@ -158,7 +209,8 @@ fn parse_entry(
     line_number: usize,
     columns: &Columns,
     validate_code: fn(&str) -> Result<(), &'static str>,
-) -> Result<Entry, DictionaryError> {
+    skip_unsupported_codes: bool,
+) -> Result<Option<Entry>, DictionaryError> {
     let mut text = "";
     let mut code = "";
     let mut weight = "";
@@ -175,9 +227,17 @@ fn parse_entry(
         return Err(DictionaryError::row(line_number, "missing entry text"));
     }
     if code.is_empty() {
+        if skip_unsupported_codes {
+            return Ok(None);
+        }
         return Err(DictionaryError::row(line_number, "missing explicit code"));
     }
-    validate_code(code).map_err(|message| DictionaryError::row(line_number, message))?;
+    if let Err(message) = validate_code(code) {
+        if skip_unsupported_codes {
+            return Ok(None);
+        }
+        return Err(DictionaryError::row(line_number, message));
+    }
     let weight = if weight.is_empty() {
         0.0
     } else {
@@ -187,11 +247,11 @@ fn parse_entry(
             .filter(|weight| weight.is_finite())
             .ok_or_else(|| DictionaryError::row(line_number, "weight must be a finite number"))?
     };
-    Ok(Entry {
+    Ok(Some(Entry {
         text: text.into(),
         code: code.into(),
         // Normalize signed zero so both spellings of zero use the source order.
         weight: if weight == 0.0 { 0.0 } else { weight },
         source_index: line_number,
-    })
+    }))
 }
