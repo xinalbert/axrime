@@ -6,7 +6,7 @@ use crate::punctuation::{Punctuation, Quotes};
 use crate::translator::{emoji, mixed, script, shortcut, table, utility::Mode};
 use crate::{
     Candidate, CandidatePage, Engine, KeyEvent, KeyOutcome, LearnedFrequencies, MatchKind,
-    PinyinDictionary,
+    PinyinDictionary, PinyinLayout,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -21,6 +21,7 @@ pub struct Session {
     dictionary: Arc<EngineDictionary>,
     personal: Option<Arc<PinyinDictionary>>,
     mixed_input: bool,
+    pinyin_layout: PinyinLayout,
     input: String,
     previous_word: Option<Box<str>>,
     learning: Option<Arc<LearnedFrequencies>>,
@@ -38,12 +39,14 @@ impl Session {
         dictionary: Arc<EngineDictionary>,
         personal: Option<Arc<PinyinDictionary>>,
         mixed_input: bool,
+        pinyin_layout: PinyinLayout,
         page_size: usize,
     ) -> Self {
         Self {
             dictionary,
             personal,
             mixed_input,
+            pinyin_layout,
             input: String::new(),
             previous_word: None,
             learning: None,
@@ -91,6 +94,13 @@ impl Session {
     pub fn set_dictionary_from(&mut self, engine: &Engine) {
         if self.input.is_empty() {
             self.dictionary = Arc::clone(&engine.dictionary);
+        }
+    }
+
+    /// Change how new pinyin compositions interpret keystrokes.
+    pub fn set_pinyin_layout(&mut self, layout: PinyinLayout) {
+        if self.input.is_empty() {
+            self.pinyin_layout = layout;
         }
     }
 
@@ -348,7 +358,8 @@ impl Session {
     fn can_use_utility(&self) -> bool {
         !self.sensitive
             && self.confirmed.is_empty()
-            && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. })
+            && matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { dictionary, .. }
+                if dictionary.uses_full_pinyin(self.pinyin_layout))
     }
 
     fn utility_mode(&self) -> Option<Mode> {
@@ -395,9 +406,15 @@ impl Session {
         let mut candidates = match self.dictionary.as_ref() {
             EngineDictionary::Table(dictionary) => table::translate(dictionary, suffix),
             EngineDictionary::Pinyin { dictionary, bigram } => {
-                let mut candidates =
-                    script::translate(dictionary, suffix, bigram.as_deref(), previous_word);
+                let mut candidates = script::translate(
+                    dictionary,
+                    suffix,
+                    self.pinyin_layout,
+                    bigram.as_deref(),
+                    previous_word,
+                );
                 if self.mixed_input
+                    && dictionary.uses_full_pinyin(self.pinyin_layout)
                     && let Some(candidate) =
                         mixed::translate(dictionary, suffix, bigram.as_deref(), previous_word)
                 {
@@ -414,18 +431,24 @@ impl Session {
             }
         };
         let personal_count = self.personal.as_ref().map_or(0, |dictionary| {
-            script::prepend_personal_matches(dictionary, suffix, &mut candidates)
+            script::prepend_personal_matches(
+                dictionary,
+                suffix,
+                self.pinyin_layout,
+                &mut candidates,
+            )
         });
         if !self.sensitive
             && let Some(learning) = &self.learning
         {
-            let exact_count =
-                candidates.partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
-            learning.rank_exact(&mut candidates[..personal_count]);
-            learning.rank_exact(&mut candidates[personal_count..exact_count]);
+            let (personal, system) = candidates.split_at_mut(personal_count);
+            learning.rank_exact(personal);
+            for exact in system.split_mut(|candidate| candidate.match_kind != MatchKind::Exact) {
+                learning.rank_exact(exact);
+            }
         }
         if let EngineDictionary::Pinyin { dictionary, bigram } = self.dictionary.as_ref() {
-            if start == 0 {
+            if start == 0 && dictionary.uses_full_pinyin(self.pinyin_layout) {
                 shortcut::insert(suffix, &mut candidates);
             }
             if !self.sensitive {
@@ -434,6 +457,7 @@ impl Session {
             script::add_fallback(
                 dictionary,
                 suffix,
+                self.pinyin_layout,
                 bigram.as_deref(),
                 previous_word,
                 &mut candidates,

@@ -1,8 +1,9 @@
 use std::ops::Range;
 
-use crate::spelling::{Edge, SyllableId, SyllableIndex};
+use crate::spelling::{Edge, SpellingQuality, SyllableId, SyllableIndex};
+use crate::{PinyinLayout, SpellingAlgebra};
 
-use super::{DictionaryError, Entry, SortOrder, source};
+use super::{DictionaryError, Entry, PhraseMatch, SortOrder, source};
 
 #[derive(Debug, Default)]
 struct PhraseNode {
@@ -101,6 +102,25 @@ impl PinyinDictionary {
         source::parse(source, validate_pinyin_code).map(Self::from_source)
     }
 
+    /// Apply schema rules to the syllable index while retaining canonical dictionary codes.
+    /// The built-in Flypy layout continues to use its own spelling rules.
+    pub fn with_spelling_algebra(mut self, algebra: SpellingAlgebra) -> Self {
+        self.syllables.apply_algebra(algebra);
+        self
+    }
+
+    pub(crate) fn uses_full_pinyin(&self, layout: PinyinLayout) -> bool {
+        layout == PinyinLayout::Full && self.syllables.algebra().is_none()
+    }
+
+    pub(crate) fn project_personal(&self, personal: Self) -> Self {
+        if let Some(algebra) = self.syllables.algebra() {
+            personal.with_spelling_algebra(algebra.clone())
+        } else {
+            personal
+        }
+    }
+
     /// Build the lookup index for a validated personal dictionary.
     pub fn from_personal(dictionary: &crate::PersonalDictionary) -> Option<Self> {
         if dictionary.entries().is_empty() {
@@ -183,12 +203,12 @@ impl PinyinDictionary {
         self.sentence_weight_normalizer
     }
 
-    pub(crate) fn graph(&self, input: &str) -> Vec<Vec<Edge>> {
-        self.syllables.graph(input)
+    pub(crate) fn graph(&self, input: &str, layout: PinyinLayout) -> Vec<Vec<Edge>> {
+        self.syllables.graph(input, layout, false)
     }
 
-    pub(crate) fn fuzzy_graph(&self, input: &str) -> Vec<Vec<Edge>> {
-        self.syllables.fuzzy_graph(input)
+    pub(crate) fn fuzzy_graph(&self, input: &str, layout: PinyinLayout) -> Vec<Vec<Edge>> {
+        self.syllables.graph(input, layout, true)
     }
 
     pub(crate) fn correction_graph(
@@ -199,22 +219,30 @@ impl PinyinDictionary {
         self.syllables.correction_graph(input, exact)
     }
 
-    pub(crate) fn lookup(&self, edges: &[Vec<Edge>], start: usize) -> Vec<(usize, &Entry)> {
-        let mut stack = vec![(start, 0)];
+    pub(crate) fn lookup(&self, edges: &[Vec<Edge>], start: usize) -> Vec<PhraseMatch<'_>> {
+        let mut stack = vec![(start, 0, SpellingQuality::default())];
         let mut matches = Vec::new();
-        while let Some((offset, node)) = stack.pop() {
+        while let Some((offset, node, quality)) = stack.pop() {
             let node = &self.phrases[node];
             matches.extend(
                 self.source.entries[node.entries.clone()]
                     .iter()
-                    .map(|entry| (offset, entry)),
+                    .map(|entry| PhraseMatch {
+                        end: offset,
+                        entry,
+                        quality,
+                    }),
             );
             let outgoing = &self.edges[node.edges.clone()];
             for edge in &edges[offset] {
                 if let Ok(index) =
                     outgoing.binary_search_by_key(&edge.syllable, |child| child.syllable)
                 {
-                    stack.push((edge.end, outgoing[index].target));
+                    stack.push((
+                        edge.end,
+                        outgoing[index].target,
+                        quality.combine(edge.quality),
+                    ));
                 }
             }
         }

@@ -25,3 +25,4 @@ pub use learning::{LearnedEntry, LearnedFrequencies, LearningError, RimeLearning
 pub use menu::CandidatePage;
 pub use personal_dictionary::{PersonalDictionary, PersonalDictionaryError, RimePersonalImport};
 pub use session::{Session, SessionView};
+pub use spelling::{PinyinLayout, SpellingAlgebra, SpellingAlgebraError};

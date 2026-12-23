@@ -69,6 +69,78 @@ fn cli_setting_controls_paging_and_flag_overrides_it() {
 }
 
 #[test]
+fn flypy_replays_paging_backspace_and_raw_enter_with_the_full_pinyin_dictionary() {
+    let dictionary = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../benchmarks/fixtures/pinyin-smoke-v1.dict.yaml");
+    let stdout = replay(
+        dictionary,
+        &["--flypy", "--page-size", "2"],
+        "uiji = 1\nnihc 2 <Backspace> c <Space>\nxi'an 1\nnihc <Enter>\n",
+    );
+    assert!(stdout.contains("page=2 last=false\n>1. 时机 [shi ji]\n 2. 试剂 [shi ji]\n"));
+    assert!(stdout.contains("preedit=\"你h\" caret=4\n"));
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("commit="))
+            .collect::<Vec<_>>(),
+        ["commit=时机", "commit=你好", "commit=西安", "commit=nihc"],
+    );
+}
+
+#[test]
+fn schema_algebra_replays_ordered_rules_segmentation_and_paging() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = dir.path().join("algebra.schema.yaml");
+    std::fs::write(
+        &schema,
+        r#"
+speller:
+  algebra:
+    - erase/an/
+    - derive/^hao$/HY/
+    - derive/^HY$/HZ/
+    - xform/^(h)ao$/$1C/
+    - xform/^shi$/UI/
+    - xform/^zhong$/VS/
+    - xlit/CYHZUIVS/cyhzuivs/
+"#,
+    )
+    .unwrap();
+    let dictionary = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../benchmarks/fixtures/pinyin-smoke-v1.dict.yaml");
+    let output = replay(
+        dictionary,
+        &[
+            "--speller-algebra",
+            schema.to_str().unwrap(),
+            "--page-size",
+            "2",
+        ],
+        "nihc 2 <Backspace> c <Space>\nni'hy 1\nnihz 1\nuiji = 1\nvs 1\nxian 1\nan <Space>\nnihc <Enter>\n",
+    );
+    assert!(output.contains("page=2 last=false\n>1. 时机 [shi ji]\n 2. 试剂 [shi ji]\n"));
+    assert!(output.contains("preedit=\"你h\" caret=4\n"));
+    assert!(output.contains(">1. 先 [xian]"));
+    assert_eq!(
+        output
+            .lines()
+            .filter(|line| line.starts_with("commit="))
+            .collect::<Vec<_>>(),
+        [
+            "commit=你好",
+            "commit=你好",
+            "commit=你好",
+            "commit=时机",
+            "commit=中",
+            "commit=先",
+            "commit=an",
+            "commit=nihc"
+        ]
+    );
+}
+
+#[test]
 fn pinyin_selects_the_contextual_first_candidate() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/fixtures");
     let dictionary = fixtures.join("pinyin-smoke-v1.dict.yaml");

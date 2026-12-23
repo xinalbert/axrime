@@ -2,8 +2,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::{
-    BigramModel, PersonalDictionary, PersonalDictionaryError, PinyinDictionary, Session,
-    TableDictionary,
+    BigramModel, PersonalDictionary, PersonalDictionaryError, PinyinDictionary, PinyinLayout,
+    Session, TableDictionary,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,7 @@ pub struct Engine {
     pub(crate) dictionary: Arc<EngineDictionary>,
     personal: Option<Arc<PinyinDictionary>>,
     mixed_input: bool,
+    pinyin_layout: PinyinLayout,
     page_size: usize,
 }
 
@@ -80,6 +81,7 @@ impl Engine {
             dictionary: Arc::new(dictionary),
             personal: None,
             mixed_input: false,
+            pinyin_layout: PinyinLayout::Full,
             page_size,
         })
     }
@@ -89,15 +91,25 @@ impl Engine {
         mut self,
         dictionary: PersonalDictionary,
     ) -> Result<Self, PersonalDictionaryError> {
-        if matches!(self.dictionary.as_ref(), EngineDictionary::Pinyin { .. }) {
-            self.personal = PinyinDictionary::from_personal(&dictionary.validate()?).map(Arc::new);
+        if let EngineDictionary::Pinyin {
+            dictionary: system, ..
+        } = self.dictionary.as_ref()
+        {
+            self.personal = PinyinDictionary::from_personal(&dictionary.validate()?)
+                .map(|personal| Arc::new(system.project_personal(personal)));
         }
         Ok(self)
     }
 
-    /// Offer a mixed candidate when the input includes a known English term.
+    /// Offer a mixed candidate when full-pinyin input includes a known English term.
     pub fn with_mixed_input(mut self) -> Self {
         self.mixed_input = true;
+        self
+    }
+
+    /// Choose a spelling layout for new pinyin sessions using this engine.
+    pub fn with_pinyin_layout(mut self, layout: PinyinLayout) -> Self {
+        self.pinyin_layout = layout;
         self
     }
 
@@ -106,6 +118,7 @@ impl Engine {
             Arc::clone(&self.dictionary),
             self.personal.clone(),
             self.mixed_input,
+            self.pinyin_layout,
             self.page_size,
         )
     }

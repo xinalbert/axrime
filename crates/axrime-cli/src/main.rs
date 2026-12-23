@@ -8,10 +8,11 @@ use std::process::ExitCode;
 
 use axrime_config::{DEFAULT_CANDIDATE_COUNT, Settings, SettingsStore};
 use axrime_core::{
-    BigramModel, Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session, TableDictionary,
+    BigramModel, Engine, KeyEvent, KeyOutcome, PinyinDictionary, PinyinLayout, Session,
+    SpellingAlgebra, TableDictionary,
 };
 
-const USAGE: &str = "Usage: axrime [--pinyin [--bigram MODEL.tsv [--previous-word WORD]]] [--page-size 1-9] DICTIONARY
+const USAGE: &str = "Usage: axrime [--pinyin | --flypy | --speller-algebra SCHEMA.yaml] [--bigram MODEL.tsv [--previous-word WORD]] [--page-size 1-9] DICTIONARY
        axrime config <get|path|schema|validate|set input.candidate_count COUNT>
        axrime settings <open|serve> [--assets DIST_DIR]
 
@@ -23,7 +24,8 @@ syllables during composition. End input to exit.";
 struct Arguments {
     path: PathBuf,
     page_size: Option<usize>,
-    pinyin: bool,
+    pinyin: Option<PinyinLayout>,
+    algebra: Option<PathBuf>,
     bigram: Option<PathBuf>,
     previous_word: Option<String>,
 }
@@ -33,12 +35,22 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
     let mut page_size = None;
     let mut path = None;
     let mut pinyin = false;
+    let mut flypy = false;
+    let mut algebra = None;
     let mut bigram = None;
     let mut previous_word = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("-h" | "--help") => return Ok(None),
             Some("--pinyin") => pinyin = true,
+            Some("--flypy") => flypy = true,
+            Some("--speller-algebra") if algebra.is_none() => {
+                algebra = Some(
+                    args.next()
+                        .ok_or("--speller-algebra requires a schema path")?
+                        .into(),
+                );
+            }
             Some("--bigram") => {
                 bigram = Some(args.next().ok_or("--bigram requires a model path")?.into());
             }
@@ -65,8 +77,16 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
         }
     }
     let path = path.ok_or("expected a .dict.yaml path")?;
-    if bigram.is_some() && !pinyin {
-        return Err("--bigram requires --pinyin".into());
+    let pinyin = match (pinyin, flypy, algebra.is_some()) {
+        (true, true, _) | (true, _, true) | (_, true, true) => {
+            return Err("choose one of --pinyin, --flypy or --speller-algebra".into());
+        }
+        (true, false, false) | (false, false, true) => Some(PinyinLayout::Full),
+        (false, true, false) => Some(PinyinLayout::Flypy),
+        (false, false, false) => None,
+    };
+    if bigram.is_some() && pinyin.is_none() {
+        return Err("--bigram requires --pinyin, --flypy or --speller-algebra".into());
     }
     if previous_word.is_some() && bigram.is_none() {
         return Err("--previous-word requires --bigram".into());
@@ -75,6 +95,7 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
         path,
         page_size,
         pinyin,
+        algebra,
         bigram,
         previous_word,
     }))
@@ -221,6 +242,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         path,
         page_size,
         pinyin,
+        algebra,
         bigram,
         previous_word,
     }) = arguments(args)?
@@ -237,9 +259,18 @@ fn run() -> Result<(), Box<dyn Error>> {
     let source =
         fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let invalid_dictionary = |error| format!("{}: {error}", path.display());
-    let engine = if pinyin {
+    let engine = if let Some(layout) = pinyin {
         let dictionary = PinyinDictionary::parse(&source).map_err(invalid_dictionary)?;
-        if let Some(path) = bigram {
+        let dictionary = if let Some(path) = algebra {
+            let schema = fs::read_to_string(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            let algebra = SpellingAlgebra::from_schema_yaml(&schema)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            dictionary.with_spelling_algebra(algebra)
+        } else {
+            dictionary
+        };
+        let engine = if let Some(path) = bigram {
             let model_source = fs::read_to_string(&path)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
             let model = BigramModel::parse(&model_source)
@@ -247,7 +278,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             Engine::new_pinyin_with_bigram(dictionary, page_size, model)?
         } else {
             Engine::new_pinyin(dictionary, page_size)?
-        }
+        };
+        engine.with_pinyin_layout(layout)
     } else {
         let dictionary = TableDictionary::parse(&source).map_err(invalid_dictionary)?;
         Engine::new(dictionary, page_size)?

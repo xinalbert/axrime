@@ -3,6 +3,8 @@ mod source;
 
 use std::sync::Arc;
 
+use crate::spelling::SpellingQuality;
+
 pub use pinyin::PinyinDictionary;
 pub(crate) use pinyin::validate_pinyin_code;
 pub use source::DictionaryError;
@@ -21,6 +23,13 @@ pub(crate) struct Entry {
     pub code: Arc<str>,
     pub weight: f64,
     pub source_index: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PhraseMatch<'a> {
+    pub end: usize,
+    pub entry: &'a Entry,
+    pub quality: SpellingQuality,
 }
 
 #[derive(Debug)]

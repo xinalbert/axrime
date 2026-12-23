@@ -1,0 +1,22 @@
+---
+name: spelling_quality
+version: "1"
+sort: by_weight
+...
+你	ni	60
+里	li	10
+丽	li	200
+好	hao	60
+横	heng	50
+安	an	35
+安好	an hao	90
+你好	ni hao	70
+李好	li hao	15
+丽好	li hao	240
+恩	n	20
+恩横	n heng	12
+你安	ni an	60
+珩	heng	12
+忠	zhong	40
+忠好	zhong hao	80
+忠安	zhong an	50

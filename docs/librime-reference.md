@@ -28,6 +28,25 @@
 
 两边的 `nihao,`、`nihao?`、`"nihao"`、`?`、`!`、`:`、`;`、`^`、`_` 上屏文本一致。对照方案回放 `nihao.` 时保留拼音预编辑，AxRime 上屏「你好。」。AxRime 的翻页键为 `-`、`=` 或 PageUp、PageDown。
 
+## 小鹤双拼键位
+
+键位对照 `rime/rime-double-pinyin` 提交 `6fe1fc507ff3301972c28c4f23ec89679815a743` 的 `double_pinyin_flypy.schema.yaml`，方案版本 0.18。用 Squirrel 随附的 librime 1.16.0 部署该方案，将词典换成自编的 `pinyin-smoke-v1` 并加入「国、绿、略、居、昂、恩、哦、爱」，关闭用户词典和简化，候选每页 5 项。
+
+`vs`、`lv`、`lt`、`ju/jv`、`ah`、`aj/an`、`ef/en`、`oo`、`ai/ad` 和 `xi'an/xiaj` 的首选文本一致。`uiji` 前五项同为「实际、世纪、时机、试剂、事迹」。`nihc` 和 `nihc → 退格 → c` 接空格均上屏「你好」。另从白霜拼音基础档提取 412 个规范音节，按参考方案推导出 422 个允许的键位与音节组合，逐条检查 AxRime 均能返回覆盖全部原始按键的精确候选。
+
+librime 的 `preedit_format` 将 `nihc` 显示为 `ni hao`，AxRime 的 CLI 保留 `nihc`。在还差一个韵母键的 `nih` 上，librime 首选「你好」，AxRime 保留「你」首选并补全「你好」。上游方案默认关闭连续简拼，两边目前均只把末尾单键当作待补全音节。
+
+用同一份小鹤 YAML 的 `speller.algebra` 复跑。源码对照 `src/rime/algo/algebra.cc` 的 `Projection::Apply(Script*)` 和 `src/rime/algo/calculus.cc` 的四种运算。`derive` 保留原拼写和派生拼写，后续规则作用于两者。`erase` 要求整个拼写匹配。`xlit` 按字符同时替换，`xform` 替换所有匹配。AxRime 跑通 422 个键位和规范音节的组合。`nihc`、`vs`、`jv`、`xiaj` 和 `xi'an` 的首选与上述 librime 回放一致，`uiji` 首屏五项顺序一致。预编辑和末尾补全仍有上一段的差异。
+
+## 方案简拼与模糊音
+
+用 Squirrel 随附的 librime 1.16.0 部署自编的 [spelling_quality 方案](../crates/axrime-core/tests/fixtures/spelling_quality.schema.yaml)和[词典](../crates/axrime-core/tests/fixtures/spelling_quality.dict.yaml)。每页两项，关闭用户词典，两边都从空会话回放。源码参考 `src/rime/algo/spelling.cc` 的 `Compose`、`Update`，`src/rime/algo/syllabifier.cc` 的 `BuildSyllableGraph`，以及 `src/rime/dict/dictionary.cc` 的 `compare_head_entries`。
+
+- `nihao` 第一页为「丽好、你好」，第二页为「李好、丽」。模糊音「丽好」的原权重 240 打五折后仍高于精确词「你好」的 70，「李好」的 15 打折后排在下一页。翻页按 `1` 均上屏「李好」。
+- `n` 两边均只给「恩」。输入 `n'h` 时首选「恩横」，简拼路径让位给覆盖整段的完整拼写。`z'h` 首屏为「忠好、忠」，`1` 上屏「忠好」。`z'nihao` 首选组句「忠丽好」。
+
+AxRime 继续保留可供分段选词的原始编码覆盖范围。上游会清除未通向最远位置的部分音节路径。当前用例核对了指定页和上屏，完整方案的 `strict_spelling` 和带 `correction` 标签的规则留待兼容。
+
 ## 用户词典文本导出
 
 参考提交的 `src/rime/lever/user_dict_manager.cc` 中，`UserDictManager::Export` 使用 `src/rime/dict/table_db.cc` 的格式化器写出词文、编码、提交次数三列，用 Tab 分隔。格式化器省略已删除词条。AxRime 在输入文件首行校验导出标记，识别注释及元数据行，按词文和规范化后的编码去重。

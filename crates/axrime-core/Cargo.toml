@@ -8,6 +8,7 @@ license-file.workspace = true
 [dependencies]
 chinese-lunisolar-calendar = { version = "=0.2.2", default-features = false }
 jiff = "1.1"
+regex = "1"
 rust_decimal = { version = "1.43", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"

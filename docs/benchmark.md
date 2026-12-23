@@ -192,6 +192,54 @@ Apple M4、macOS 15.7.7、Rust 1.99.0 release，表内为三次中位数。CLI �
 
 两档词库各回放上述 3,057 条用例及 65 条自编日常用例。两种改动的各页候选文本、词典编码、原始编码覆盖、类型及顺序摘要均与各自基线一致。紧凑索引的 CLI 峰值 RSS 降低约 40%。字符串池原型在扩展档进一步节省约 35 MiB，逐键 P95 增加约 11 µs，后续需验证候选文本的分配开销和字符串偏移边界。
 
+## 全拼与小鹤双拼对照
+
+`pinyin-flypy-paired-v1.tsv` 与 `flypy-paired-v1.tsv` 从仓库自编的全拼小词典回放选取相同的 6 条无错输入。两份按键分别发给全拼和小鹤双拼，目标、词典、每页 5 项及无上下文和学习的条件相同。可把 `dictionary` 换成上文同版本的白霜拼音基础档。
+
+```sh
+dictionary=benchmarks/fixtures/pinyin-smoke-v1.dict.yaml
+cargo run --release --locked -p axrime-bench -- \
+  "$dictionary" benchmarks/fixtures/pinyin-flypy-paired-v1.tsv 5000
+cargo run --release --locked -p axrime-bench -- --flypy \
+  "$dictionary" benchmarks/fixtures/flypy-paired-v1.tsv 5000
+```
+
+Apple M4、macOS 15.7.7、Rust 1.99.0 release 下串行交替运行 3 组。每组全拼采样 180,000 个按键，双拼采样 135,000 个。两个词典内逐条候选目标的首屏位次均一致，首选命中 4/6、首屏命中 5/6，MRR@5 为 0.7222。逐键延迟三轮中位数如下，首次音节索引建立在预热中完成。
+
+| 词典 | 改动前全拼 P95 / P99 | 改动后全拼 P95 / P99 | 小鹤双拼 P95 / P99 |
+| --- | ---: | ---: | ---: |
+| 自建词典 | 3.166 / 4.042 µs | 3.208 / 4.166 µs | 2.084 / 3.583 µs |
+| 白霜拼音基础档 | 71.292 / 90.000 µs | 71.792 / 91.083 µs | 36.333 / 41.250 µs |
+
+[会话回放](../crates/axrime-core/tests/flypy_session.rs)固定原始按键覆盖、预编辑光标、第二页选词、退格重新选择，以及分段选词写入全拼编码。两种布局产生不同的按键序列，各自逐键计时。更大语料上的候选质量和桌面端延迟仍待测量。
+
+### 小鹤内置布局与方案规则对照
+
+按[上游对照](librime-reference.md#小鹤双拼键位)固定 `double_pinyin_flypy.schema.yaml` 版本。将文件路径设为 `schema`，用同一 release 构建、词库和按键验证两种配置。
+
+```sh
+dictionary=benchmarks/fixtures/pinyin-smoke-v1.dict.yaml
+cases=benchmarks/fixtures/flypy-paired-v1.tsv
+cargo build --release --locked -p axrime-bench
+target/release/axrime-bench --flypy "$dictionary" "$cases" 5000
+target/release/axrime-bench --speller-algebra "$schema" "$dictionary" "$cases" 5000
+```
+
+Apple M4、macOS 15.7.7、Rust 1.99.0 release 下串行交替跑三组，每次采样 135,000 个按键。自建词典和白霜拼音基础档（373,172 条）上，两种配置的六条目标词位次分别一致，首选命中 4/6、首屏命中 5/6、MRR@5 为 0.7222。表中为三轮逐键分位数的中位数。方案解析和规则索引建立发生在逐键计时开始前。
+
+| 词典 | 内置小鹤 P95 / P99 | 加载小鹤方案规则 P95 / P99 |
+| --- | ---: | ---: |
+| 自建词典 | 2.125 / 3.500 µs | 2.167 / 3.625 µs |
+| 白霜拼音基础档 | 36.459 / 41.917 µs | 36.375 / 42.250 µs |
+
+### 简拼与模糊音
+
+使用[方案简拼与模糊音对照](librime-reference.md#方案简拼与模糊音)里的方案和词典。每页两项的会话回放核对原始范围、候选位次、翻页、分段选词、退格和上屏。七个目标在五项候选口径下的位次为 `1、2、3、1、1、1、1`，其中前三项是同一次 `nihao` 输入的三个词。
+
+同一台 Apple M4 复跑白霜基础档的既有六条配对用例，加入简拼与模糊拼写支持前后，默认全拼和加载小鹤方案的候选位次分别一致。三次串行交替的逐键 P95 中位数，全拼为 74.875 → 77.000 µs，加载小鹤方案为 40.125 → 39.917 µs。全拼和双拼每轮分别采样 180,000 和 135,000 个按键。
+
+在白霜基础档上另加载 `fuzz/^zi$/zhi/`、`abbrev/^([a-z]).+$/$1/`、`abbrev/^([zcs]h).+$/$1/`。四条探索用例中，`zhixun` 的「咨询」排第 1，`shj` 的「世界」排第 4，`nh` 的「你好」排第 7，`zhs` 的「张三」排第 53。单轮 70,000 键的核心 P95 为 378.750 µs。这组数据用于记录简拼候选增多后的基础排序和按键开销。
+
 ## 指标与计时
 
 | 输出 | 口径 |

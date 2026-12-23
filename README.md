@@ -2,7 +2,7 @@
 
 <img src="assets/icons/axrime.png" alt="AxRime 图标" width="112" height="112">
 
-AxRime 是用 Rust 实现的 Rime 风格输入法引擎。当前 CLI 支持码表输入、全拼分段选词和基础整句组合，设计以 `librime` 提交 `6ad1df9b` 为参考。
+AxRime 是用 Rust 实现的 Rime 风格输入法引擎。当前 CLI 支持码表输入、全拼和小鹤双拼的分段选词与整句组合，设计以 `librime` 提交 `6ad1df9b` 为参考。
 
 ## 运行码表示例
 
@@ -80,6 +80,28 @@ printf '%s\n' 'xian 2' "xi'an 1" 'nihao 2 1' | cargo run -q -p axrime-cli -- --p
 ### Emoji 关键词
 
 全拼首屏的完整候选命中常用关键词时，Emoji 跟在该词后面。比如 `kaixin` 的首选为「开心」时，第 2、3 位显示 😄、😊。`daxiao` 的前两项为「大小、大笑」时，第 3、4 位显示 🤣、😂。也可试试 `dianzan`（👍）、`aixin`（❤️）和 `shengrikuaile`（🎂、🎉）。按候选数字或点击上屏。
+
+## 运行小鹤双拼示例
+
+```sh
+printf '%s\n' 'nihc 2 1' "xi'an 1" 'uiji <PageDown> 1' 'nihc <Enter>' |
+  cargo run -q -p axrime-cli -- --flypy --page-size 2 \
+    benchmarks/fixtures/pinyin-smoke-v1.dict.yaml
+```
+
+这四组按键依次上屏「你好」「西安」「时机」和原码 `nihc`。用 `--flypy` 选择小鹤双拼，继续使用现有的全拼 `.dict.yaml`。预编辑显示实按键序列，候选显示规范拼音。支持末尾单键补全、撇号分隔和退格重选。日期时间、符号快捷码及中英混输目前在全拼模式下使用。
+
+## 从 Rime 方案读取拼写规则
+
+给 CLI 传入已有的 `double_pinyin_flypy.schema.yaml` 和一份带全拼编码的词典。以下示例将 `nihc` 上屏为「你好」。
+
+```sh
+printf 'nihc <Space>\n' | cargo run -q --locked -p axrime-cli -- \
+  --speller-algebra /path/to/double_pinyin_flypy.schema.yaml \
+  benchmarks/fixtures/pinyin-smoke-v1.dict.yaml
+```
+
+当前读取 `.schema.yaml` 里的 `speller.algebra` 列表，按顺序执行 `erase`、`derive`、`xform`、`xlit`、`abbrev` 和 `fuzz`。简拼和模糊音也可写成带 `abbrev` 或 `fuzz` 标签的 `derive`。候选显示词典中的规范拼音，预编辑显示原始按键。规则使用 Rust 正则语法，替换文本支持数字捕获，例如 `$1`。带 `correction` 标签的 `derive`、方案引用与补丁、桌面导入留到后续阶段。该入口与 `--pinyin`、`--flypy` 互斥。
 
 ## 运行上下文选词示例
 

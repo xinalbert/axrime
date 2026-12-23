@@ -1,7 +1,9 @@
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::HashSet};
 
 use crate::bigram::Continuations;
-use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary};
+use crate::dict::PhraseMatch;
+use crate::spelling::SpellingKind;
+use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary, PinyinLayout};
 
 use super::sentence::SentenceMode;
 use super::{ordered_candidates, sentence};
@@ -9,62 +11,84 @@ use super::{ordered_candidates, sentence};
 pub(crate) fn prepend_personal_matches(
     dictionary: &PinyinDictionary,
     input: &str,
+    layout: PinyinLayout,
     candidates: &mut Vec<Candidate>,
 ) -> usize {
     if input.is_empty() || input.ends_with('\'') {
         return 0;
     }
-    let graph = dictionary.graph(input);
+    let graph = dictionary.graph(input, layout);
     let entries = dictionary.lookup(&graph, 0);
     let matches = entries
         .into_iter()
-        .filter(|&(end, _)| end == input.len())
-        .map(|(end, entry)| (MatchKind::Exact, end, entry));
+        .filter(|word| word.end == input.len())
+        .map(|word| (dictionary_match_kind(word, input.len()), word));
     let mut personal = ordered_candidates(matches, dictionary.sort_order());
     if personal.is_empty() {
         return 0;
     }
+    let count = personal.partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
+    let approximate = personal.split_off(count);
     candidates.retain(|candidate| {
         candidate.input_range.end < input.len()
             || !personal.iter().any(|entry| candidate.text == entry.text)
     });
-    let count = personal.len();
+    if !approximate.is_empty() {
+        let full_text: HashSet<_> = candidates
+            .iter()
+            .chain(&personal)
+            .filter(|candidate| candidate.input_range.end == input.len())
+            .map(|candidate| candidate.text.clone())
+            .collect();
+        let full_count = candidates
+            .iter()
+            .take_while(|candidate| candidate.input_range.end == input.len())
+            .count();
+        candidates.splice(
+            full_count..full_count,
+            approximate
+                .into_iter()
+                .filter(|candidate| !full_text.contains(&candidate.text)),
+        );
+    }
     personal.append(candidates);
     *candidates = personal;
     count
 }
 
+fn dictionary_match_kind(word: PhraseMatch<'_>, input_len: usize) -> MatchKind {
+    match word.quality.kind {
+        SpellingKind::Normal if word.end == input_len => MatchKind::Exact,
+        SpellingKind::Normal => MatchKind::Partial,
+        SpellingKind::Fuzzy => MatchKind::FuzzySpelling,
+        SpellingKind::Abbreviation => MatchKind::Abbreviation,
+    }
+}
+
 pub(crate) fn translate(
     dictionary: &PinyinDictionary,
     input: &str,
+    layout: PinyinLayout,
     model: Option<&BigramModel>,
     previous_word: Option<&str>,
 ) -> Vec<Candidate> {
     if input.is_empty() {
         return Vec::new();
     }
-    let graph = dictionary.graph(input);
+    let graph = dictionary.graph(input, layout);
     let continuations = model.and_then(|model| model.after(previous_word?));
     let entries = dictionary.lookup(&graph, 0);
-    let matches = entries.iter().map(|&(end, entry)| {
-        let kind = if end == input.len() {
-            MatchKind::Exact
-        } else {
-            MatchKind::Partial
-        };
-        (kind, end, entry)
-    });
+    let matches = entries
+        .iter()
+        .map(|&word| (dictionary_match_kind(word, input.len()), word));
     let mut candidates = ordered_candidates(matches, dictionary.sort_order());
-    let has_exact = candidates
-        .first()
-        .is_some_and(|candidate| candidate.match_kind == MatchKind::Exact);
-    if has_exact {
-        let exact_count =
-            candidates.partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
+    let full_count =
+        candidates.partition_point(|candidate| candidate.input_range.end == input.len());
+    if full_count != 0 {
         if let Some(continuations) = continuations {
-            rank_by_context(&mut candidates[..exact_count], continuations);
+            rank_by_context(&mut candidates[..full_count], continuations);
         }
-        if exact_count < candidates.len() && !input.ends_with('\'') {
+        if full_count < candidates.len() && !input.ends_with('\'') {
             let sentences = sentence::compose(
                 dictionary,
                 &graph,
@@ -72,10 +96,10 @@ pub(crate) fn translate(
                 model,
                 continuations,
                 input.len(),
-                SentenceMode::AlongsideWords(&candidates[..exact_count]),
+                SentenceMode::AlongsideWords(&candidates[..full_count]),
             );
             // Keep the full matches and leading segmented choices in their existing slots.
-            let remaining_at = (exact_count + 2).min(candidates.len());
+            let remaining_at = (full_count + 2).min(candidates.len());
             candidates.splice(remaining_at..remaining_at, sentences);
         }
         return candidates;
@@ -95,7 +119,7 @@ pub(crate) fn translate(
     }
 
     // A trailing separator starts the next syllable. Keep the clean prefix choices while it is empty.
-    if input.ends_with('\'') {
+    if input.ends_with('\'') || !dictionary.uses_full_pinyin(layout) {
         return candidates;
     }
     let Some(graph) = dictionary.correction_graph(input, &graph) else {
@@ -105,8 +129,16 @@ pub(crate) fn translate(
     let entries = dictionary.lookup(&graph, 0);
     let matches = entries
         .iter()
-        .filter(|&&(end, _)| end == target)
-        .map(|&(_, entry)| (MatchKind::Correction, input.len(), entry));
+        .filter(|word| word.end == target)
+        .map(|&word| {
+            (
+                MatchKind::Correction,
+                PhraseMatch {
+                    end: input.len(),
+                    ..word
+                },
+            )
+        });
     let mut corrected = ordered_candidates(matches, dictionary.sort_order());
     if corrected.is_empty() {
         let sentences = sentence::compose(
@@ -141,6 +173,7 @@ fn insert_sentences(candidates: &mut Vec<Candidate>, sentences: Vec<Candidate>) 
 pub(crate) fn add_fallback(
     dictionary: &PinyinDictionary,
     input: &str,
+    layout: PinyinLayout,
     model: Option<&BigramModel>,
     previous_word: Option<&str>,
     candidates: &mut Vec<Candidate>,
@@ -154,13 +187,13 @@ pub(crate) fn add_fallback(
     }
     let mut partial = Vec::new();
     if !input.ends_with('\'') {
-        let graph = dictionary.fuzzy_graph(input);
+        let graph = dictionary.fuzzy_graph(input, layout);
         let entries = dictionary.lookup(&graph, 0);
         let mut fuzzy = ordered_candidates(
             entries
                 .iter()
-                .filter(|&&(end, _)| end == input.len())
-                .map(|&(end, entry)| (MatchKind::Fuzzy, end, entry)),
+                .filter(|word| word.end == input.len())
+                .map(|&word| (MatchKind::Fuzzy, word)),
             dictionary.sort_order(),
         );
         let continuations = model.and_then(|model| model.after(previous_word?));
@@ -179,9 +212,7 @@ pub(crate) fn add_fallback(
         }
         if fuzzy.is_empty() && candidates.is_empty() {
             partial = ordered_candidates(
-                entries
-                    .into_iter()
-                    .map(|(end, entry)| (MatchKind::Fuzzy, end, entry)),
+                entries.into_iter().map(|word| (MatchKind::Fuzzy, word)),
                 dictionary.sort_order(),
             );
         }

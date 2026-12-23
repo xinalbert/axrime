@@ -7,12 +7,14 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use axrime_core::{BigramModel, Candidate, Engine, KeyEvent, PinyinDictionary, Session};
+use axrime_core::{
+    BigramModel, Candidate, Engine, KeyEvent, PinyinDictionary, PinyinLayout, Session,
+    SpellingAlgebra,
+};
 
 const PAGE_SIZE: usize = 5;
 const DEFAULT_REPEATS: usize = 1_000;
-const USAGE: &str =
-    "Usage: axrime-bench [--bigram MODEL.tsv] [--mixed] DICTIONARY CASES.tsv [REPEATS]";
+const USAGE: &str = "Usage: axrime-bench [--bigram MODEL.tsv] [--mixed | --flypy | --speller-algebra SCHEMA.yaml] DICTIONARY CASES.tsv [REPEATS]";
 
 struct Case<'a> {
     id: &'a str,
@@ -76,9 +78,7 @@ fn parse_cases(source: &str) -> Result<Vec<Case<'_>>, String> {
                 .bytes()
                 .all(|key| key.is_ascii_lowercase() || key == b'\'')
         {
-            return Err(format!(
-                "line {line_number}: invalid full-pinyin keystrokes"
-            ));
+            return Err(format!("line {line_number}: invalid pinyin keystrokes"));
         }
         cases.push(Case {
             id,
@@ -196,16 +196,30 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
     let mut bigram_path = None;
     let mut mixed = false;
+    let mut flypy = false;
+    let mut algebra_path = None;
     let dictionary_path = loop {
         let arg = args.next().ok_or(USAGE)?;
         if arg == "--bigram" && bigram_path.is_none() {
             bigram_path = Some(args.next().ok_or(USAGE)?);
         } else if arg == "--mixed" && !mixed {
             mixed = true;
+        } else if arg == "--flypy" && !flypy {
+            flypy = true;
+        } else if arg == "--speller-algebra" && algebra_path.is_none() {
+            algebra_path = Some(args.next().ok_or(USAGE)?);
         } else {
             break arg;
         }
     };
+    if [flypy, mixed, algebra_path.is_some()]
+        .into_iter()
+        .filter(|&enabled| enabled)
+        .count()
+        > 1
+    {
+        return Err("choose one of --mixed, --flypy or --speller-algebra".into());
+    }
     let cases_path = args.next().ok_or(USAGE)?;
     let repeats = match args.next() {
         Some(arg) => arg
@@ -238,18 +252,29 @@ fn run() -> Result<(), Box<dyn Error>> {
     let dictionary_source = read_source(dictionary_path)?;
     let dictionary = PinyinDictionary::parse(&dictionary_source)
         .map_err(|error| format!("{}: {error}", dictionary_path.display()))?;
+    let (dictionary, mode) = if let Some(path) = algebra_path.as_deref().map(Path::new) {
+        let algebra = SpellingAlgebra::from_schema_yaml(&read_source(path)?)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        (dictionary.with_spelling_algebra(algebra), "algebra")
+    } else if flypy {
+        (dictionary, "flypy")
+    } else {
+        (dictionary, "pinyin")
+    };
     let engine = match bigram {
         Some(model) => Engine::new_pinyin_with_bigram(dictionary, PAGE_SIZE, model)?,
         None => Engine::new_pinyin(dictionary, PAGE_SIZE)?,
     };
-    let engine = if mixed {
+    let engine = if flypy {
+        engine.with_pinyin_layout(PinyinLayout::Flypy)
+    } else if mixed {
         engine.with_mixed_input()
     } else {
         engine
     };
     let dictionary_load_ms = start.elapsed().as_secs_f64() * 1_000.0;
     println!(
-        "engine=axrime\tversion={}\tmode=pinyin\tpage_size={PAGE_SIZE}\trepeats={repeats}\tbigram={bigram_path:?}\tmixed={mixed}",
+        "engine=axrime\tversion={}\tmode={mode}\tpage_size={PAGE_SIZE}\trepeats={repeats}\tbigram={bigram_path:?}\tmixed={mixed}",
         env!("CARGO_PKG_VERSION"),
     );
     println!(

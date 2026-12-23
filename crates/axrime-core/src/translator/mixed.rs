@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary};
+use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary, PinyinLayout};
 
 use super::script;
 
@@ -108,7 +108,7 @@ fn next_term<'a>(input: &'a str, dictionary: &PinyinDictionary) -> Option<Englis
                 });
             }
             let can_spell_pinyin = dictionary
-                .graph(code)
+                .graph(code, PinyinLayout::Full)
                 .iter()
                 .any(|edges| edges.iter().any(|edge| edge.end == code.len()));
             if !code.is_empty() && !can_spell_pinyin {
@@ -130,7 +130,7 @@ fn chinese_segment(
     model: Option<&BigramModel>,
     previous_word: Option<&str>,
 ) -> Option<Candidate> {
-    script::translate(dictionary, pinyin, model, previous_word)
+    script::translate(dictionary, pinyin, PinyinLayout::Full, model, previous_word)
         .into_iter()
         .find(|word| {
             word.input_range.end == pinyin.len()

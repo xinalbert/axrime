@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 
 use crate::bigram::Continuations;
-use crate::dict::Entry;
+use crate::dict::{Entry, PhraseMatch};
 use crate::spelling::Edge;
 use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary};
 
@@ -60,7 +60,7 @@ impl<'a> Frontier<'a> {
 pub(super) fn compose(
     dictionary: &PinyinDictionary,
     graph: &[Vec<Edge>],
-    first_matches: &[(usize, &Entry)],
+    first_matches: &[PhraseMatch<'_>],
     model: Option<&BigramModel>,
     initial_continuations: Option<&Continuations>,
     raw_len: usize,
@@ -94,11 +94,21 @@ pub(super) fn compose(
             later_matches = dictionary.lookup(graph, start);
             later_matches.as_slice()
         };
-        for (match_index, &(end, entry)) in matches.iter().enumerate() {
+        for (
+            match_index,
+            &PhraseMatch {
+                end,
+                entry,
+                quality,
+            },
+        ) in matches.iter().enumerate()
+        {
             if start == 0 && end == input_end {
                 continue;
             }
-            let weight = entry.weight.abs().ln_1p().copysign(entry.weight) - normalizer;
+            let weight = entry.weight.abs().ln_1p().copysign(entry.weight)
+                - normalizer
+                - quality.log_penalty();
             let last_word =
                 model.and_then(|model| model.after(&entry.text).map(|_| entry.text.as_ref()));
             let paths = future[end - start - 1].paths_for(last_word);

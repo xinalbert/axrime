@@ -1,3 +1,4 @@
+use crate::dict::PhraseMatch;
 use crate::{Candidate, MatchKind, TableDictionary};
 
 use super::ordered_candidates;
@@ -13,7 +14,14 @@ pub(crate) fn translate(dictionary: &TableDictionary, input: &str) -> Vec<Candid
         } else {
             MatchKind::Completion
         };
-        (kind, input.len(), entry)
+        (
+            kind,
+            PhraseMatch {
+                end: input.len(),
+                entry,
+                quality: Default::default(),
+            },
+        )
     });
     ordered_candidates(matches, dictionary.sort_order())
 }

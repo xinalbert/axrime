@@ -1,0 +1,7 @@
+id	group	keys	expected
+xi-separated	clean	xi'an	西安
+hello	sentence	nihc	你好
+hello-world	sentence	nihcuijp	你好世界
+homophone-in-page	ambiguity	uiji	时机
+homophone-beyond-page	ambiguity	uiji	石鸡
+typed-zhong	clean	vs	中

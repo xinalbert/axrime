@@ -13,6 +13,10 @@ pub enum MatchKind {
     Correction,
     /// A full or partial reading from abbreviated or unfinished pinyin syllables.
     Fuzzy,
+    /// A dictionary match using a schema's fuzzy spelling rule.
+    FuzzySpelling,
+    /// A dictionary match using a schema's abbreviation rule.
+    Abbreviation,
     /// Raw input offered as a candidate when the dictionary has no reading.
     Literal,
     /// A date, time or symbol produced by a full shortcut code.

@@ -1,4 +1,20 @@
 use std::collections::HashMap;
+use std::sync::OnceLock;
+
+mod algebra;
+mod flypy;
+
+use algebra::AlgebraIndex;
+pub use algebra::{SpellingAlgebra, SpellingAlgebraError};
+use flypy::FlypyIndex;
+
+/// Layout used to spell words from a full-pinyin dictionary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PinyinLayout {
+    #[default]
+    Full,
+    Flypy,
+}
 
 pub(crate) type SyllableId = usize;
 
@@ -9,6 +25,61 @@ const MAX_FUZZY_PREFIX_LEN: usize = 5;
 pub(crate) struct Edge {
     pub end: usize,
     pub syllable: SyllableId,
+    pub quality: SpellingQuality,
+}
+
+impl Edge {
+    fn new(end: usize, syllable: SyllableId) -> Self {
+        Self {
+            end,
+            syllable,
+            quality: SpellingQuality::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum SpellingKind {
+    #[default]
+    Normal,
+    Fuzzy,
+    Abbreviation,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SpellingQuality {
+    pub kind: SpellingKind,
+    pub penalties: u32,
+}
+
+impl SpellingQuality {
+    pub fn combine(self, other: Self) -> Self {
+        Self {
+            kind: self.kind.max(other.kind),
+            penalties: self.penalties.saturating_add(other.penalties),
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.kind = self.kind.min(other.kind);
+        self.penalties = self.penalties.min(other.penalties);
+    }
+
+    pub fn adjusted_weight(self, weight: f64) -> f64 {
+        if self.penalties == 0 || weight == 0.0 {
+            return weight;
+        }
+        let factor = 0.5_f64.powi(self.penalties.min(1075) as i32);
+        if weight.is_sign_positive() {
+            weight * factor
+        } else {
+            weight / factor
+        }
+    }
+
+    pub fn log_penalty(self) -> f64 {
+        f64::from(self.penalties) * std::f64::consts::LN_2
+    }
 }
 
 #[derive(Debug, Default)]
@@ -16,9 +87,28 @@ pub(crate) struct SyllableIndex {
     ids: HashMap<String, SyllableId>,
     prefixes: HashMap<Box<str>, Vec<SyllableId>>,
     max_len: usize,
+    flypy: OnceLock<Box<FlypyIndex>>,
+    projected: Option<Box<Projection>>,
+}
+
+#[derive(Debug)]
+struct Projection {
+    algebra: SpellingAlgebra,
+    index: AlgebraIndex,
 }
 
 impl SyllableIndex {
+    pub(crate) fn apply_algebra(&mut self, algebra: SpellingAlgebra) {
+        let index = AlgebraIndex::new(&self.ids, &algebra);
+        self.projected = Some(Box::new(Projection { algebra, index }));
+    }
+
+    pub(crate) fn algebra(&self) -> Option<&SpellingAlgebra> {
+        self.projected
+            .as_ref()
+            .map(|projection| &projection.algebra)
+    }
+
     pub(crate) fn intern(&mut self, syllable: &str) -> SyllableId {
         if let Some(&id) = self.ids.get(syllable) {
             return id;
@@ -36,12 +126,17 @@ impl SyllableIndex {
     }
 
     /// Keep every syllable edge reachable from the beginning of the input.
-    pub(crate) fn graph(&self, input: &str) -> Vec<Vec<Edge>> {
-        self.build_graph(input, false)
-    }
-
-    pub(crate) fn fuzzy_graph(&self, input: &str) -> Vec<Vec<Edge>> {
-        self.build_graph(input, true)
+    pub(crate) fn graph(&self, input: &str, layout: PinyinLayout, fuzzy: bool) -> Vec<Vec<Edge>> {
+        match layout {
+            PinyinLayout::Full => match &self.projected {
+                Some(projection) => projection.index.graph(input, fuzzy),
+                None => self.build_graph(input, fuzzy),
+            },
+            PinyinLayout::Flypy => self
+                .flypy
+                .get_or_init(|| Box::new(FlypyIndex::new(&self.ids)))
+                .graph(input, fuzzy),
+        }
     }
 
     fn build_graph(&self, input: &str, fuzzy: bool) -> Vec<Vec<Edge>> {
@@ -71,7 +166,7 @@ impl SyllableIndex {
                     if let Some(syllables) = self.prefixes.get(prefix) {
                         reachable[end] = true;
                         edges[start]
-                            .extend(syllables.iter().map(|&syllable| Edge { end, syllable }));
+                            .extend(syllables.iter().map(|&syllable| Edge::new(end, syllable)));
                     }
                 }
             }
@@ -96,7 +191,7 @@ impl SyllableIndex {
                     clean_suffix[start] = true;
                     graph[2 * start + 1].push(Edge {
                         end: 2 * edge.end + 1,
-                        syllable: edge.syllable,
+                        ..edge
                     });
                 }
             }
@@ -114,7 +209,7 @@ impl SyllableIndex {
                 clean_prefix[edge.end] = true;
                 outgoing.push(Edge {
                     end: 2 * edge.end,
-                    syllable: edge.syllable,
+                    ..*edge
                 });
             }
             let max_raw_len = self.max_len.min(MAX_CORRECTED_SYLLABLE_LEN) + 1;
@@ -125,10 +220,7 @@ impl SyllableIndex {
                 }
                 for syllable in self.corrections(&input[start..syllable_end]) {
                     has_correction = true;
-                    outgoing.push(Edge {
-                        end: 2 * end + 1,
-                        syllable,
-                    });
+                    outgoing.push(Edge::new(2 * end + 1, syllable));
                 }
             }
         }
@@ -139,7 +231,7 @@ impl SyllableIndex {
         letter_ends(input, start, self.max_len).filter_map(move |syllable_end| {
             let &syllable = self.ids.get(&input[start..syllable_end])?;
             let end = skip_separator(input, syllable_end);
-            Some(Edge { end, syllable })
+            Some(Edge::new(end, syllable))
         })
     }
 
@@ -200,7 +292,7 @@ mod tests {
         let gan = index.intern("gan");
         let an = index.intern("an");
 
-        let edges = index.graph("changan");
+        let edges = index.graph("changan", PinyinLayout::Full, false);
         let outgoing = |start: usize| {
             edges[start]
                 .iter()

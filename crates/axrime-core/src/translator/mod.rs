@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::dict::{Entry, SortOrder};
+use crate::dict::{PhraseMatch, SortOrder};
 use crate::{Candidate, MatchKind};
 
 pub(crate) mod emoji;
@@ -13,32 +13,37 @@ pub(crate) mod table;
 pub(crate) mod utility;
 
 fn ordered_candidates<'a>(
-    matches: impl IntoIterator<Item = (MatchKind, usize, &'a Entry)>,
+    matches: impl IntoIterator<Item = (MatchKind, PhraseMatch<'a>)>,
     sort_order: SortOrder,
 ) -> Vec<Candidate> {
-    let mut matches: Vec<_> = matches.into_iter().collect();
+    let mut matches: Vec<_> = matches
+        .into_iter()
+        .map(|(kind, word)| (kind, word, word.quality.adjusted_weight(word.entry.weight)))
+        .collect();
     let is_completion = |kind| kind == MatchKind::Completion;
     matches.sort_unstable_by(
-        |(left_kind, left_end, left), (right_kind, right_end, right)| {
-            right_end
-                .cmp(left_end)
+        |(left_kind, left, left_weight), (right_kind, right, right_weight)| {
+            right
+                .end
+                .cmp(&left.end)
                 .then_with(|| is_completion(*left_kind).cmp(&is_completion(*right_kind)))
                 .then_with(|| match sort_order {
-                    SortOrder::ByWeight => right.weight.total_cmp(&left.weight),
+                    SortOrder::ByWeight => right_weight.total_cmp(left_weight),
                     SortOrder::Original => std::cmp::Ordering::Equal,
                 })
-                .then_with(|| left.source_index.cmp(&right.source_index))
+                .then_with(|| left.quality.penalties.cmp(&right.quality.penalties))
+                .then_with(|| left.entry.source_index.cmp(&right.entry.source_index))
         },
     );
 
     let mut seen = HashSet::new();
     matches
         .into_iter()
-        .filter(|(_, end, entry)| seen.insert((entry.text.as_ref(), *end)))
-        .map(|(match_kind, end, entry)| Candidate {
-            text: Arc::clone(&entry.text),
-            code: Arc::clone(&entry.code),
-            input_range: 0..end,
+        .filter(|(_, word, _)| seen.insert((word.entry.text.as_ref(), word.end)))
+        .map(|(match_kind, word, _)| Candidate {
+            text: Arc::clone(&word.entry.text),
+            code: Arc::clone(&word.entry.code),
+            input_range: 0..word.end,
             match_kind,
         })
         .collect()
