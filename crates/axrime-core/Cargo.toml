@@ -6,12 +6,18 @@ rust-version.workspace = true
 license-file.workspace = true
 
 [dependencies]
-blake3 = { version = "1.8", features = ["pure"] }
+blake3 = { version = "1.8", features = ["rayon"] }
 chinese-lunisolar-calendar = { version = "=0.2.2", default-features = false }
 jiff = "1.1"
 memmap2 = "0.9"
+rayon-core = "1.13"
 regex = "1"
 rust_decimal = { version = "1.43", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
+simdutf8 = "0.1.5"
 tempfile = "3"
+
+# Enable BLAKE3's NEON backend on Apple Silicon and retain the pure Rust build elsewhere.
+[target.'cfg(not(all(target_arch = "aarch64", target_os = "macos")))'.dependencies]
+blake3 = { version = "1.8", features = ["pure"] }

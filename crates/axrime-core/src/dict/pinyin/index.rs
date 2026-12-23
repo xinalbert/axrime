@@ -18,6 +18,8 @@ const ENTRY_SIZE: usize = 28;
 const NODE_SIZE: usize = 16;
 const EDGE_SIZE: usize = 8;
 const STRING_SIZE: usize = 8;
+const PARALLEL_CHECKSUM_MIN_BYTES: usize = 1024 * 1024;
+const PARALLEL_VALIDATION_MIN_ENTRIES: usize = 100_000;
 // A versioned envelope holds the index length, YAML length, and YAML digest.
 // The index and the original YAML follow, with independently checked contents.
 const DICTIONARY_MAGIC: &[u8; 8] = b"AXDICT\x01\0";
@@ -344,7 +346,7 @@ fn decode(bytes: Mmap, stamp: blake3::Hash) -> io::Result<PinyinDictionary> {
         .ok_or_else(|| invalid("truncated index header"))?;
     if &header[..8] != MAGIC
         || &header[8..40] != stamp.as_bytes()
-        || &header[40..METADATA_OFFSET] != blake3::hash(&bytes[METADATA_OFFSET..]).as_bytes()
+        || &header[40..METADATA_OFFSET] != index_checksum(&bytes[METADATA_OFFSET..]).as_bytes()
     {
         return Err(invalid("stale or invalid pinyin index"));
     }
@@ -375,19 +377,14 @@ fn decode(bytes: Mmap, stamp: blake3::Hash) -> io::Result<PinyinDictionary> {
         entries: take(96, ENTRY_SIZE)?,
         strings: start..bytes.len(),
     };
-    let strings = str::from_utf8(&bytes[sections.strings.clone()]).map_err(invalid)?;
-    let pool_string = |record, offset| {
-        strings
-            .get(range(record, offset))
-            .ok_or_else(|| invalid("invalid pinyin index string range"))
-    };
-    let name = pool_string(header, 100)?.to_owned();
-    let version = pool_string(header, 108)?.to_owned();
+    let strings = simdutf8::basic::from_utf8(&bytes[sections.strings.clone()]).map_err(invalid)?;
+    let name = pool_string(strings, header, 100)?.to_owned();
+    let version = pool_string(strings, header, 108)?.to_owned();
 
     let mut syllables = SyllableIndex::default();
     let (spellings, _) = bytes[sections.syllables.clone()].as_chunks::<STRING_SIZE>();
     for (id, spelling) in spellings.iter().enumerate() {
-        let spelling = pool_string(spelling, 0)?;
+        let spelling = pool_string(strings, spelling, 0)?;
         if spelling.is_empty()
             || !spelling.bytes().all(|byte| byte.is_ascii_lowercase())
             || syllables.intern(spelling) != id
@@ -399,10 +396,65 @@ fn decode(bytes: Mmap, stamp: blake3::Hash) -> io::Result<PinyinDictionary> {
     if view.nodes.is_empty() {
         return Err(invalid("missing pinyin index root"));
     }
+
+    validate_structure(&view, spellings.len())?;
+
+    Ok(PinyinDictionary {
+        name,
+        version,
+        sort_order,
+        sentence_weight_normalizer,
+        syllables,
+        index: PhraseIndex::Mapped(Box::new(Index { bytes, sections })),
+    })
+}
+
+fn index_checksum(bytes: &[u8]) -> blake3::Hash {
+    if bytes.len() < PARALLEL_CHECKSUM_MIN_BYTES {
+        return blake3::hash(bytes);
+    }
+    blake3::Hasher::new().update_rayon(bytes).finalize()
+}
+
+fn validate_structure(view: &View<'_>, syllable_count: usize) -> io::Result<()> {
+    let count = view.entries.len();
+    if count < PARALLEL_VALIDATION_MIN_ENTRIES {
+        validate_entries(view, 0..count)?;
+        return validate_trie(view, syllable_count);
+    }
+
+    let first = count / 3;
+    let second = 2 * first;
+    let ((beginning, middle), (end, trie)) = rayon_core::join(
+        || {
+            rayon_core::join(
+                || validate_entries(view, 0..first),
+                || validate_entries(view, first..second),
+            )
+        },
+        || {
+            rayon_core::join(
+                || validate_entries(view, second..count),
+                || validate_trie(view, syllable_count),
+            )
+        },
+    );
+    beginning?;
+    middle?;
+    end?;
+    trie
+}
+
+fn validate_entries(view: &View<'_>, span: Range<usize>) -> io::Result<()> {
     let mut previous = None;
-    for record in view.entries {
-        let text = pool_string(record, 0)?;
-        let code = pool_string(record, 8)?;
+    // Check ordering across chunk boundaries as well as within each chunk.
+    if span.start > 0 {
+        let record = &view.entries[span.start - 1];
+        previous = Some((pool_string(view.strings, record, 8)?, number(record, 24)));
+    }
+    for record in &view.entries[span] {
+        let text = pool_string(view.strings, record, 0)?;
+        let code = pool_string(view.strings, record, 8)?;
         let entry = view.entry(record);
         let key = (code, entry.source_index());
         if text.is_empty()
@@ -414,6 +466,10 @@ fn decode(bytes: Mmap, stamp: blake3::Hash) -> io::Result<PinyinDictionary> {
         }
         previous = Some(key);
     }
+    Ok(())
+}
+
+fn validate_trie(view: &View<'_>, syllable_count: usize) -> io::Result<()> {
     for id in 0..view.nodes.len() {
         let node = view.node(id);
         if view.entries.get(node.entries).is_none() {
@@ -427,7 +483,7 @@ fn decode(bytes: Mmap, stamp: blake3::Hash) -> io::Result<PinyinDictionary> {
         for record in outgoing {
             let syllable = number(record, 0);
             let target = number(record, 4);
-            if syllable >= spellings.len()
+            if syllable >= syllable_count
                 || previous.is_some_and(|previous| previous >= syllable)
                 || target <= id
                 || target >= view.nodes.len()
@@ -438,14 +494,13 @@ fn decode(bytes: Mmap, stamp: blake3::Hash) -> io::Result<PinyinDictionary> {
         }
     }
 
-    Ok(PinyinDictionary {
-        name,
-        version,
-        sort_order,
-        sentence_weight_normalizer,
-        syllables,
-        index: PhraseIndex::Mapped(Box::new(Index { bytes, sections })),
-    })
+    Ok(())
+}
+
+fn pool_string<'a>(strings: &'a str, record: &[u8], offset: usize) -> io::Result<&'a str> {
+    strings
+        .get(range(record, offset))
+        .ok_or_else(|| invalid("invalid pinyin index string range"))
 }
 
 fn view<'a>(bytes: &'a [u8], sections: &Sections, strings: &'a str) -> View<'a> {
@@ -583,6 +638,38 @@ mod tests {
         fs::write(&path, &original[..DICTIONARY_HEADER_SIZE]).unwrap();
         assert!(PinyinDictionary::load(&path).is_err());
         assert!(first.contains_phrase("早上好☀️", "zao shang hao"));
+    }
+
+    #[test]
+    fn parallel_validation_checks_entry_order_between_chunks() {
+        let count = PARALLEL_VALIDATION_MIN_ENTRIES;
+        let mut entries = vec![[0; ENTRY_SIZE]; count];
+        for (index, record) in entries.iter_mut().enumerate() {
+            record[4..8].copy_from_slice(&3u32.to_le_bytes());
+            record[8..12].copy_from_slice(&3u32.to_le_bytes());
+            record[12..16].copy_from_slice(&5u32.to_le_bytes());
+            record[24..].copy_from_slice(&encode_number(index).unwrap());
+        }
+        let validate = |entries: &[[u8; ENTRY_SIZE]]| {
+            validate_structure(
+                &View {
+                    nodes: &[[0; NODE_SIZE]],
+                    edges: &[],
+                    entries,
+                    strings: "你ni",
+                },
+                1,
+            )
+        };
+        validate(&entries).unwrap();
+
+        for boundary in [count / 3, 2 * (count / 3)] {
+            entries[boundary][24..].copy_from_slice(&encode_number(boundary - 1).unwrap());
+            let error = validate(&entries).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(error.to_string(), "invalid pinyin index entry");
+            entries[boundary][24..].copy_from_slice(&encode_number(boundary).unwrap());
+        }
     }
 
     #[test]

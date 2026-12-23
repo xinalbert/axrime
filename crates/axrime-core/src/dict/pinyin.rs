@@ -304,11 +304,16 @@ fn lookup<'a>(
 }
 
 pub(crate) fn validate_pinyin_code(code: &str) -> Result<(), &'static str> {
-    if code.split(' ').all(|syllable| {
-        !syllable.is_empty() && syllable.bytes().all(|byte| byte.is_ascii_lowercase())
-    }) {
-        Ok(())
-    } else {
-        Err("pinyin code must contain lowercase syllables separated by single spaces")
+    const ERROR: &str = "pinyin code must contain lowercase syllables separated by single spaces";
+    let mut in_syllable = false;
+    for byte in code.bytes() {
+        if byte.is_ascii_lowercase() {
+            in_syllable = true;
+        } else if byte == b' ' && in_syllable {
+            in_syllable = false;
+        } else {
+            return Err(ERROR);
+        }
     }
+    if in_syllable { Ok(()) } else { Err(ERROR) }
 }
