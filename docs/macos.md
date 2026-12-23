@@ -15,15 +15,7 @@ sh scripts/check-macos.sh
 
 ## 安装与验收
 
-运行 `sh scripts/package-macos.sh` 生成 `target/` 下的本地测试安装包。安装包将 AxRime 放入 `/Library/Input Methods`，并尝试在当前登录用户的桌面会话中注册输入源。覆盖安装时，安装包会重启该用户正在运行的 AxRime。
-
-也可以手动安装到当前用户的输入法目录。
-
-```sh
-mkdir -p "$HOME/Library/Input Methods"
-ditto target/AxRime.app "$HOME/Library/Input Methods/AxRime.app"
-"$HOME/Library/Input Methods/AxRime.app/Contents/MacOS/AxRime" --register
-```
+双击 AxRime 的 `.pkg` 安装包，按安装器提示完成安装或升级。同一个包内含简体中文和英文欢迎页。从源码生成本地测试安装包时，运行 `sh scripts/package-macos.sh`，生成的 `.pkg` 位于 `target/`。安装包将 `AxRime.app` 放入 `/Library/Input Methods`，并尝试在当前登录用户的桌面会话中注册输入源。覆盖安装时，安装包会重启该用户正在运行的 AxRime。
 
 系统识别输入源后，在「系统设置 → 键盘 → 输入源 → 编辑 → ＋ → 简体中文」添加 **AxRime - Pinyin**（**AxRime 拼音**），点击 **完成** 保存，然后从输入菜单选择 AxRime。在 TextEdit 的新文档键入 `nihao`，确认输入位置显示预编辑、候选窗显示「你好」，按空格提交。再键入 `hao`，用鼠标点选「好」。切换到浏览器的空白输入框，确认预编辑从空状态开始，Command-A 等快捷键仍由当前应用处理。对未完成的拼音，本原型在离开输入焦点或收到系统结束组字请求时取消。
 
@@ -45,6 +37,16 @@ AxRime 激活时，从菜单栏的输入菜单选 **打开 AxRime 设置…**，
 
 在候选窗外观中可以调整编号与候选文字的垂直对齐，默认居中。候选换行时，编号与第一行对齐。保存后的设置在下一次开始输入时生效。
 
-在本机 macOS 15.7.7 上，从当前用户目录安装时，系统能枚举 `im.axrime.inputmethod.AxRime.Pinyin`。一次桌面会话验证中，即使拼音模式报告已启用且可选，父输入源仍处于禁用状态，实际切换返回 `-50`。从系统目录安装并在键盘设置里添加、保存后，已确认可以切换。用 `--register-only` 可单独检查系统是否枚举到输入源，`--register` 还会重新查询应用和拼音模式的启用状态。
-
 默认构建内置测试用小词典，词条范围见 [mini_pinyin.dict.yaml](../crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml)。
+
+## 开发调试时手动注册输入源
+
+调试输入源注册时，可以将构建产物复制到当前用户的输入法目录。
+
+```sh
+mkdir -p "$HOME/Library/Input Methods"
+ditto target/AxRime.app "$HOME/Library/Input Methods/AxRime.app"
+"$HOME/Library/Input Methods/AxRime.app/Contents/MacOS/AxRime" --register
+```
+
+在本机 macOS 15.7.7 上，从当前用户目录安装时，系统能枚举 `im.axrime.inputmethod.AxRime.Pinyin`。一次桌面会话验证中，即使拼音模式报告已启用且可选，父输入源仍处于禁用状态，实际切换返回 `-50`。从系统目录安装并在键盘设置里添加、保存后，已确认可以切换。用 `--register-only` 可单独检查系统是否枚举到输入源，`--register` 还会重新查询应用和拼音模式的启用状态。

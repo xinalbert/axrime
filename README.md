@@ -141,7 +141,7 @@ sh scripts/check.sh
 
 ## 系统输入法原型
 
-- [macOS](docs/macos.md) 使用 InputMethodKit，运行 `sh scripts/check-macos.sh` 验证。
+- [macOS](docs/macos.md#安装与验收) 使用 `.pkg` 安装或升级。开发时运行 `sh scripts/check-macos.sh` 验证 InputMethodKit 接入。
 - [Linux](docs/linux.md) 支持 GNOME 的 IBus 和 KDE Plasma 的 Fcitx 5 Wayland / Qt 接入。
 - [Windows](docs/windows.md) 使用 TSF，在桌面应用中接收按键、预编辑和上屏。
 

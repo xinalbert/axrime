@@ -25,7 +25,8 @@ pkgbuild --root "$stage/payload" --component-plist "$stage/components.plist" \
 cat > "$stage/Distribution.xml" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>AxRime $version 测试版</title>
+    <title>AxRime $version</title>
+    <welcome file="Welcome.html" mime-type="text/html"/>
     <options customize="never" require-scripts="false" hostArchitectures="$arch"/>
     <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
     <volume-check>
@@ -45,6 +46,7 @@ cat > "$stage/Distribution.xml" <<EOF
 EOF
 
 package="AxRime-$version-test-$build-macos-$arch.pkg"
-productbuild --distribution "$stage/Distribution.xml" --package-path "$stage" "$stage/$package"
+productbuild --distribution "$stage/Distribution.xml" --package-path "$stage" \
+    --resources scripts/macos-package-resources "$stage/$package"
 mv "$stage/$package" "target/$package"
 printf '%s\n' "$PWD/target/$package"

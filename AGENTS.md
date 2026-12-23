@@ -8,6 +8,11 @@
 - 代码改动完成后运行 `sh scripts/check.sh`。涉及 Rust 版本或依赖时，用 Rust 1.88 再跑一遍工作区测试。
 - 只把已验证且能复用的经验写入 [经验索引](docs/lessons/README.md) 对应条目。应用范围广的约束留在本文件，具体行为由测试固定，排查记录留在对应条目。
 
+## macOS 安装与交付
+
+- 面向用户的 macOS 安装、升级和试用版本统一交付 `.pkg`。使用 `sh scripts/package-macos.sh` 构建，并在交付时提供生成的安装包路径。
+- `AxRime.app` 是安装包内的输入法组件，由 `.pkg` 安装到 `/Library/Input Methods`。直接使用 `target/AxRime.app` 的操作仅用于开发调试。
+
 ## 模块与用户数据
 
 - `crates/axrime-core` 负责词典、候选和输入会话。`crates/axrime-cli` 负责输入输出适配，`crates/axrime-bench` 负责评测回放，两者均通过公开 API 调用核心。组件优先在核心内按职责组织，有实际调用需求时再抽取公共接口或独立 crate。
