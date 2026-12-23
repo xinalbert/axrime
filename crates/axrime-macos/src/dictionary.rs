@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use axrime_config::{DEFAULT_CANDIDATE_COUNT, SettingsStore};
-use axrime_core::{Engine, PinyinDictionary};
+use axrime_core::{Engine, EnglishDictionary, PinyinDictionary};
 
 #[derive(PartialEq, Eq)]
 struct FileRevision {
@@ -54,9 +54,11 @@ impl DictionaryEngine {
             None
         });
         let store = store.map(|store| SettingsStore::new(store.path().to_path_buf()));
+        let bundled = bundled_directory();
         let current = Arc::new(RwLock::new(load_engine(
             selected_path(&selected),
             store.as_ref(),
+            bundled.as_deref(),
         )?));
         let (redeploy, requests) = mpsc::sync_channel(1);
         let engine = Arc::clone(&current);
@@ -66,6 +68,7 @@ impl DictionaryEngine {
                 watch_dictionary(
                     paths.as_slice().as_flattened(),
                     store.as_ref(),
+                    bundled.as_deref(),
                     engine,
                     selected,
                     requests,
@@ -92,6 +95,7 @@ impl DictionaryEngine {
 fn watch_dictionary(
     paths: &[PathBuf],
     store: Option<&SettingsStore>,
+    bundled: Option<&Path>,
     current: Arc<RwLock<Engine>>,
     mut revision: Option<(PathBuf, FileRevision)>,
     requests: Receiver<()>,
@@ -109,7 +113,7 @@ fn watch_dictionary(
             continue;
         }
         // A large dictionary builds its index on this thread while input continues.
-        match load_engine(selected_path(&observed), store) {
+        match load_engine(selected_path(&observed), store, bundled) {
             Ok(engine) if read_revision(paths).is_ok_and(|latest| latest == observed) => {
                 let previous = std::mem::replace(
                     &mut *current.write().unwrap_or_else(|error| error.into_inner()),
@@ -137,19 +141,44 @@ fn selected_path(revision: &Option<(PathBuf, FileRevision)>) -> Option<&Path> {
     revision.as_ref().map(|(path, _)| path.as_path())
 }
 
-fn load_engine(path: Option<&Path>, store: Option<&SettingsStore>) -> Result<Engine, String> {
-    let dictionary = load_dictionary(path)?;
-    let engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT)
+fn bundled_directory() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    let macos = executable.parent()?;
+    let contents = macos.parent()?;
+    if macos.file_name()? != "MacOS" || contents.file_name()? != "Contents" {
+        return None;
+    }
+    Some(contents.join("Resources").join("dictionaries"))
+}
+
+fn load_engine(
+    path: Option<&Path>,
+    store: Option<&SettingsStore>,
+    bundled: Option<&Path>,
+) -> Result<Engine, String> {
+    let bundled_pinyin = bundled.map(|directory| directory.join("pinyin.axdict"));
+    let dictionary = load_dictionary(path, bundled_pinyin.as_deref())?;
+    let mut engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT)
         .map(Engine::with_mixed_input)
         .map_err(|error| error.to_string())?;
+    if let Some(path) = bundled.map(|directory| directory.join("english.dict.yaml")) {
+        match EnglishDictionary::load(&path) {
+            Ok(dictionary) => engine = engine.with_english_dictionary(dictionary),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
+        }
+    }
     Ok(match store {
         Some(store) => store.attach_input_dictionaries(engine),
         None => engine,
     })
 }
 
-fn load_dictionary(path: Option<&Path>) -> Result<PinyinDictionary, String> {
-    if let Some(path) = path {
+fn load_dictionary(
+    selected: Option<&Path>,
+    bundled: Option<&Path>,
+) -> Result<PinyinDictionary, String> {
+    for path in selected.into_iter().chain(bundled) {
         let loaded = if path.extension().is_some_and(|ext| ext == "axdict") {
             PinyinDictionary::load_managed_compiled(path)
         } else {

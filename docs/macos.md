@@ -37,7 +37,7 @@ AxRime 激活时，从菜单栏的输入菜单选 **打开 AxRime 设置…**，
 
 在候选窗外观中可以调整编号与候选文字的垂直对齐，默认居中。候选换行时，编号与第一行对齐。保存后的设置在下一次开始输入时生效。
 
-默认构建内置测试用小词典，词条范围见 [mini_pinyin.dict.yaml](../crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml)。
+打包时可将 `AXRIME_BUNDLED_DICTIONARIES` 指向包含 `pinyin.dict.yaml`、`english.dict.yaml` 及 `Dictionary-NOTICES.txt` 的目录。打包会将全拼词库编译为 `.axdict`，两种词库会作为安装包默认词库。通过设置导入的全拼词库或配置目录中的英文词库优先加载。构建未提供词库目录时，全拼使用 [mini_pinyin.dict.yaml](../crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml)。
 
 ## 开发调试时手动注册输入源
 

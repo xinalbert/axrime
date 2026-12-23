@@ -23,6 +23,7 @@ mkdir -p "$app/Contents/Resources"
 cp "$native/Info.plist" "$app/Contents/Info.plist"
 cp "$repo_root/assets/icons/AxRime.icns" "$app/Contents/Resources/AxRime.icns"
 cp "$native/AxRimeInputSource.pdf" "$app/Contents/Resources/AxRimeInputSource.pdf"
+cp "$repo_root/LICENSE" "$app/Contents/Resources/AxRime-LICENSE.txt"
 cp "$repo_root/crates/axrime-egui/twemoji/NOTICE.txt" "$app/Contents/Resources/Twemoji-NOTICE.txt"
 cp "$repo_root/crates/axrime-egui/twemoji/LICENSE-GRAPHICS" "$app/Contents/Resources/Twemoji-LICENSE.txt"
 for localization in "$native"/*.lproj; do
@@ -30,6 +31,14 @@ for localization in "$native"/*.lproj; do
 done
 cp "$target_dir/release/axrime-settings" "$app/Contents/MacOS/axrime-settings"
 ditto "$repo_root/apps/settings/dist" "$app/Contents/Resources/settings"
+if [ -n "${AXRIME_BUNDLED_DICTIONARIES:-}" ]; then
+    dictionaries="$app/Contents/Resources/dictionaries"
+    mkdir "$dictionaries"
+    cargo run --release --locked -p axrime-cli --target-dir "$target_dir" -- dictionary compile \
+        "$AXRIME_BUNDLED_DICTIONARIES/pinyin.dict.yaml" "$dictionaries/pinyin.axdict"
+    cp "$AXRIME_BUNDLED_DICTIONARIES/english.dict.yaml" \
+        "$AXRIME_BUNDLED_DICTIONARIES/Dictionary-NOTICES.txt" "$dictionaries/"
+fi
 plutil -lint "$app/Contents/Info.plist"
 xcrun clang -fobjc-arc -Wall -Wextra -Werror \
     "$native/main.m" "$native/controller.m" "$target_dir/release/libaxrime_macos.a" \

@@ -9,7 +9,7 @@
     <key>CFBundleIdentifier</key><string>im.axrime.inputmethod.AxRime</string>
     <key>CFBundleName</key><string>AxRime</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>8</string>
+    <key>CFBundleVersion</key><string>12</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>InputMethodConnectionName</key><string>AxRime_Connection</string>
     <key>InputMethodServerControllerClass</key><string>AxrimeInputController</string>

@@ -46,6 +46,9 @@ cat > "$stage/Distribution.xml" <<EOF
 EOF
 
 package="AxRime-$version-test-$build-macos-$arch.pkg"
+if [ -n "${AXRIME_BUNDLED_DICTIONARIES:-}" ]; then
+    package="AxRime-$version-test-$build-macos-$arch-bilingual.pkg"
+fi
 productbuild --distribution "$stage/Distribution.xml" --package-path "$stage" \
     --resources scripts/macos-package-resources "$stage/$package"
 mv "$stage/$package" "target/$package"
