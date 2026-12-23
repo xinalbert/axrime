@@ -1011,6 +1011,58 @@ fn fuzzy_syllables_create_selectable_full_candidates() {
 }
 
 #[test]
+fn completes_the_last_pinyin_syllable_before_trying_correction() {
+    let mut session = new_session(concat!(
+        "name: completion\nversion: 1\n...\n",
+        "名\tming\t100\n命\tming\t80\n明\tming\t50\n令\tling\t90\n",
+        "命令\tming ling\t200\n名列\tming lie\t50\n名字\tming zi\t250\n",
+        "中\tzhong\t100\n中国\tzhong guo\t200\n",
+    ));
+    session.set_learning(Some(std::sync::Arc::default()));
+    for keys in ["mingl", "ming'l"] {
+        type_code(&mut session, keys);
+        let view = session.view();
+        assert_eq!(view.preedit, keys);
+        let page = view.page.unwrap();
+        let texts: Vec<_> = page
+            .candidates
+            .iter()
+            .map(|item| item.text.as_ref())
+            .collect();
+        assert_eq!(texts, ["命令", "名列", "名", "命", "明"]);
+        assert_eq!(page.candidates[0].input_range, 0..keys.len());
+        assert_eq!(page.candidates[0].match_kind, MatchKind::Fuzzy);
+        assert_eq!(page.candidates[2].input_range, 0..keys.len() - 1);
+        assert_eq!(
+            session.process_key(KeyEvent::Char('1')),
+            KeyOutcome::Commit("命令".into())
+        );
+        assert!(session.take_selected_candidates().is_empty());
+    }
+
+    type_code(&mut session, "mingling");
+    assert_eq!(
+        session.view().page.unwrap().candidates[0].match_kind,
+        MatchKind::Exact
+    );
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("命令".into())
+    );
+
+    type_code(&mut session, "zhongg");
+    let page = session.view().page.unwrap();
+    assert_eq!(page.candidates[0].text.as_ref(), "中");
+    assert_eq!(page.candidates[0].match_kind, MatchKind::Correction);
+    session.process_key(KeyEvent::Escape);
+    type_code(&mut session, "zhong'g");
+    assert_eq!(
+        session.view().page.unwrap().candidates[0].text.as_ref(),
+        "中国"
+    );
+}
+
+#[test]
 fn keeps_literal_candidate_and_fuzzy_prefix_when_there_is_no_full_match() {
     let mut session = new_session(FUZZY);
     type_code(&mut session, "wqq");

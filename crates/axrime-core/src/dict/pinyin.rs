@@ -266,6 +266,14 @@ impl PinyinDictionary {
         self.syllables.graph(input, layout, true)
     }
 
+    pub(crate) fn tail_completion_graph(
+        &self,
+        input: &str,
+        exact: &[Vec<Edge>],
+    ) -> Option<Vec<Vec<Edge>>> {
+        self.syllables.tail_completion_graph(input, exact)
+    }
+
     pub(crate) fn correction_graph(
         &self,
         input: &str,

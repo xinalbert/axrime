@@ -125,6 +125,25 @@ pub(crate) fn translate(
     if input.ends_with('\'') || !dictionary.uses_full_pinyin(layout) {
         return candidates;
     }
+    // Try a clean word prefix before treating the last letters as a typo.
+    if let Some(completed_graph) = dictionary.tail_completion_graph(input, &graph) {
+        let matches = dictionary.lookup(&completed_graph, 0);
+        let mut completed = ordered_candidates(
+            matches
+                .into_iter()
+                .filter(|word| word.end == input.len())
+                .map(|word| (MatchKind::Fuzzy, word)),
+            dictionary.sort_order(),
+        );
+        if !completed.is_empty() {
+            if let Some(continuations) = continuations {
+                rank_by_context(&mut completed, continuations);
+            }
+            completed.append(&mut candidates);
+            return completed;
+        }
+    }
+
     let Some(graph) = dictionary.correction_graph(input, &graph) else {
         return candidates;
     };

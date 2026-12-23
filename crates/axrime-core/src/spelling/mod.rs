@@ -282,6 +282,34 @@ impl SyllableIndex {
         edges
     }
 
+    pub(crate) fn tail_completion_graph(
+        &self,
+        input: &str,
+        exact: &[Vec<Edge>],
+    ) -> Option<Vec<Vec<Edge>>> {
+        let first = 1.max(input.len().saturating_sub(MAX_FUZZY_PREFIX_LEN));
+        let mut graph = None;
+        for start in first..input.len() {
+            // Leave a repeated final letter such as zhongg to typo correction.
+            if input.len() - start == 1 && input.as_bytes()[start - 1] == input.as_bytes()[start] {
+                continue;
+            }
+            let Some(syllables) = input.get(start..).and_then(|tail| self.prefixes.get(tail))
+            else {
+                continue;
+            };
+            if exact[..start]
+                .iter()
+                .flatten()
+                .any(|edge| edge.end == start)
+            {
+                graph.get_or_insert_with(|| exact.to_vec())[start]
+                    .extend(syllables.iter().map(|&id| Edge::new(input.len(), id)));
+            }
+        }
+        graph
+    }
+
     /// Each byte offset has two positions, before and after spending the edit.
     /// Complete corrected paths start at position 0 and end at the last position.
     pub(crate) fn correction_graph(
