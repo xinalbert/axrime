@@ -31,7 +31,11 @@ fn ordered_candidates<'a>(
                     SortOrder::ByWeight => right_weight.total_cmp(left_weight),
                     SortOrder::Original => std::cmp::Ordering::Equal,
                 })
-                .then_with(|| left.quality.penalties.cmp(&right.quality.penalties))
+                .then_with(|| {
+                    left.quality
+                        .log_penalty()
+                        .total_cmp(&right.quality.log_penalty())
+                })
                 .then_with(|| left.entry.source_index.cmp(&right.entry.source_index))
         },
     );

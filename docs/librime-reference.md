@@ -45,7 +45,15 @@ librime 的 `preedit_format` 将 `nihc` 显示为 `ni hao`，AxRime 的 CLI 保�
 - `nihao` 第一页为「丽好、你好」，第二页为「李好、丽」。模糊音「丽好」的原权重 240 打五折后仍高于精确词「你好」的 70，「李好」的 15 打折后排在下一页。翻页按 `1` 均上屏「李好」。
 - `n` 两边均只给「恩」。输入 `n'h` 时首选「恩横」，简拼路径让位给覆盖整段的完整拼写。`z'h` 首屏为「忠好、忠」，`1` 上屏「忠好」。`z'nihao` 首选组句「忠丽好」。
 
-AxRime 继续保留可供分段选词的原始编码覆盖范围。上游会清除未通向最远位置的部分音节路径。当前用例核对了指定页和上屏，完整方案的 `strict_spelling` 和带 `correction` 标签的规则留待兼容。
+AxRime 继续保留可供分段选词的原始编码覆盖范围。上游会清除未通向最远位置的部分音节路径。当前用例核对了指定页和上屏，完整方案的 `strict_spelling` 留待兼容。
+
+## 方案纠错
+
+参考提交的 `src/rime/algo/calculus.cc` 中，`Correction::Apply` 在派生时标记纠错并乘以 0.01 的权重系数。用上节的方案与词典，在 `algebra` 末尾追加 `derive/([aeiou])ng$/$1gn/correction`、`derive/ong$/on/correction` 和 `derive/^zhong$/n/correction`。词典追加「中 / zhong / 24000」「中好 / zhong hao / 24000」和「恩好 / n hao / 5」。设置与上节一致，追加的规则与词条见 [`schema_corrections_rank_and_commit_words_and_sentences`](../crates/axrime-core/tests/flypy_session.rs)。
+
+两边回放 `zhong`、`zhogn`、`zhon` 的前两项同为「中、忠」，`zhogn'hao` 同为「中好、忠好」，`ni'zhogn` 同为「丽中、丽」。`zhogn`、`zhogn'hao` 和 `ni'zhogn` 加空格分别上屏「中」「中好」和「丽中」。在共用输入 `n` 和 `nhao` 上，打折后的「中」「中好」仍排在精确词「恩」「恩好」前。AxRime 还验证了纠错候选覆盖原始输入、回车上屏原码及上屏后跳过选词学习。
+
+将参考提交的 `data/minimal/luna_pinyin.schema.yaml` 与白霜拼音基础档 `2024-05-21` 的显式编码词条一起传给 AxRime CLI。`zhong` 和 `zhogn` 前五项同为「中、种、重、众、钟」，`zhogn'hao` 加空格上屏「中号」。上游随附词典要求加载预设词频，该词典部署仍待兼容。
 
 ## 用户词典文本导出
 

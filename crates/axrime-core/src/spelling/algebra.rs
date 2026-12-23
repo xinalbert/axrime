@@ -147,14 +147,38 @@ impl Rule {
                 Ok(Self::Replace(pattern, replacement))
             }
             ["derive", pattern, replacement] => {
-                Self::alias(pattern, replacement, SpellingKind::Normal)
+                Self::alias(pattern, replacement, SpellingQuality::default())
             }
             ["fuzz", pattern, replacement] | ["derive", pattern, replacement, "fuzz"] => {
-                Self::alias(pattern, replacement, SpellingKind::Fuzzy)
+                Self::alias(
+                    pattern,
+                    replacement,
+                    SpellingQuality {
+                        kind: SpellingKind::Fuzzy,
+                        penalties: 1,
+                        ..SpellingQuality::default()
+                    },
+                )
             }
             ["abbrev", pattern, replacement] | ["derive", pattern, replacement, "abbrev"] => {
-                Self::alias(pattern, replacement, SpellingKind::Abbreviation)
+                Self::alias(
+                    pattern,
+                    replacement,
+                    SpellingQuality {
+                        kind: SpellingKind::Abbreviation,
+                        penalties: 1,
+                        ..SpellingQuality::default()
+                    },
+                )
             }
+            ["derive", pattern, replacement, "correction"] => Self::alias(
+                pattern,
+                replacement,
+                SpellingQuality {
+                    corrections: 1,
+                    ..SpellingQuality::default()
+                },
+            ),
             ["xlit", from, to]
                 if !from.is_empty() && from.chars().count() == to.chars().count() =>
             {
@@ -169,16 +193,12 @@ impl Rule {
         }
     }
 
-    fn alias(pattern: &str, replacement: &str, kind: SpellingKind) -> Result<Self, String> {
+    fn alias(pattern: &str, replacement: &str, quality: SpellingQuality) -> Result<Self, String> {
         if pattern.is_empty() {
             return Err("expected a spelling pattern".into());
         }
         let pattern = Regex::new(pattern).map_err(|error| error.to_string())?;
         let replacement = capture_replacement(replacement, pattern.captures_len())?;
-        let quality = SpellingQuality {
-            kind,
-            penalties: u32::from(kind != SpellingKind::Normal),
-        };
         Ok(Self::Derive(pattern, replacement, quality))
     }
 }
@@ -191,7 +211,7 @@ mod tests {
     fn spelling_algebra_reports_invalid_or_unsupported_rules_by_number() {
         for rule in [
             "abbrev//n/",
-            "derive/^ni$/n/correction/",
+            "derive/^ni$/n/unknown/",
             "xform/[/$0/",
             "derive/^(ni)$/$2/",
             "xlit/abc/xy/",
@@ -245,6 +265,28 @@ speller:
         assert_eq!(spellings["za"].penalties, 2);
         assert_eq!(spellings["lo"].penalties, 2);
         assert_eq!(spellings["lo"].kind, SpellingKind::Fuzzy);
+    }
+
+    #[test]
+    fn correction_survives_transforms_and_merges_with_an_uncorrected_spelling() {
+        let schema = r#"
+speller:
+  algebra:
+    - derive/^ni$/in/correction/
+    - derive/^in$/ni/
+    - xform/^in$/inn/
+    - derive/^ni$/li/correction/
+    - fuzz/^ni$/li/
+"#;
+        let spellings = SpellingAlgebra::from_schema_yaml(schema)
+            .unwrap()
+            .project("ni");
+        assert_eq!(spellings["ni"], SpellingQuality::default());
+        assert_eq!(spellings["inn"].kind, SpellingKind::Normal);
+        assert_eq!(spellings["inn"].corrections, 1);
+        assert_eq!(spellings["inn"].adjusted_weight(100.0), 1.0);
+        assert_eq!(spellings["li"].kind, SpellingKind::Fuzzy);
+        assert_eq!(spellings["li"].corrections, 0);
     }
 }
 
@@ -324,10 +366,10 @@ impl AlgebraIndex {
     pub(super) fn graph(&self, input: &str, complete: bool) -> Vec<Vec<Edge>> {
         let mut edges = vec![Vec::new(); input.len() + 1];
         let mut best_path = vec![None; edges.len()];
-        best_path[0] = Some(SpellingKind::Normal);
+        best_path[0] = Some((false, SpellingKind::Normal));
         let mut farthest = 0;
         for start in 0..input.len() {
-            let Some(prefix) = best_path[start] else {
+            let Some((corrected, prefix_kind)) = best_path[start] else {
                 continue;
             };
             for spelling_end in letter_ends(input, start, self.max_len) {
@@ -335,8 +377,11 @@ impl AlgebraIndex {
                     let end = skip_separator(input, spelling_end);
                     farthest = farthest.max(end);
                     for &(syllable, quality) in ids {
-                        let kind = prefix.max(quality.kind);
-                        best_path[end] = Some(best_path[end].map_or(kind, |other| kind.min(other)));
+                        let path = (
+                            corrected || quality.corrections != 0,
+                            prefix_kind.max(quality.kind),
+                        );
+                        best_path[end] = Some(best_path[end].map_or(path, |other| path.min(other)));
                         edges[start].push(Edge {
                             end,
                             syllable,
@@ -347,9 +392,14 @@ impl AlgebraIndex {
             }
         }
         // A complete normal or fuzzy path takes precedence over abbreviated paths.
-        if self.has_abbreviation && best_path[farthest] != Some(SpellingKind::Abbreviation) {
+        if self.has_abbreviation
+            && best_path[farthest]
+                .is_some_and(|(corrected, kind)| !corrected && kind != SpellingKind::Abbreviation)
+        {
             for outgoing in &mut edges {
-                outgoing.retain(|edge| edge.quality.kind != SpellingKind::Abbreviation);
+                outgoing.retain(|edge| {
+                    edge.quality.kind != SpellingKind::Abbreviation || edge.quality.corrections != 0
+                });
             }
         }
         if complete

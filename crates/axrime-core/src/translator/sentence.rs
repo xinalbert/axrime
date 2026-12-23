@@ -22,6 +22,7 @@ struct Path {
     score: f64,
     words: usize,
     last_match: (usize, usize),
+    corrected: bool,
 }
 
 impl Path {
@@ -133,6 +134,7 @@ pub(super) fn compose(
                         score: prefix.score + weight + transition,
                         words: prefix.words + 1,
                         last_match: (start, match_index),
+                        corrected: prefix.corrected || quality.corrections != 0,
                         ..Path::default()
                     };
                     record(paths, candidate, prefix, entry);
@@ -156,7 +158,11 @@ pub(super) fn compose(
             text: path.text.as_str().into(),
             code: path.code.as_str().into(),
             input_range: 0..raw_len,
-            match_kind,
+            match_kind: if path.corrected {
+                MatchKind::Correction
+            } else {
+                match_kind
+            },
         })
         .collect()
 }

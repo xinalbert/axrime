@@ -101,7 +101,7 @@ printf 'nihc <Space>\n' | cargo run -q --locked -p axrime-cli -- \
   benchmarks/fixtures/pinyin-smoke-v1.dict.yaml
 ```
 
-当前读取 `.schema.yaml` 里的 `speller.algebra` 列表，按顺序执行 `erase`、`derive`、`xform`、`xlit`、`abbrev` 和 `fuzz`。简拼和模糊音也可写成带 `abbrev` 或 `fuzz` 标签的 `derive`。候选显示词典中的规范拼音，预编辑显示原始按键。规则使用 Rust 正则语法，替换文本支持数字捕获，例如 `$1`。带 `correction` 标签的 `derive`、方案引用与补丁、桌面导入留到后续阶段。该入口与 `--pinyin`、`--flypy` 互斥。
+当前读取 `.schema.yaml` 里的 `speller.algebra` 列表，按顺序执行 `erase`、`derive`、`xform`、`xlit`、`abbrev` 和 `fuzz`。`derive` 支持 `abbrev`、`fuzz` 和 `correction` 标签。候选显示词典中的规范拼音，预编辑显示原始按键。规则使用 Rust 正则语法，替换文本支持数字捕获，例如 `$1`。方案引用与补丁、桌面导入留到后续阶段。该入口与 `--pinyin`、`--flypy` 互斥。
 
 ## 运行上下文选词示例
 

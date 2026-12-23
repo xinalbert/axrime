@@ -118,6 +118,67 @@ fn schema_abbreviations_support_partial_selection_and_sentence_scoring() {
 }
 
 #[test]
+fn schema_corrections_rank_and_commit_words_and_sentences() {
+    let schema = SPELLING_QUALITY.replacen(
+        "translator:",
+        concat!(
+            "    - 'derive/([aeiou])ng$/$1gn/correction'\n",
+            "    - 'derive/ong$/on/correction'\n",
+            "    - 'derive/^zhong$/n/correction'\n",
+            "translator:"
+        ),
+        1,
+    );
+    let words =
+        format!("{SPELLING_WORDS}中\tzhong\t24000\n中好\tzhong hao\t24000\n恩好\tn hao\t5\n");
+    let dictionary = PinyinDictionary::parse(&words)
+        .unwrap()
+        .with_spelling_algebra(SpellingAlgebra::from_schema_yaml(&schema).unwrap());
+    let mut session = Engine::new_pinyin(dictionary, 2).unwrap().new_session();
+    session.set_learning(Some(Arc::default()));
+    for (keys, text, code, second) in [
+        ("zhogn", "中", "zhong", "忠"),
+        ("zhogn'hao", "中好", "zhong hao", "忠好"),
+        ("ni'zhogn", "丽中", "li zhong", "丽"),
+        ("zhon", "中", "zhong", "忠"),
+        ("n", "中", "zhong", "恩"),
+        ("nhao", "中好", "zhong hao", "恩好"),
+    ] {
+        type_code(&mut session, keys);
+        let view = session.view();
+        assert_eq!((view.preedit, view.caret_byte), (keys, keys.len()));
+        let page = view.page.unwrap();
+        let candidate = &page.candidates[0];
+        assert_eq!(candidate.text.as_ref(), text, "{keys}");
+        assert_eq!(candidate.code.as_ref(), code, "{keys}");
+        assert_eq!(candidate.input_range, 0..keys.len());
+        assert_eq!(candidate.match_kind, MatchKind::Correction);
+        assert_eq!(page.candidates[1].text.as_ref(), second, "{keys}");
+        assert_eq!(
+            session.process_key(KeyEvent::Space),
+            KeyOutcome::Commit(text.into())
+        );
+        assert!(session.take_selected_candidates().is_empty());
+    }
+
+    type_code(&mut session, "zhong");
+    let candidate = &session.view().page.unwrap().candidates[0];
+    assert_eq!(candidate.text.as_ref(), "中");
+    assert_eq!(candidate.match_kind, MatchKind::Exact);
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("中".into())
+    );
+    assert_eq!(session.take_selected_candidates()[0].code.as_ref(), "zhong");
+
+    type_code(&mut session, "zhogn");
+    assert_eq!(
+        session.process_key(KeyEvent::Enter),
+        KeyOutcome::Commit("zhogn".into())
+    );
+}
+
+#[test]
 fn approximate_personal_words_follow_full_system_matches() {
     let mut personal = PersonalDictionary::default();
     personal.insert("李浩", "li hao").unwrap();

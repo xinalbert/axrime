@@ -57,6 +57,9 @@ pub(crate) fn prepend_personal_matches(
 }
 
 fn dictionary_match_kind(word: PhraseMatch<'_>, input_len: usize) -> MatchKind {
+    if word.quality.corrections != 0 {
+        return MatchKind::Correction;
+    }
     match word.quality.kind {
         SpellingKind::Normal if word.end == input_len => MatchKind::Exact,
         SpellingKind::Normal => MatchKind::Partial,
@@ -193,7 +196,7 @@ pub(crate) fn add_fallback(
             entries
                 .iter()
                 .filter(|word| word.end == input.len())
-                .map(|&word| (MatchKind::Fuzzy, word)),
+                .map(|&word| (fallback_match_kind(word), word)),
             dictionary.sort_order(),
         );
         let continuations = model.and_then(|model| model.after(previous_word?));
@@ -212,7 +215,9 @@ pub(crate) fn add_fallback(
         }
         if fuzzy.is_empty() && candidates.is_empty() {
             partial = ordered_candidates(
-                entries.into_iter().map(|word| (MatchKind::Fuzzy, word)),
+                entries
+                    .into_iter()
+                    .map(|word| (fallback_match_kind(word), word)),
                 dictionary.sort_order(),
             );
         }
@@ -229,6 +234,14 @@ pub(crate) fn add_fallback(
         });
     }
     candidates.append(&mut partial);
+}
+
+fn fallback_match_kind(word: PhraseMatch<'_>) -> MatchKind {
+    if word.quality.corrections != 0 {
+        MatchKind::Correction
+    } else {
+        MatchKind::Fuzzy
+    }
 }
 
 fn rank_by_context(candidates: &mut [Candidate], continuations: &Continuations) {

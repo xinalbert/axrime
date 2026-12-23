@@ -49,7 +49,8 @@ pub(crate) enum SpellingKind {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct SpellingQuality {
     pub kind: SpellingKind,
-    pub penalties: u32,
+    pub penalties: u16,
+    pub corrections: u16,
 }
 
 impl SpellingQuality {
@@ -57,19 +58,32 @@ impl SpellingQuality {
         Self {
             kind: self.kind.max(other.kind),
             penalties: self.penalties.saturating_add(other.penalties),
+            corrections: self.corrections.saturating_add(other.corrections),
         }
     }
 
     fn merge(&mut self, other: Self) {
+        let other_is_clean = other.corrections == 0;
+        let self_is_clean = self.corrections == 0;
+        if self_is_clean != other_is_clean {
+            if other_is_clean {
+                *self = other;
+            }
+            return;
+        }
         self.kind = self.kind.min(other.kind);
-        self.penalties = self.penalties.min(other.penalties);
+        if other.log_penalty() < self.log_penalty() {
+            self.corrections = other.corrections;
+            self.penalties = other.penalties;
+        }
     }
 
     pub fn adjusted_weight(self, weight: f64) -> f64 {
-        if self.penalties == 0 || weight == 0.0 {
+        if (self.penalties == 0 && self.corrections == 0) || weight == 0.0 {
             return weight;
         }
-        let factor = 0.5_f64.powi(self.penalties.min(1075) as i32);
+        let factor = 0.5_f64.powi(i32::from(self.penalties).min(1075))
+            * 0.01_f64.powi(i32::from(self.corrections));
         if weight.is_sign_positive() {
             weight * factor
         } else {
@@ -79,6 +93,7 @@ impl SpellingQuality {
 
     pub fn log_penalty(self) -> f64 {
         f64::from(self.penalties) * std::f64::consts::LN_2
+            + 2.0 * std::f64::consts::LN_10 * f64::from(self.corrections)
     }
 }
 
