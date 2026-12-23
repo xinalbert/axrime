@@ -5,76 +5,31 @@
 mod dictionary;
 mod panel;
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
-use axrime_config::{Appearance, LearningCache, Settings, SettingsStore};
-use axrime_core::{KeyEvent, KeyOutcome, LearnedFrequencies, PinyinDictionary, Session};
-use dictionary::{DictionaryEngine, FileRevision};
+use axrime_config::{Appearance, SettingsStore, UserDictionaries};
+use axrime_core::{KeyEvent, KeyOutcome, Session};
+use dictionary::DictionaryEngine;
 
 static ENGINE: OnceLock<Result<DictionaryEngine, String>> = OnceLock::new();
-static LEARNING: OnceLock<Mutex<LearningCache>> = OnceLock::new();
-static PERSONAL: Mutex<PersonalCache> = Mutex::new(PersonalCache {
-    path: None,
-    revision: None,
-    dictionary: None,
-});
+static USER_DICTIONARIES: Mutex<Option<UserDictionaries>> = Mutex::new(None);
 
-struct PersonalCache {
-    path: Option<std::path::PathBuf>,
-    revision: Option<FileRevision>,
-    dictionary: Option<Arc<PinyinDictionary>>,
-}
-
-impl PersonalCache {
-    fn dictionary(&mut self, settings: &SettingsStore) -> Option<Arc<PinyinDictionary>> {
-        let path = settings.personal_dictionary_path();
-        if self.path.as_ref() != Some(&path) {
-            self.path = Some(path.clone());
-            self.revision = None;
-            self.dictionary = None;
-        }
-        let revision = match FileRevision::read(&path) {
-            Ok(revision) => revision,
-            Err(error) => {
-                eprintln!("AxRime: {}: {error}", path.display());
-                return self.dictionary.clone();
-            }
-        };
-        if self.revision != revision {
-            self.revision = revision;
-            match settings.personal_dictionary() {
-                Ok(dictionary) => {
-                    self.dictionary = PinyinDictionary::from_personal(&dictionary).map(Arc::new);
-                }
-                Err(error) => eprintln!("AxRime: {error}"),
-            }
-        }
-        self.dictionary.clone()
-    }
-}
-
-fn personal_dictionary(settings: &SettingsStore) -> Option<Arc<PinyinDictionary>> {
-    PERSONAL
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .dictionary(settings)
-}
-
-fn learning_for(
+fn with_user_dictionaries<T>(
     store: &SettingsStore,
-    settings: Option<&Settings>,
-    sensitive: bool,
-) -> Option<Arc<LearnedFrequencies>> {
-    (!sensitive && settings.is_some_and(|settings| settings.input.learn_from_selection)).then(
-        || {
-            LEARNING
-                .get_or_init(Mutex::default)
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .snapshot(store)
-                .unwrap_or_default()
-        },
-    )
+    apply: impl FnOnce(&mut UserDictionaries) -> T,
+) -> T {
+    let mut cached = USER_DICTIONARIES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if cached
+        .as_ref()
+        .is_none_or(|cache| cache.settings_path() != store.path())
+    {
+        *cached = Some(UserDictionaries::new(SettingsStore::new(
+            store.path().into(),
+        )));
+    }
+    apply(cached.as_mut().expect("initialized user dictionaries"))
 }
 
 struct InputSession {
@@ -170,13 +125,16 @@ fn process_key(session: &mut InputSession, key: KeyEvent) -> bool {
         session
             .session
             .set_dictionary_from(&session.engine.current());
-        session
-            .session
-            .set_personal_dictionary(settings.and_then(personal_dictionary));
-        let learning = settings.and_then(|store| {
-            learning_for(store, current.as_ref(), session.session.is_sensitive())
-        });
-        session.session.set_learning(learning);
+        if let Some(store) = settings {
+            with_user_dictionaries(store, |dictionaries| {
+                dictionaries.prepare(
+                    &mut session.session,
+                    current
+                        .as_ref()
+                        .is_some_and(|settings| settings.input.learn_from_selection),
+                );
+            });
+        }
         if let Some(settings) = &current {
             session.appearance = settings.appearance.clone();
             session
@@ -199,21 +157,18 @@ fn process_key(session: &mut InputSession, key: KeyEvent) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn axrime_session_delete_candidate(session: &mut InputSession) {
     session.commit.clear();
-    let (Some(store), Some(candidate)) = (
-        &session.settings,
-        session.session.selected_dictionary_candidate(),
-    ) else {
-        return;
-    };
-    match store.remove_user_candidate(&candidate.text, &candidate.code) {
-        Ok(true) => session.session.refresh_user_candidates(
-            personal_dictionary(store),
-            learning_for(store, store.read().ok().as_ref(), false),
-        ),
-        Ok(false) => {}
-        Err(error) => {
-            eprintln!("AxRime: could not remove candidate from user dictionaries: {error}")
-        }
+    if let Some(store) = &session.settings
+        && session.session.selected_dictionary_candidate().is_some()
+        && let Err(error) = with_user_dictionaries(store, |dictionaries| {
+            dictionaries.delete_candidate(
+                &mut session.session,
+                store
+                    .read()
+                    .is_ok_and(|settings| settings.input.learn_from_selection),
+            )
+        })
+    {
+        eprintln!("AxRime: could not remove candidate from user dictionaries: {error}");
     }
 }
 
@@ -231,18 +186,12 @@ extern "C" fn axrime_session_set_sensitive(session: &mut InputSession, sensitive
 
 #[unsafe(no_mangle)]
 extern "C" fn axrime_session_finish_selection(session: &mut InputSession, sensitive: bool) {
-    let candidates = session.session.take_selected_candidates();
-    let phrase = session.session.take_personal_phrase();
-    session.session.set_learning(None);
-    if let Some(settings) = session.settings.as_ref().filter(|_| !sensitive) {
-        if let Some((text, code)) = phrase
-            && let Err(error) = settings.record_personal_phrase(&text, &code)
-        {
-            eprintln!("AxRime: could not save personal dictionary: {error}");
-        }
-        if let Err(error) = settings.record_selections(&candidates) {
-            eprintln!("AxRime: could not save learned frequencies: {error}");
-        }
+    if let Some(store) = &session.settings
+        && let Err(error) = with_user_dictionaries(store, |dictionaries| {
+            dictionaries.finish_selection(&mut session.session, sensitive)
+        })
+    {
+        eprintln!("AxRime: could not save selection feedback: {error}");
     }
 }
 

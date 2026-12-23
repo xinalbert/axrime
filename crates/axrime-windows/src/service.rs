@@ -4,9 +4,13 @@ use std::ptr;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, OnceLock};
 
-use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsSnapshot};
+use axrime_config::{
+    Appearance, DEFAULT_CANDIDATE_COUNT, SettingsSnapshot, SettingsStore, UserDictionaries,
+};
 use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session};
-use windows::Win32::Foundation::{E_NOINTERFACE, E_POINTER, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    E_NOINTERFACE, E_NOTIMPL, E_POINTER, HWND, LPARAM, RECT, S_FALSE, WPARAM,
+};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::TextServices::*;
@@ -38,6 +42,8 @@ struct State {
     activation: Option<Activation>,
     session: Session,
     settings: Option<Arc<SettingsSnapshot>>,
+    dictionaries: Option<UserDictionaries>,
+    learn: bool,
     appearance: Appearance,
     active: Option<Composition>,
     panel: Option<Rc<Panel>>,
@@ -100,6 +106,8 @@ pub(crate) fn text_service() -> ITfTextInputProcessorEx {
             activation: None,
             session: engine.new_session(),
             settings: SettingsSnapshot::for_user(),
+            dictionaries: SettingsStore::for_user().ok().map(UserDictionaries::new),
+            learn: false,
             appearance: Appearance::default(),
             active: None,
             panel: None,
@@ -156,7 +164,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     .as_ref()
                     .map(|active| active.context.clone());
                 if let Some(context) = context {
-                    dispatch(&state, &context, key);
+                    dispatch(&state, &context, Action::Input(key));
                 }
             }
         });
@@ -211,7 +219,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     ) -> Result<BOOL> {
         let accepts = context
             .as_ref()
-            .zip(key_event(key, flags))
+            .zip(key_action(key, flags))
             .is_some_and(|(context, key)| {
                 accepts_key(&self.state, key) && !keyboard_disabled(context)
             });
@@ -221,7 +229,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnKeyDown(&self, context: Ref<'_, ITfContext>, key: WPARAM, flags: LPARAM) -> Result<BOOL> {
         let eaten = context
             .as_ref()
-            .zip(key_event(key, flags))
+            .zip(key_action(key, flags))
             .is_some_and(|(context, key)| dispatch(&self.state, context, key));
         Ok(eaten.into())
     }
@@ -237,15 +245,28 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     }
 }
 
-fn key_event(key: WPARAM, flags: LPARAM) -> Option<KeyEvent> {
-    if [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
-        .iter()
-        .any(|modifier| unsafe { GetKeyState(modifier.0.into()) } < 0)
-    {
+#[derive(Clone, Copy)]
+enum Action {
+    Input(KeyEvent),
+    DeleteCandidate { repeat: bool },
+}
+
+fn key_action(key: WPARAM, flags: LPARAM) -> Option<Action> {
+    let key = VIRTUAL_KEY(key.0.try_into().ok()?);
+    let pressed = |modifier: VIRTUAL_KEY| (unsafe { GetKeyState(modifier.0.into()) }) < 0;
+    if [VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(pressed) {
         return None;
     }
-    let virtual_key = VIRTUAL_KEY(key.0.try_into().ok()?);
-    let shifted = unsafe { GetKeyState(VK_SHIFT.0.into()) } < 0;
+    let shifted = pressed(VK_SHIFT);
+    if pressed(VK_CONTROL) {
+        return (key == VK_DELETE && !shifted).then_some(Action::DeleteCandidate {
+            repeat: flags.0 & (1 << 30) != 0,
+        });
+    }
+    key_event(key, flags, shifted).map(Action::Input)
+}
+
+fn key_event(virtual_key: VIRTUAL_KEY, flags: LPARAM, shifted: bool) -> Option<KeyEvent> {
     if matches!(
         virtual_key,
         VK_OEM_1
@@ -271,10 +292,10 @@ fn key_event(key: WPARAM, flags: LPARAM) -> Option<KeyEvent> {
     }
     Some(match virtual_key {
         VIRTUAL_KEY(code) if (VK_A.0..=VK_Z.0).contains(&code) => {
-            KeyEvent::Char(char::from(key.0 as u8 + (b'a' - b'A')))
+            KeyEvent::Char(char::from(code as u8 + (b'a' - b'A')))
         }
         VIRTUAL_KEY(code) if (VK_0.0..=VK_9.0).contains(&code) => {
-            KeyEvent::Char(char::from(key.0 as u8))
+            KeyEvent::Char(char::from(code as u8))
         }
         VIRTUAL_KEY(code) if (VK_NUMPAD0.0..=VK_NUMPAD9.0).contains(&code) => {
             KeyEvent::Char(char::from(b'0' + (code - VK_NUMPAD0.0) as u8))
@@ -311,11 +332,15 @@ fn punctuation_key(key: VIRTUAL_KEY, flags: LPARAM) -> Option<KeyEvent> {
     (count == 1 && ch.is_ascii_punctuation()).then_some(KeyEvent::Char(ch))
 }
 
-fn accepts_key(state: &StateRef, key: KeyEvent) -> bool {
+fn accepts_key(state: &StateRef, action: Action) -> bool {
     let state = state.borrow();
     if state.activation.is_none() || state.busy {
         return false;
     }
+    let Action::Input(key) = action else {
+        return state.dictionaries.is_some()
+            && state.session.selected_dictionary_candidate().is_some();
+    };
     let view = state.session.view();
     match key {
         KeyEvent::Char(ch) => state.session.accepts_char(ch),
@@ -342,15 +367,24 @@ fn keyboard_disabled(context: &ITfContext) -> bool {
 }
 
 fn sensitive(context: &ITfContext, cookie: u32, range: &ITfRange) -> Result<bool> {
-    let value = unsafe {
-        context
-            .GetAppProperty(&GUID_PROP_INPUTSCOPE)?
-            .GetValue(cookie, range)?
+    // TSF can return S_FALSE with a null pointer when the app has no scope.
+    // Read the HRESULT before the Rust wrapper tries to construct an interface.
+    let mut property = ptr::null_mut();
+    let status = unsafe {
+        (context.vtable().GetAppProperty)(context.as_raw(), &GUID_PROP_INPUTSCOPE, &mut property)
     };
-    let Ok(scope) = IUnknown::try_from(&value).and_then(|object| object.cast::<ITfInputScope>())
-    else {
+    let property =
+        (!property.is_null()).then(|| unsafe { ITfReadOnlyProperty::from_raw(property) });
+    if matches!(status, S_FALSE | E_NOTIMPL) {
         return Ok(false);
-    };
+    }
+    status.ok()?;
+    let property = property.ok_or_else(|| Error::from_hresult(E_POINTER))?;
+    let value = unsafe { property.GetValue(cookie, range)? };
+    if value.is_empty() {
+        return Ok(false);
+    }
+    let scope = IUnknown::try_from(&value)?.cast::<ITfInputScope>()?;
     let mut scopes = ptr::null_mut();
     let mut count = 0;
     unsafe {
@@ -361,7 +395,8 @@ fn sensitive(context: &ITfContext, cookie: u32, range: &ITfRange) -> Result<bool
                 .any(|scope| {
                     matches!(
                         *scope,
-                        IS_PASSWORD
+                        IS_PRIVATE
+                            | IS_PASSWORD
                             | IS_NUMERIC_PASSWORD
                             | IS_NUMERIC_PIN
                             | IS_ALPHANUMERIC_PIN
@@ -382,8 +417,8 @@ impl ITfEditSession_Impl for EditSession_Impl {
     }
 }
 
-fn dispatch(state: &StateRef, context: &ITfContext, key: KeyEvent) -> bool {
-    if !accepts_key(state, key) {
+fn dispatch(state: &StateRef, context: &ITfContext, action: Action) -> bool {
+    if !accepts_key(state, action) {
         return false;
     }
     if keyboard_disabled(context) {
@@ -410,54 +445,120 @@ fn dispatch(state: &StateRef, context: &ITfContext, key: KeyEvent) -> bool {
 
     let processed = Rc::new(Cell::new(false));
     let result = processed.clone();
+    let committed = Rc::new(Cell::new(false));
+    let delivered = committed.clone();
     let state_ref = state.clone();
     let edit_context = context.clone();
     let edit: ITfEditSession = EditSession(Box::new(move |cookie| {
         let insert = edit_context.cast::<ITfInsertAtSelection>()?;
         let selection = unsafe { insert.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, &[])? };
-        if sensitive(&edit_context, cookie, &selection).unwrap_or(false) {
-            cancel(&state_ref);
-            return Ok(());
+        let scope = sensitive(&edit_context, cookie, &selection);
+        if matches!(scope, Ok(true)) {
+            state_ref.borrow_mut().reset_session();
+            return update_composition(
+                &state_ref,
+                &edit_context,
+                cookie,
+                &selection,
+                KeyOutcome::Handled,
+            );
         }
-        let outcome = {
-            let mut state = state_ref.borrow_mut();
-            let State {
-                session,
-                settings,
-                appearance,
-                ..
-            } = &mut *state;
-            let first_letter =
-                session.view().preedit.is_empty() && matches!(key, KeyEvent::Char('a'..='z'));
-            let settings = if first_letter {
-                let settings = settings.as_ref().and_then(|snapshot| snapshot.current());
-                if let Some(settings) = &settings {
-                    *appearance = settings.appearance.clone();
-                    session.set_pinyin_layout(settings.input.pinyin_layout.into());
-                }
-                settings
-            } else {
-                None
-            };
-            session.process_key_with_page_size(key, || {
-                settings.map(|settings| settings.input.candidate_count)
-            })
-        };
+        let allow_user_data = scope.is_ok();
+        let outcome = state_ref.borrow_mut().process(action, allow_user_data);
         if outcome == KeyOutcome::Unhandled {
             return Ok(());
         }
         result.set(true);
-        let update = update_composition(&state_ref, &edit_context, cookie, &selection, outcome);
-        if update.is_err() {
-            cancel(&state_ref);
-        }
-        update
+        let is_commit = matches!(outcome, KeyOutcome::Commit(_));
+        update_composition(&state_ref, &edit_context, cookie, &selection, outcome)?;
+        delivered.set(is_commit && allow_user_data);
+        Ok(())
     }))
     .into();
     state.borrow_mut().busy = true;
-    let _ = unsafe { context.RequestEditSession(client, &edit, TF_ES_SYNC | TF_ES_READWRITE) };
+    let edit_result =
+        unsafe { context.RequestEditSession(client, &edit, TF_ES_SYNC | TF_ES_READWRITE) };
     state.borrow_mut().busy = false;
+    if edit_result.is_ok_and(|result| result.is_ok()) {
+        if committed.get() {
+            let mut state = state.borrow_mut();
+            let State {
+                session,
+                dictionaries,
+                ..
+            } = &mut *state;
+            if let Some(dictionaries) = dictionaries
+                && let Err(error) = dictionaries.finish_selection(session, false)
+            {
+                eprintln!("AxRime: could not save selection feedback: {error}");
+            }
+        }
+    } else {
+        cancel(state);
+    }
     processed.get()
+}
+
+impl State {
+    fn process(&mut self, action: Action, allow_user_data: bool) -> KeyOutcome {
+        let key = match action {
+            Action::Input(key) => key,
+            Action::DeleteCandidate { repeat } => {
+                return self.delete_candidate(repeat, allow_user_data);
+            }
+        };
+        if !allow_user_data {
+            self.clear_user_data();
+        }
+        let first_letter =
+            self.session.view().preedit.is_empty() && matches!(key, KeyEvent::Char('a'..='z'));
+        let settings = if first_letter {
+            let settings = self
+                .settings
+                .as_ref()
+                .and_then(|snapshot| snapshot.current());
+            if let Some(settings) = &settings {
+                self.appearance = settings.appearance.clone();
+                self.learn = settings.input.learn_from_selection;
+                self.session
+                    .set_pinyin_layout(settings.input.pinyin_layout.into());
+            }
+            if allow_user_data && let Some(dictionaries) = &mut self.dictionaries {
+                dictionaries.prepare(&mut self.session, self.learn);
+            }
+            settings
+        } else {
+            None
+        };
+        self.session.process_key_with_page_size(key, || {
+            settings.map(|settings| settings.input.candidate_count)
+        })
+    }
+
+    fn delete_candidate(&mut self, repeat: bool, allow_user_data: bool) -> KeyOutcome {
+        let Some(dictionaries) = self.dictionaries.as_mut().filter(|_| allow_user_data) else {
+            return KeyOutcome::Unhandled;
+        };
+        if self.session.selected_dictionary_candidate().is_none() {
+            return KeyOutcome::Unhandled;
+        }
+        if !repeat && let Err(error) = dictionaries.delete_candidate(&mut self.session, self.learn)
+        {
+            eprintln!("AxRime: could not remove candidate from user dictionaries: {error}");
+        }
+        KeyOutcome::Handled
+    }
+
+    fn reset_session(&mut self) {
+        self.session.reset();
+        self.clear_user_data();
+    }
+
+    fn clear_user_data(&mut self) {
+        self.session.set_learning(None);
+        self.session.set_personal_dictionary(None);
+        self.session.set_previous_word(None);
+    }
 }
 
 #[implement(ITfCompositionSink)]
@@ -583,7 +684,7 @@ fn candidate_anchor(context: &ITfContext, cookie: u32, range: &ITfRange) -> Resu
 fn cancel(state: &StateRef) {
     let (active, client, panel) = {
         let mut state = state.borrow_mut();
-        state.session.reset();
+        state.reset_session();
         (
             state.active.take(),
             state

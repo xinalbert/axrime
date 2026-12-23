@@ -213,6 +213,7 @@ struct SettingsSnapshot {
     config: Settings,
     path: String,
     can_manage_pinyin_dictionary: bool,
+    can_manage_user_dictionaries: bool,
     show_candidate_pager: bool,
 }
 
@@ -254,6 +255,11 @@ async fn get_config(State(state): State<Arc<Server>>) -> Result<Json<SettingsSna
             config: state.store.read()?,
             path: state.store.path().display().to_string(),
             can_manage_pinyin_dictionary: cfg!(target_os = "macos"),
+            can_manage_user_dictionaries: cfg!(any(
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "windows"
+            )),
             show_candidate_pager: !cfg!(target_os = "macos"),
         })
     })

@@ -103,6 +103,28 @@ async fn config_api_requires_the_printed_url_token_and_local_save_origin() {
     assert!(!dir.path().join("config.yaml").exists());
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[tokio::test]
+async fn config_api_exposes_user_dictionaries_on_linux_and_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let response = test_router(dir.path())
+        .oneshot(
+            Request::builder()
+                .uri("/api/config")
+                .header(header::HOST, HOST)
+                .header(header::AUTHORIZATION, AUTHORIZATION)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let snapshot: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(snapshot["can_manage_user_dictionaries"], true);
+    assert_eq!(snapshot["can_manage_pinyin_dictionary"], false);
+}
+
 #[tokio::test]
 async fn browser_saves_valid_config_and_detects_a_stale_draft() {
     let dir = tempfile::tempdir().unwrap();

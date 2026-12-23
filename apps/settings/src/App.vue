@@ -52,7 +52,7 @@ const mergeChanges = computed(() => {
   };
   const incoming = { ...merge.value.incoming.input, ...merge.value.incoming.appearance };
   return merge.value.fields
-    .filter((key) => key !== 'learn_from_selection' || snapshot.value?.can_manage_pinyin_dictionary)
+    .filter((key) => key !== 'learn_from_selection' || snapshot.value?.can_manage_user_dictionaries)
     .filter((key) => current[key] !== incoming[key])
     .map((key) => ({ field: key, current: current[key], incoming: incoming[key] }));
 });
@@ -79,7 +79,7 @@ const dirty = computed(() => {
   );
 });
 const isDefault = computed(() => draft.value === field.value?.defaultValue
-  && (!snapshot.value?.can_manage_pinyin_dictionary || learning.value === inputSchema.value?.defaultLearning)
+  && (!snapshot.value?.can_manage_user_dictionaries || learning.value === inputSchema.value?.defaultLearning)
   && pinyinLayout.value === inputSchema.value?.defaultPinyinLayout
   && sameAppearance(appearance.value, defaultAppearance));
 const valid = computed(() => {
@@ -131,7 +131,7 @@ async function save() {
         value: { ...appearance.value, font_family: appearance.value.font_family?.trim() || null },
         expected: loaded.config.appearance,
       },
-      learning: loaded.can_manage_pinyin_dictionary
+      learning: loaded.can_manage_user_dictionaries
         ? { value: learning.value, expected: loaded.config.input.learn_from_selection }
         : undefined,
       pinyinLayout: { value: pinyinLayout.value, expected: loaded.config.input.pinyin_layout },
@@ -156,7 +156,7 @@ function restoreDefaults() {
   const schema = inputSchema.value;
   if (!schema) return;
   draft.value = schema.candidateCount.defaultValue;
-  if (snapshot.value?.can_manage_pinyin_dictionary) learning.value = schema.defaultLearning;
+  if (snapshot.value?.can_manage_user_dictionaries) learning.value = schema.defaultLearning;
   pinyinLayout.value = schema.defaultPinyinLayout;
   appearance.value = { ...defaultAppearance };
 }
@@ -172,7 +172,7 @@ async function importBackup(event: Event) {
   try {
     const settings = await readConfigBackup(backup);
     draft.value = settings.input.candidate_count;
-    if (snapshot.value?.can_manage_pinyin_dictionary) learning.value = settings.input.learn_from_selection;
+    if (snapshot.value?.can_manage_user_dictionaries) learning.value = settings.input.learn_from_selection;
     pinyinLayout.value = settings.input.pinyin_layout;
     appearance.value = { ...settings.appearance };
     feedback.value = { message: dirty.value ? 'backup-loaded' : 'backup-matches' };
@@ -352,7 +352,7 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
             :disabled="configBusy"
           />
         </div>
-        <div v-if="snapshot.can_manage_pinyin_dictionary" class="setting">
+        <div v-if="snapshot.can_manage_user_dictionaries" class="setting">
           <div>
             <label for="learn-from-selection">{{ t('learning-enabled') }}</label>
             <p id="learning-description">{{ t('learning-description') }}</p>
@@ -464,8 +464,8 @@ onUnmounted(() => colorScheme.removeEventListener('change', updateSystemTheme));
         </div>
       </section>
 
-      <PersonalDictionary v-if="snapshot.can_manage_pinyin_dictionary" :locale="locale" @pending="personalPending = $event" />
-      <LearningData v-if="snapshot.can_manage_pinyin_dictionary" :locale="locale" @pending="learningPending = $event" />
+      <PersonalDictionary v-if="snapshot.can_manage_user_dictionaries" :locale="locale" @pending="personalPending = $event" />
+      <LearningData v-if="snapshot.can_manage_user_dictionaries" :locale="locale" @pending="learningPending = $event" />
 
       <div class="actions">
         <button type="button" :disabled="configBusy || isDefault" @click="restoreDefaults">

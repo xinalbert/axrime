@@ -115,6 +115,18 @@ public:
         const fcitx::KeyStates shortcut{KeyState::Ctrl, KeyState::Alt, KeyState::Super,
                                        KeyState::Meta};
         const auto &key = event.key();
+        if (!event.isRelease() &&
+            key.sym() == FcitxKey_Delete &&
+            (key.states() & (shortcut | KeyState::Shift)) == KeyState::Ctrl) {
+            auto *context = event.inputContext();
+            auto &state = *context->propertyFor(&factory_);
+            if (!disabled(context) && state.input &&
+                axrime_linux_delete_candidate(state.input.get())) {
+                update(context, state);
+                event.filterAndAccept();
+            }
+            return;
+        }
         if (!event.isRelease() && !key.states().testAny(shortcut) &&
             (!key.states().testAny(KeyState::Shift) || acceptsShiftedKey(key.sym())) &&
             apply(event.inputContext(), key.sym()))
@@ -169,7 +181,11 @@ private:
         } else {
             panel.setPreedit(fcitx::Text(preedit));
         }
-        if (!commit.empty()) context->commitString(commit);
+        if (!commit.empty()) {
+            auto *input = state.input.get();
+            context->commitString(commit);
+            if (state.input.get() == input) axrime_linux_finish_selection(input);
+        }
         context->updatePreedit();
         updateCandidates(context, state);
     }

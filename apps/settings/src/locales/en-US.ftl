@@ -109,7 +109,7 @@ finish-error = Could not end the settings session. Reopen Settings from the inpu
 session-unavailable = The settings service is unavailable. Reopen Settings from the input method menu.
 
 learning-enabled = Learn from candidate selections
-learning-description = Store selected words and their counts on this Mac to rank Pinyin candidates. Learning pauses while macOS Secure Input is enabled.
+learning-description = Store selected words and their counts on this device to rank Pinyin candidates. Learning pauses in sensitive fields.
 learning-heading = Learned frequencies
 learning-empty = No learned frequencies yet.
 learning-import = Import frequencies

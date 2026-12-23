@@ -1,24 +1,31 @@
 #![cfg(target_os = "linux")]
 
+use std::cell::RefCell;
 use std::ffi::{CStr, c_char};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixDatagram;
 use std::ptr;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsSnapshot};
+use axrime_config::{
+    Appearance, DEFAULT_CANDIDATE_COUNT, SettingsSnapshot, SettingsStore, UserDictionaries,
+};
 use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session};
 use axrime_egui::{PanelFrame, PanelRenderer};
 
 struct InputEngine {
     engine: Engine,
     settings: Option<Arc<SettingsSnapshot>>,
+    dictionaries: Option<Rc<RefCell<UserDictionaries>>>,
 }
 
 struct Input {
     session: Session,
     settings: Option<Arc<SettingsSnapshot>>,
+    dictionaries: Option<Rc<RefCell<UserDictionaries>>>,
     appearance: Appearance,
+    learn: bool,
     commit: String,
 }
 
@@ -54,7 +61,14 @@ extern "C" fn axrime_linux_engine_new() -> *mut InputEngine {
     let settings = SettingsSnapshot::for_user();
     let dictionary = PinyinDictionary::bundled().expect("bundled pinyin dictionary");
     let engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).expect("valid page size");
-    Box::into_raw(Box::new(InputEngine { engine, settings }))
+    let dictionaries = SettingsStore::for_user()
+        .ok()
+        .map(|store| Rc::new(RefCell::new(UserDictionaries::new(store))));
+    Box::into_raw(Box::new(InputEngine {
+        engine,
+        settings,
+        dictionaries,
+    }))
 }
 
 #[unsafe(no_mangle)]
@@ -68,7 +82,9 @@ extern "C" fn axrime_linux_session_new(engine: &InputEngine) -> *mut Input {
     Box::into_raw(Box::new(Input {
         session: engine.engine.new_session(),
         settings: engine.settings.clone(),
+        dictionaries: engine.dictionaries.clone(),
         appearance: Appearance::default(),
+        learn: false,
         commit: String::new(),
     }))
 }
@@ -81,6 +97,9 @@ unsafe extern "C" fn axrime_linux_session_free(input: *mut Input) {
 
 fn process(input: &mut Input, key: KeyEvent) -> bool {
     input.commit.clear();
+    if input.session.is_sensitive() {
+        return false;
+    }
     let first_letter =
         input.session.view().preedit.is_empty() && matches!(key, KeyEvent::Char('a'..='z'));
     let settings = if first_letter {
@@ -90,9 +109,15 @@ fn process(input: &mut Input, key: KeyEvent) -> bool {
             .and_then(|settings| settings.current());
         if let Some(settings) = &settings {
             input.appearance = settings.appearance.clone();
+            input.learn = settings.input.learn_from_selection;
             input
                 .session
                 .set_pinyin_layout(settings.input.pinyin_layout.into());
+        }
+        if let Some(dictionaries) = &input.dictionaries {
+            dictionaries
+                .borrow_mut()
+                .prepare(&mut input.session, input.learn);
         }
         settings
     } else {
@@ -158,6 +183,48 @@ extern "C" fn axrime_linux_number_keys(input: &Input) -> bool {
 extern "C" fn axrime_linux_reset(input: &mut Input) {
     input.commit.clear();
     input.session.reset();
+    input.session.set_learning(None);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_linux_set_sensitive(input: &mut Input, sensitive: bool) {
+    if input.session.is_sensitive() != sensitive {
+        axrime_linux_reset(input);
+        input.session.set_sensitive(sensitive);
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_linux_finish_selection(input: &mut Input) {
+    if input.commit.is_empty() {
+        return;
+    }
+    input.commit.clear();
+    if let Some(dictionaries) = &input.dictionaries
+        && let Err(error) = dictionaries
+            .borrow()
+            .finish_selection(&mut input.session, false)
+    {
+        eprintln!("AxRime: could not save selection feedback: {error}");
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_linux_delete_candidate(input: &mut Input) -> bool {
+    let Some(dictionaries) = &input.dictionaries else {
+        return false;
+    };
+    if input.session.selected_dictionary_candidate().is_none() {
+        return false;
+    }
+    input.commit.clear();
+    if let Err(error) = dictionaries
+        .borrow_mut()
+        .delete_candidate(&mut input.session, input.learn)
+    {
+        eprintln!("AxRime: could not remove candidate from user dictionaries: {error}");
+    }
+    true
 }
 
 #[unsafe(no_mangle)]

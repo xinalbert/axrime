@@ -26,6 +26,7 @@ export interface SettingsSnapshot {
   config: Settings;
   path: string;
   can_manage_pinyin_dictionary: boolean;
+  can_manage_user_dictionaries: boolean;
   show_candidate_pager: boolean;
 }
 

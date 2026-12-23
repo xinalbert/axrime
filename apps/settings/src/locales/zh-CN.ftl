@@ -109,7 +109,7 @@ finish-error = 无法结束设置会话。如果会话已过期，请从输入�
 session-unavailable = 设置服务已断开，请从输入法菜单重新打开设置。
 
 learning-enabled = 从上屏选词学习
-learning-description = 开启后，在本机记录已选词及其次数，并用于全拼候选排序。macOS 开启安全输入时暂停学习。
+learning-description = 开启后，在本机记录已选词及其次数，并用于全拼候选排序。敏感输入期间暂停学习。
 learning-heading = 已学习词频
 learning-empty = 还没有已学习的词频。
 learning-import = 导入词频

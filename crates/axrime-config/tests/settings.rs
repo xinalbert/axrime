@@ -2,11 +2,62 @@ use std::fs;
 
 use axrime_config::{
     Appearance, CandidateLayout, Error, LearningCache, NumberAlignment, Settings, SettingsStore,
-    Theme,
+    Theme, UserDictionaries,
 };
 use axrime_core::{
-    Engine, KeyEvent, LearnedEntry, LearnedFrequencies, PersonalDictionary, PinyinDictionary,
+    Engine, KeyEvent, KeyOutcome, LearnedEntry, LearnedFrequencies, PersonalDictionary,
+    PinyinDictionary,
 };
+
+#[test]
+fn a_selection_updates_user_data_only_after_frontend_delivery() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.yaml");
+    let store = SettingsStore::new(path.clone());
+    let mut user = UserDictionaries::new(SettingsStore::new(path));
+    let dictionary =
+        PinyinDictionary::parse("name: smoke\nversion: 1\n...\n你\tni\t80\n妮\tni\t10\n").unwrap();
+    let mut session = Engine::new_pinyin(dictionary, 2).unwrap().new_session();
+
+    for action in ["cancel", "sensitive", "deliver"] {
+        user.prepare(&mut session, true);
+        for key in "ni".chars() {
+            session.process_key(KeyEvent::Char(key));
+        }
+        assert_eq!(
+            session.process_key(KeyEvent::Char('2')),
+            KeyOutcome::Commit("妮".into())
+        );
+        assert!(!store.learned_database_path().exists(), "{action}");
+        if action == "cancel" {
+            session.reset();
+        }
+        user.finish_selection(&mut session, action == "sensitive")
+            .unwrap();
+    }
+    user.finish_selection(&mut session, false).unwrap();
+    assert_eq!(store.learned_frequencies().unwrap().count("妮", "ni"), 1);
+
+    user.prepare(&mut session, true);
+    for key in "ni".chars() {
+        session.process_key(KeyEvent::Char(key));
+    }
+    assert_eq!(
+        session
+            .selected_dictionary_candidate()
+            .unwrap()
+            .text
+            .as_ref(),
+        "妮"
+    );
+    assert!(user.delete_candidate(&mut session, true).unwrap());
+    assert_eq!(session.view().preedit, "ni");
+    assert_eq!(
+        session.process_key(KeyEvent::Space),
+        KeyOutcome::Commit("你".into())
+    );
+    assert_eq!(store.learned_frequencies().unwrap().count("妮", "ni"), 0);
+}
 
 #[test]
 fn merges_composed_phrases_with_editable_personal_dictionary() {

@@ -46,6 +46,7 @@ void update(IBusEngine *engine, Input *input) {
     const auto commit = axrime_linux_commit(input);
     if (commit.len) {
         ibus_engine_commit_text(engine, text(commit));
+        axrime_linux_finish_selection(input);
     }
     const auto preedit = axrime_linux_preedit(input);
     if (!preedit.len) {
@@ -90,6 +91,13 @@ bool key(IBusEngine *engine, guint keyval) {
 gboolean processKey(IBusEngine *engine, guint keyval, guint, guint modifiers) {
     constexpr guint shortcuts = IBUS_RELEASE_MASK | IBUS_CONTROL_MASK | IBUS_MOD1_MASK |
                                 IBUS_SUPER_MASK | IBUS_META_MASK | IBUS_HYPER_MASK;
+    if (keyval == IBUS_KEY_Delete &&
+        (modifiers & (shortcuts | IBUS_SHIFT_MASK)) == IBUS_CONTROL_MASK) {
+        auto *input = instance(engine)->input;
+        if (!input || !axrime_linux_delete_candidate(input)) return FALSE;
+        update(engine, input);
+        return TRUE;
+    }
     return !(modifiers & shortcuts) &&
            (!(modifiers & IBUS_SHIFT_MASK) || acceptsShiftedKey(keyval)) && key(engine, keyval);
 }
@@ -104,10 +112,12 @@ void click(IBusEngine *engine, guint index, guint button, guint) {
 
 void contentType(IBusEngine *engine, guint purpose, guint hints) {
     auto *self = instance(engine);
-    self->sensitive = purpose == IBUS_INPUT_PURPOSE_PASSWORD ||
-                      purpose == IBUS_INPUT_PURPOSE_PIN || (hints & IBUS_INPUT_HINT_PRIVATE);
-    if (self->sensitive) {
-        reset(engine);
+    const bool sensitive = purpose == IBUS_INPUT_PURPOSE_PASSWORD ||
+                           purpose == IBUS_INPUT_PURPOSE_PIN || (hints & IBUS_INPUT_HINT_PRIVATE);
+    if (sensitive != self->sensitive) {
+        self->sensitive = sensitive;
+        if (self->input) axrime_linux_set_sensitive(self->input, sensitive);
+        hide(engine);
     }
 }
 
