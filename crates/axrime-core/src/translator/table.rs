@@ -13,7 +13,7 @@ pub(crate) fn translate(dictionary: &TableDictionary, input: &str) -> Vec<Candid
     translate_matches(dictionary, input, dictionary.prefix_matches(input))
 }
 
-fn translate_matches<'a>(
+pub(super) fn translate_matches<'a>(
     dictionary: &TableDictionary,
     input: &str,
     entries: impl Iterator<Item = &'a crate::dict::Entry>,

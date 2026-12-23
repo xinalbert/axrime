@@ -119,6 +119,11 @@ pub(super) struct Imports {
     pub skipped: usize,
 }
 
+pub(super) fn imported_tables(source: &str) -> Result<Vec<String>, DictionaryError> {
+    let (header, _, _) = read_header(source.strip_prefix('\u{feff}').unwrap_or(source))?;
+    Ok(header.import_tables)
+}
+
 fn read_header(source: &str) -> Result<(Header, usize, usize), DictionaryError> {
     let (end, lines) = header_end(source)?;
     let header = serde_yaml_ng::from_str(&source[..end]).map_err(|error| {

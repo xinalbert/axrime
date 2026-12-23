@@ -699,8 +699,9 @@ fn personal_dictionary_accepts_large_vocabularies_and_long_phrases() {
 fn mixed_pinyin_commits_a_full_sentence_and_preserves_pure_pinyin_pages() {
     let source = concat!(
         "name: mixed\nversion: 1\n...\n",
-        "我用\two yong\t50\n分析\tfen xi\t40\n数据\tshu ju\t30\n",
+        "我用\two yong\t50\n分析\tfen xi\t40\n数据\tshu ju\t30\n工具\tgong ju\t30\n",
         "你\tni\t30\n你好\tni hao\t50\n拟好\tni hao\t20\n",
+        "马\tma\t100\n刺\tci\t50\n迷\tmi\t50\n",
     );
     let engine = Engine::new_pinyin(PinyinDictionary::parse(source).unwrap(), 1).unwrap();
     let mut baseline = engine.new_session();
@@ -744,6 +745,69 @@ fn mixed_pinyin_commits_a_full_sentence_and_preserves_pure_pinyin_pages() {
             KeyOutcome::Commit(text.into())
         );
         assert!(session.view().preedit.is_empty());
+    }
+}
+
+#[test]
+fn independent_english_tables_share_the_full_pinyin_menu() {
+    use axrime_core::EnglishDictionary;
+
+    let chinese = PinyinDictionary::parse(concat!(
+        "name: cn\nversion: 1\n...\n",
+        "马\tma\t10\n刺\tci\t10\n迷\tmi\t10\n你\tni\t10\n马刺迷你\tma ci mi ni\t10\n",
+        "你好\tni hao\t30\n我用\two yong\t20\n工具\tgong ju\t20\n",
+    ))
+    .unwrap();
+    let english = EnglishDictionary::parse_tables(&[
+        ("english.dict.yaml", "name: en\nversion: 1\nimport_tables: [terms/base, terms/extra]\n...\n"),
+        ("terms/base.dict.yaml", "name: base\nversion: 1\n...\nNotebook\tNoteBook\n"),
+        ("terms/extra.dict.yaml", "name: extra\nversion: 1\n...\nMac mini\tMacmini\nMac mini Pro\tMacminiPro\nNǐ hǎo\tNihao\nKubernetes\tK8s\n"),
+    ]).unwrap();
+    let mut session = Engine::new_pinyin(chinese, 1)
+        .unwrap()
+        .with_english_dictionary(english)
+        .new_session();
+    session.set_learning(Some(std::sync::Arc::default()));
+    type_code(&mut session, "macmini");
+    let view = session.view();
+    assert_eq!(view.preedit, "macmini");
+    let page = view.page.unwrap();
+    assert_eq!(page.candidates[0].text.as_ref(), "Mac mini");
+    assert_eq!(page.candidates[0].match_kind, MatchKind::EnglishExact);
+    assert_eq!(page.candidates[0].input_range, 0..7);
+    session.process_key(KeyEvent::PageDown);
+    assert_eq!(
+        session.view().page.unwrap().candidates[0].text.as_ref(),
+        "Mac mini Pro"
+    );
+    session.process_key(KeyEvent::PageUp);
+    assert_eq!(
+        session.process_key(KeyEvent::Char('1')),
+        KeyOutcome::Commit("Mac mini".into())
+    );
+    assert!(session.take_selected_candidates().is_empty());
+
+    type_code(&mut session, "nihao");
+    assert_eq!(
+        session.view().page.unwrap().candidates[0].text.as_ref(),
+        "你好"
+    );
+    session.process_key(KeyEvent::PageDown);
+    assert_eq!(
+        session.view().page.unwrap().candidates[0].text.as_ref(),
+        "Nǐ hǎo"
+    );
+    session.process_key(KeyEvent::Escape);
+    for (code, text) in [
+        ("macmin", "Mac mini"),
+        ("notebook", "Notebook"),
+        ("woyong'macmini'gongju", "我用 Mac mini 工具"),
+    ] {
+        type_code(&mut session, code);
+        assert_eq!(
+            session.process_key(KeyEvent::Space),
+            KeyOutcome::Commit(text.into())
+        );
     }
 }
 

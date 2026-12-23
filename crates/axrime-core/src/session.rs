@@ -6,8 +6,8 @@ use crate::punctuation::{Punctuation, Quotes};
 use crate::spelling::zhuyin;
 use crate::translator::{emoji, mixed, script, shortcut, table, utility::Mode};
 use crate::{
-    AuxiliaryCodes, Candidate, CandidatePage, Engine, KeyEvent, KeyOutcome, LearnedFrequencies,
-    MatchKind, PinyinDictionary, PinyinLayout, TableDictionary, ZhuyinTones,
+    AuxiliaryCodes, Candidate, CandidatePage, Engine, EnglishDictionary, KeyEvent, KeyOutcome,
+    LearnedFrequencies, MatchKind, PinyinDictionary, PinyinLayout, TableDictionary, ZhuyinTones,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -22,6 +22,7 @@ pub struct Session {
     dictionary: Arc<EngineDictionary>,
     personal: Option<Arc<PinyinDictionary>>,
     mixed_input: bool,
+    english: Option<Arc<EnglishDictionary>>,
     wubi: Option<Arc<TableDictionary>>,
     zhuyin_tones: Option<Arc<ZhuyinTones>>,
     direct_auxiliary: bool,
@@ -46,6 +47,7 @@ impl Session {
             dictionary: engine.dictionary.clone(),
             personal: engine.personal.clone(),
             mixed_input: engine.mixed_input,
+            english: engine.english.clone(),
             wubi: engine.wubi.clone(),
             auxiliary: engine.auxiliary.clone(),
             direct_auxiliary: engine.direct_auxiliary,
@@ -644,18 +646,25 @@ impl Session {
                     bigram.as_deref(),
                     previous_word,
                 );
-                if self.mixed_input
-                    && dictionary.uses_full_pinyin(self.pinyin_layout)
-                    && let Some(candidate) =
-                        mixed::translate(dictionary, suffix, bigram.as_deref(), previous_word)
-                {
-                    let exact = candidates
-                        .partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
-                    if !candidates.iter().any(|existing| {
-                        existing.input_range == candidate.input_range
-                            && existing.text == candidate.text
-                    }) {
-                        candidates.insert(exact, candidate);
+                if self.mixed_input && dictionary.uses_full_pinyin(self.pinyin_layout) {
+                    if let Some(english) = &self.english {
+                        mixed::merge_english(english, suffix, &mut candidates);
+                    }
+                    if let Some(candidate) = mixed::translate(
+                        dictionary,
+                        self.english.as_deref(),
+                        suffix,
+                        bigram.as_deref(),
+                        previous_word,
+                    ) {
+                        let exact = candidates
+                            .partition_point(|candidate| candidate.match_kind == MatchKind::Exact);
+                        if !candidates.iter().any(|existing| {
+                            existing.input_range == candidate.input_range
+                                && existing.text == candidate.text
+                        }) {
+                            candidates.insert(exact, candidate);
+                        }
                     }
                 }
                 candidates

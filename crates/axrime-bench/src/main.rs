@@ -8,13 +8,13 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use axrime_core::{
-    BigramModel, Candidate, Engine, KeyEvent, PinyinDictionary, PinyinLayout, Session,
-    SpellingAlgebra,
+    BigramModel, Candidate, Engine, EnglishDictionary, KeyEvent, PinyinDictionary, PinyinLayout,
+    Session, SpellingAlgebra,
 };
 
 const PAGE_SIZE: usize = 5;
 const DEFAULT_REPEATS: usize = 1_000;
-const USAGE: &str = "Usage: axrime-bench [--bigram MODEL.tsv] [--mixed | --flypy | --layout LAYOUT | --speller-algebra SCHEMA.yaml] DICTIONARY CASES.tsv [REPEATS]";
+const USAGE: &str = "Usage: axrime-bench [--bigram MODEL.tsv] [--mixed | --english DICT | --flypy | --layout LAYOUT | --speller-algebra SCHEMA.yaml] DICTIONARY CASES.tsv [REPEATS]";
 
 struct Case<'a> {
     id: &'a str,
@@ -196,6 +196,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
     let mut bigram_path = None;
     let mut mixed = false;
+    let mut english = None;
     let mut layout = None;
     let mut algebra_path = None;
     let dictionary_path = loop {
@@ -204,6 +205,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             bigram_path = Some(args.next().ok_or(USAGE)?);
         } else if arg == "--mixed" && !mixed {
             mixed = true;
+        } else if arg == "--english" && english.is_none() {
+            english = Some(args.next().ok_or(USAGE)?);
         } else if arg == "--flypy" && layout.is_none() {
             layout = Some(PinyinLayout::Flypy);
         } else if arg == "--layout" && layout.is_none() {
@@ -215,13 +218,18 @@ fn run() -> Result<(), Box<dyn Error>> {
             break arg;
         }
     };
-    if [layout.is_some(), mixed, algebra_path.is_some()]
-        .into_iter()
-        .filter(|&enabled| enabled)
-        .count()
+    if [
+        layout.is_some(),
+        mixed,
+        algebra_path.is_some(),
+        english.is_some(),
+    ]
+    .into_iter()
+    .filter(|&enabled| enabled)
+    .count()
         > 1
     {
-        return Err("choose one of --mixed, --layout, --flypy or --speller-algebra".into());
+        return Err(USAGE.into());
     }
     let cases_path = args.next().ok_or(USAGE)?;
     let repeats = match args.next() {
@@ -269,6 +277,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
     let engine = if let Some(layout) = layout {
         engine.with_pinyin_layout(layout)
+    } else if let Some(english) = english {
+        mixed = true;
+        engine.with_english_dictionary(EnglishDictionary::load(Path::new(&english))?)
     } else if mixed {
         engine.with_mixed_input()
     } else {

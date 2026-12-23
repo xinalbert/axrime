@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::{BigramModel, Candidate, MatchKind, PinyinDictionary, PinyinLayout};
+use crate::{BigramModel, Candidate, EnglishDictionary, MatchKind, PinyinDictionary, PinyinLayout};
 
 use super::script;
 
@@ -32,11 +32,12 @@ struct EnglishSegment<'a> {
 
 pub(crate) fn translate(
     dictionary: &PinyinDictionary,
+    english: Option<&EnglishDictionary>,
     input: &str,
     model: Option<&BigramModel>,
     previous_word: Option<&str>,
 ) -> Option<Candidate> {
-    let mut term = next_term(input, dictionary)?;
+    let mut term = next_term(input, dictionary, english)?;
     let mut remaining = input;
     let mut words = Vec::new();
     let mut codes = Vec::new();
@@ -53,7 +54,7 @@ pub(crate) fn translate(
         codes.push(term.code.into());
         remaining = &remaining[term.range.end..];
         context = None;
-        let Some(next) = next_term(remaining, dictionary) else {
+        let Some(next) = next_term(remaining, dictionary, english) else {
             break;
         };
         term = next;
@@ -73,7 +74,11 @@ pub(crate) fn translate(
     })
 }
 
-fn next_term<'a>(input: &'a str, dictionary: &PinyinDictionary) -> Option<EnglishSegment<'a>> {
+fn next_term<'a>(
+    input: &'a str,
+    dictionary: &PinyinDictionary,
+    english: Option<&'a EnglishDictionary>,
+) -> Option<EnglishSegment<'a>> {
     let known = ENGLISH_TERMS
         .iter()
         .filter_map(|&(code, text)| {
@@ -84,20 +89,27 @@ fn next_term<'a>(input: &'a str, dictionary: &PinyinDictionary) -> Option<Englis
                 text,
             })
         })
-        .min_by_key(|term| term.range.start);
+        .min_by_key(|term| (term.range.start, std::cmp::Reverse(term.code.len())));
 
     // A pair of Pinyin separators can delimit a literal when the enclosed input
     // has no complete Chinese reading. Ordinary separated Pinyin keeps its meaning.
     let mut separators = input.match_indices('\'').map(|(index, _)| index);
     if let Some(mut opening) = separators.next() {
         for closing in separators {
+            let code = &input[opening + 1..closing];
             if known
                 .as_ref()
                 .is_some_and(|term| term.range.start <= opening)
             {
                 break;
             }
-            let code = &input[opening + 1..closing];
+            if let Some(entry) = english.and_then(|english| english.exact(code)) {
+                return Some(EnglishSegment {
+                    range: opening..closing + 1,
+                    code,
+                    text: &entry.text,
+                });
+            }
             if let Some(term) = &known
                 && term.range == (opening + 1..closing)
             {
@@ -122,6 +134,53 @@ fn next_term<'a>(input: &'a str, dictionary: &PinyinDictionary) -> Option<Englis
         }
     }
     known
+}
+
+pub(crate) fn merge_english(
+    english: &EnglishDictionary,
+    input: &str,
+    candidates: &mut Vec<Candidate>,
+) {
+    if input.is_empty() || !input.bytes().all(|key| key.is_ascii_lowercase()) {
+        return;
+    }
+    let entries = english
+        .0
+        .prefix_matches(input)
+        .filter(|entry| input.len() >= 2 || entry.code.as_ref() == input);
+    let mut words = super::table::translate_matches(&english.0, input, entries);
+    if words.is_empty() {
+        return;
+    }
+    let exact_count = words.partition_point(|word| word.match_kind == MatchKind::Exact);
+    let mut completions = words.split_off(exact_count);
+    for word in &mut words {
+        word.match_kind = MatchKind::EnglishExact;
+    }
+    for word in &mut completions {
+        word.match_kind = MatchKind::EnglishCompletion;
+    }
+    let mut seen: std::collections::HashSet<_> = candidates
+        .iter()
+        .filter(|word| word.input_range.end == input.len())
+        .map(|word| word.text.clone())
+        .collect();
+    words.retain(|word| seen.insert(word.text.clone()));
+    completions.retain(|word| seen.insert(word.text.clone()));
+    let exact_slot = candidates.partition_point(|word| word.match_kind == MatchKind::Exact);
+    let completion_slot = if candidates.first().is_some_and(|word| {
+        word.input_range.end == input.len()
+            && matches!(
+                word.match_kind,
+                MatchKind::Exact | MatchKind::Sentence | MatchKind::Fuzzy
+            )
+    }) {
+        1.max(exact_slot)
+    } else {
+        exact_slot
+    };
+    candidates.splice(completion_slot..completion_slot, completions);
+    candidates.splice(exact_slot..exact_slot, words);
 }
 
 fn chinese_segment(

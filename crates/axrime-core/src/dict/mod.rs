@@ -2,6 +2,11 @@ mod pinyin;
 mod source;
 
 use std::sync::Arc;
+use std::{
+    collections::HashSet,
+    fs, io,
+    path::{Component, Path},
+};
 
 use crate::spelling::SpellingQuality;
 
@@ -83,17 +88,21 @@ pub struct TableDictionary {
 
 impl TableDictionary {
     pub fn parse(source: &str) -> Result<Self, DictionaryError> {
-        let mut source = source::parse(source, |code| {
+        let source = source::parse(source, |code| {
             if code.bytes().all(|byte| byte.is_ascii_lowercase()) {
                 Ok(())
             } else {
                 Err("code must contain only a–z")
             }
         })?;
+        Ok(Self::from_source(source))
+    }
+
+    fn from_source(mut source: source::DictionarySource) -> Self {
         source
             .entries
             .sort_unstable_by(|left, right| left.code.cmp(&right.code));
-        Ok(Self { source })
+        Self { source }
     }
 
     pub fn name(&self) -> &str {
@@ -114,5 +123,96 @@ impl TableDictionary {
         entries[start..]
             .iter()
             .take_while(move |entry| entry.code.starts_with(prefix))
+    }
+}
+
+/// An independently imported Rime table for Latin spelling in a phonetic session.
+#[derive(Debug)]
+pub struct EnglishDictionary(pub(crate) TableDictionary);
+
+impl EnglishDictionary {
+    /// Load a Rime root table and the tables it imports from its directory.
+    pub fn load(path: &Path) -> io::Result<Self> {
+        let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
+        let directory = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .canonicalize()?;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| invalid("expected a UTF-8 dictionary file name"))?;
+        let mut pending = vec![name.to_owned()];
+        let mut seen = HashSet::new();
+        let mut sources = Vec::new();
+        while let Some(name) = pending.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            if seen.len() > 256
+                || name.contains('\\')
+                || name.split('/').any(str::is_empty)
+                || !Path::new(&name)
+                    .components()
+                    .all(|part| matches!(part, Component::Normal(_)))
+            {
+                return Err(invalid("invalid English dictionary import path or count"));
+            }
+            let file = directory.join(&name).canonicalize()?;
+            if !file.starts_with(&directory) {
+                return Err(invalid(
+                    "English dictionary import is outside the dictionary directory",
+                ));
+            }
+            let yaml = fs::read_to_string(file)?;
+            let imports = source::imported_tables(&yaml).map_err(|error| {
+                io::Error::new(io::ErrorKind::InvalidData, error.in_file(&name))
+            })?;
+            pending.extend(imports.into_iter().map(|id| format!("{id}.dict.yaml")));
+            sources.push((name, yaml));
+        }
+        let files: Vec<_> = sources
+            .iter()
+            .map(|(name, yaml)| (name.as_str(), yaml.as_str()))
+            .collect();
+        Self::parse_tables(&files).map_err(io::Error::other)
+    }
+
+    /// Resolve imports against the supplied tables and fold ASCII codes to lowercase.
+    /// Codes that cannot be typed as letters in full pinyin are skipped.
+    pub fn parse_tables(files: &[(&str, &str)]) -> Result<Self, DictionaryError> {
+        let (mut source, _) = pinyin::merge_tables(files, |code| {
+            if code.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+                Ok(())
+            } else {
+                Err("English code must contain only ASCII letters")
+            }
+        })?;
+        for (index, entry) in source.entries.iter_mut().enumerate() {
+            if entry.code.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                entry.code = entry.code.to_ascii_lowercase().into();
+            }
+            entry.source_index = index;
+        }
+        if source.entries.is_empty() {
+            return Err(DictionaryError::header(
+                "English tables contain no supported entries",
+            ));
+        }
+        Ok(Self(TableDictionary::from_source(source)))
+    }
+
+    pub(crate) fn exact(&self, code: &str) -> Option<&Entry> {
+        self.0
+            .prefix_matches(code)
+            .take_while(|entry| entry.code.as_ref() == code)
+            .max_by(|left, right| {
+                let order = match self.0.sort_order() {
+                    SortOrder::ByWeight => left.weight.total_cmp(&right.weight),
+                    SortOrder::Original => std::cmp::Ordering::Equal,
+                };
+                order.then_with(|| right.source_index.cmp(&left.source_index))
+            })
     }
 }

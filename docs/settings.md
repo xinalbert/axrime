@@ -119,6 +119,12 @@ Windows 和 Linux 在后台每 250 毫秒检查一次配置文件，内容变化
 
 五笔和辅码文件采用独立的 Rime `.dict.yaml` 码表，提供显式小写编码。安装包中的这些文件由用户按需提供。CLI 回放时使用 `--layout zhuyin`、`--wubi`、`--aux`、`--direct-aux` 或 `--tones` 显式指定方案和相应文件。
 
+## 英文词库
+
+在配置文件所在目录放入 `english.dict.yaml`。使用鼠须管白霜方案时，可将 `melt_eng.dict.yaml` 复制为 `english.dict.yaml`，并复制它引用的 `en_dicts/en.dict.yaml` 和 `en_dicts/en_ext.dict.yaml`，保留相对目录结构。macOS 从输入菜单选择 **重新部署**，Windows 和 Linux 重启输入法进程。
+
+全拼候选菜单同时显示两种词库的结果。英文词表支持 `import_tables`、字母编码的精确查询和前缀补全。编码按小写查询，词条保留词库里的大小写与空格。例如 `macmini` 会查到「Mac mini」。目前只接受全拼模式可输入的纯 ASCII 字母编码。
+
 ## 回放验收
 
 在设置页将每页候选数改为 **2** 并保存，再从仓库根目录运行以下命令。

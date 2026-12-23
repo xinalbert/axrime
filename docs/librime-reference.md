@@ -18,6 +18,8 @@
 
 ## 对照数据
 
+鼠须管随附的 librime 1.16.0 使用本机已部署的白霜全拼方案回放。该方案同时运行 `script_translator`、`table_translator@melt_eng` 和 `table_translator@cn_en`。`melt_eng.dict.yaml` 引用 `en_dicts/en_ext` 和 `en_dicts/en`。英文词表版本为 `2024-05-31`，`Mac mini` 的编码为 `Macmini`。回放中 `macmini` 和 `macmin` 的首选均为 `Mac mini`，`postgresql` 的首选为 `PostgreSQL`，`nihao` 的首选为「你好」。`woyongmacmini` 的首选为「我用马刺迷你」。AxRime 支持独立英文词表和同菜单精确查询、前缀补全，整句可用 `woyong'macmini'` 指定英文段。
+
 - **自建小码表**用来明确验收行为。举例设 `a → 甲、乙`，`ab → 丙`，每页两项。输入 `a` 时第一页显示甲和乙，下一页显示丙。选中后提交丙并清空预编辑。用不同权重验证组内排序，用两个会话验证输入隔离。
 - **`data/minimal/cangjie5.*`** 可对照上游真实码表。词典声明了 `text/code/stem`、`use_preset_vocabulary` 和组词编码规则。该词典文件头标注 GPL，留在本地参考仓库，首版验收使用自建数据。
 - **`data/minimal/luna_pinyin.*`** 可用来选取真实拼音词条与规则，并核对 `speller.algebra`、带命名空间的组件和方案依赖。上游精确行为的差分测试可固定参考提交与输入文件，回放同一组按键并比较预编辑、候选页和上屏文本。

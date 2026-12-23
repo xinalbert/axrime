@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use axrime_core::{AuxiliaryCodes, Engine, TableDictionary, ZhuyinTones};
+use axrime_core::{AuxiliaryCodes, Engine, EnglishDictionary, TableDictionary, ZhuyinTones};
 
 use crate::SettingsStore;
 
@@ -13,6 +13,13 @@ impl SettingsStore {
         let Some(directory) = self.path().parent() else {
             return engine;
         };
+        let english = directory.join("english.dict.yaml");
+        if english.is_file() {
+            match EnglishDictionary::load(&english) {
+                Ok(dictionary) => engine = engine.with_english_dictionary(dictionary),
+                Err(error) => eprintln!("AxRime: {}: {error}", english.display()),
+            }
+        }
         if let Some(wubi) = load_optional(directory, "wubi.dict.yaml", TableDictionary::parse) {
             engine = engine.with_wubi(wubi);
         }

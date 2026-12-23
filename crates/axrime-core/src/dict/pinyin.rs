@@ -8,6 +8,7 @@ use super::{DictionaryError, Entry, EntryRef, PhraseMatch, SortOrder, source};
 mod batch;
 pub(super) mod index;
 pub use batch::PinyinImportReport;
+pub(super) use batch::merge_tables;
 
 #[derive(Clone, Debug, Default)]
 struct PhraseNode {

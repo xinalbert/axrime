@@ -5,6 +5,8 @@ use std::sync::Arc;
 pub enum MatchKind {
     Exact,
     Completion,
+    EnglishExact,
+    EnglishCompletion,
     /// Exact shape code in a session that also offers phonetic candidates.
     ShapeExact,
     /// Shape-code completion in a session that also offers phonetic candidates.

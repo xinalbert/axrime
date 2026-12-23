@@ -2,8 +2,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::{
-    AuxiliaryCodes, BigramModel, PersonalDictionary, PersonalDictionaryError, PinyinDictionary,
-    PinyinLayout, Session, TableDictionary, ZhuyinTones,
+    AuxiliaryCodes, BigramModel, EnglishDictionary, PersonalDictionary, PersonalDictionaryError,
+    PinyinDictionary, PinyinLayout, Session, TableDictionary, ZhuyinTones,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,7 @@ pub struct Engine {
     pub(crate) dictionary: Arc<EngineDictionary>,
     pub(crate) personal: Option<Arc<PinyinDictionary>>,
     pub(crate) mixed_input: bool,
+    pub(crate) english: Option<Arc<EnglishDictionary>>,
     pub(crate) wubi: Option<Arc<TableDictionary>>,
     pub(crate) pinyin_layout: PinyinLayout,
     pub(crate) page_size: usize,
@@ -85,6 +86,7 @@ impl Engine {
             dictionary: Arc::new(dictionary),
             personal: None,
             mixed_input: false,
+            english: None,
             wubi: None,
             auxiliary: None,
             direct_auxiliary: false,
@@ -113,6 +115,12 @@ impl Engine {
     pub fn with_mixed_input(mut self) -> Self {
         self.mixed_input = true;
         self
+    }
+
+    /// Offer English candidates from a separate table alongside full pinyin.
+    pub fn with_english_dictionary(mut self, dictionary: EnglishDictionary) -> Self {
+        self.english = Some(Arc::new(dictionary));
+        self.with_mixed_input()
     }
 
     /// Look up up to four-letter Wubi codes alongside phonetic candidates.
