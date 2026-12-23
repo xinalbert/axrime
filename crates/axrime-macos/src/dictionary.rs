@@ -136,7 +136,7 @@ fn load_engine(path: Option<&Path>) -> Result<Engine, String> {
 fn load_dictionary(path: Option<&Path>) -> Result<PinyinDictionary, String> {
     if let Some(path) = path {
         let loaded = if path.extension().is_some_and(|ext| ext == "axdict") {
-            PinyinDictionary::load_compiled(path)
+            PinyinDictionary::load_managed_compiled(path)
         } else {
             PinyinDictionary::load_cached(path)
         };

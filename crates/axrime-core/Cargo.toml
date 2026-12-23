@@ -9,7 +9,7 @@ license-file.workspace = true
 blake3 = { version = "1.8", features = ["rayon"] }
 chinese-lunisolar-calendar = { version = "=0.2.2", default-features = false }
 jiff = "1.1"
-memmap2 = "0.9"
+memmap2 = "0.9.12"
 rayon-core = "1.13"
 regex = "1"
 rust_decimal = { version = "1.43", default-features = false }

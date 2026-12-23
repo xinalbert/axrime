@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::str;
 
-use memmap2::Mmap;
+use memmap2::{Mmap, MmapOptions};
 
 use super::{EntryRef, PhraseIndex, PhraseNode, PhraseStorage, PinyinDictionary};
 use super::{SortOrder, SyllableId, SyllableIndex, validate_pinyin_code};
@@ -26,7 +26,7 @@ const DICTIONARY_MAGIC: &[u8; 8] = b"AXDICT\x01\0";
 const DICTIONARY_HEADER_SIZE: usize = 48;
 
 struct CompiledDictionary {
-    index_len: u64,
+    index_len: usize,
     yaml_len: usize,
     stamp: blake3::Hash,
 }
@@ -124,7 +124,8 @@ impl<'a> PhraseStorage<'a> for View<'a> {
 impl Index {
     #[allow(unsafe_code)]
     pub(super) fn view(&self) -> View<'_> {
-        // SAFETY: decode has checked the entire pool as UTF-8. The private mapping is immutable.
+        // SAFETY: decode has checked the entire pool as UTF-8 and the mapping
+        // cannot change for the lifetime of the index.
         let strings =
             unsafe { str::from_utf8_unchecked(&self.bytes[self.sections.strings.clone()]) };
         view(&self.bytes, &self.sections, strings)
@@ -163,17 +164,23 @@ impl PinyinDictionary {
 
     /// Load the compiled index, reading the embedded YAML only if the index is unusable.
     pub fn load_compiled(path: &Path) -> io::Result<Self> {
+        Self::load_compiled_with(path, copy_index)
+    }
+
+    /// Load a profile's compiled dictionary, using an immutable file mapping when
+    /// the OS can verify it. Otherwise read the index into private memory.
+    pub fn load_managed_compiled(path: &Path) -> io::Result<Self> {
+        Self::load_compiled_with(path, map_managed_index)
+    }
+
+    fn load_compiled_with(
+        path: &Path,
+        snapshot: impl FnOnce(&mut File, usize) -> io::Result<Mmap>,
+    ) -> io::Result<Self> {
         let mut file = File::open(path)?;
         let header = CompiledDictionary::read(&mut file)?;
-        let snapshot = map_private(|private| {
-            let mut index =
-                BufReader::with_capacity(1024 * 1024, (&mut file).take(header.index_len));
-            if io::copy(&mut index, private)? != header.index_len {
-                return Err(invalid("truncated AxRime dictionary index"));
-            }
-            Ok(())
-        });
-        match snapshot.and_then(|index| decode(index, header.stamp)) {
+        let index = snapshot(&mut file, header.index_len).and_then(|map| decode(map, header.stamp));
+        match index {
             Ok(dictionary) => Ok(dictionary),
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                 Self::parse(&header.read_yaml(&mut file)?).map_err(invalid)
@@ -233,9 +240,11 @@ impl CompiledDictionary {
         if &bytes[..8] != DICTIONARY_MAGIC {
             return Err(invalid("unsupported AxRime dictionary format"));
         }
-        let index_len = number(&bytes, 8) as u64;
+        let index_len = number(&bytes, 8);
         let yaml_len = number(&bytes, 12);
-        if DICTIONARY_HEADER_SIZE as u64 + index_len + yaml_len as u64 != file.metadata()?.len() {
+        if DICTIONARY_HEADER_SIZE as u64 + index_len as u64 + yaml_len as u64
+            != file.metadata()?.len()
+        {
             return Err(invalid("invalid AxRime dictionary section lengths"));
         }
         Ok(Self {
@@ -247,7 +256,7 @@ impl CompiledDictionary {
 
     fn read_yaml(&self, file: &mut File) -> io::Result<String> {
         file.seek(SeekFrom::Start(
-            DICTIONARY_HEADER_SIZE as u64 + self.index_len,
+            DICTIONARY_HEADER_SIZE as u64 + self.index_len as u64,
         ))?;
         let mut yaml = Vec::new();
         file.take(self.yaml_len as u64).read_to_end(&mut yaml)?;
@@ -255,6 +264,42 @@ impl CompiledDictionary {
             return Err(invalid("invalid embedded AxRime dictionary YAML"));
         }
         String::from_utf8(yaml).map_err(invalid)
+    }
+}
+
+fn copy_index(file: &mut File, len: usize) -> io::Result<Mmap> {
+    map_private(|private| {
+        let mut index = BufReader::with_capacity(1024 * 1024, file.take(len as u64));
+        if io::copy(&mut index, private)? != len as u64 {
+            return Err(invalid("truncated AxRime dictionary index"));
+        }
+        Ok(())
+    })
+}
+
+fn map_managed_index(file: &mut File, len: usize) -> io::Result<Mmap> {
+    if len < HEADER_SIZE {
+        return Err(invalid("truncated index header"));
+    }
+    if let Ok(map) = MmapOptions::new()
+        .offset(DICTIONARY_HEADER_SIZE as u64)
+        .len(len)
+        .map_if_safe(&*file)
+    {
+        return Ok(map);
+    }
+
+    // A profile update replaces the file, but another program can still edit it
+    // in place. Keep the validated bytes independent of those writes.
+    let Ok(mut index) = MmapOptions::new().len(len).map_anon() else {
+        return copy_index(file, len);
+    };
+    match file.read_exact(&mut index) {
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+            Err(invalid("truncated AxRime dictionary index"))
+        }
+        Err(error) => Err(error),
+        Ok(()) => index.make_read_only(),
     }
 }
 
@@ -611,33 +656,68 @@ mod tests {
 
     #[test]
     fn compiled_dictionary_loads_independently_and_recovers_from_index_damage() {
+        check_compiled_dictionary(PinyinDictionary::load);
+        check_compiled_dictionary(PinyinDictionary::load_managed_compiled);
+    }
+
+    fn check_compiled_dictionary(load: impl Fn(&Path) -> io::Result<PinyinDictionary>) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pinyin.axdict");
         PinyinDictionary::compile_yaml(&path, SOURCE).unwrap();
         assert_eq!(PinyinDictionary::compiled_yaml(&path).unwrap(), SOURCE);
-        let first = PinyinDictionary::load(&path).unwrap();
+        let first = load(&path).unwrap();
         assert!(matches!(first.index, PhraseIndex::Mapped(_)));
         let original = fs::read(&path).unwrap();
 
         let mut damaged_source = original.clone();
         *damaged_source.last_mut().unwrap() ^= 1;
         fs::write(&path, &damaged_source).unwrap();
-        assert!(matches!(
-            PinyinDictionary::load(&path).unwrap().index,
-            PhraseIndex::Mapped(_)
-        ));
+        assert!(matches!(load(&path).unwrap().index, PhraseIndex::Mapped(_)));
         assert!(PinyinDictionary::compiled_yaml(&path).is_err());
 
         let mut damaged_index = original.clone();
         damaged_index[DICTIONARY_HEADER_SIZE + 6] ^= 1;
         fs::write(&path, damaged_index).unwrap();
-        let rebuilt = PinyinDictionary::load(&path).unwrap();
+        let rebuilt = load(&path).unwrap();
         assert!(matches!(rebuilt.index, PhraseIndex::Heap(_)));
         assert!(rebuilt.contains_phrase("早上好☀️", "zao shang hao"));
 
         fs::write(&path, &original[..DICTIONARY_HEADER_SIZE]).unwrap();
-        assert!(PinyinDictionary::load(&path).is_err());
+        assert!(load(&path).is_err());
         assert!(first.contains_phrase("早上好☀️", "zao shang hao"));
+    }
+
+    #[test]
+    fn managed_dictionary_replacement_preserves_an_active_composition() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pinyin.axdict");
+        PinyinDictionary::compile_yaml(&path, SOURCE).unwrap();
+        let first = PinyinDictionary::load_managed_compiled(&path).unwrap();
+        let mut active = Engine::new_pinyin(first, 5).unwrap().new_session();
+        active.process_key(KeyEvent::Char('n'));
+
+        let updated = SOURCE.replace("你好\t", "倪浩\t");
+        PinyinDictionary::compile_yaml(&path, &updated).unwrap();
+        assert_eq!(PinyinDictionary::compiled_yaml(&path).unwrap(), updated);
+        let second = PinyinDictionary::load_managed_compiled(&path).unwrap();
+        assert!(matches!(second.index, PhraseIndex::Mapped(_)));
+        let mut current = Engine::new_pinyin(second, 5).unwrap().new_session();
+        fs::remove_file(path).unwrap();
+
+        let commit = |session: &mut crate::Session, keys: &str| {
+            for key in keys.chars() {
+                session.process_key(KeyEvent::Char(key));
+            }
+            session.process_key(KeyEvent::Char('1'))
+        };
+        assert_eq!(
+            commit(&mut active, "ihao"),
+            KeyOutcome::Commit("你好".into())
+        );
+        assert_eq!(
+            commit(&mut current, "nihao"),
+            KeyOutcome::Commit("倪浩".into())
+        );
     }
 
     #[test]
