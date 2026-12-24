@@ -100,6 +100,32 @@ struct HeapIndex<S = Arc<str>> {
     edges: Vec<PhraseEdge>,
 }
 
+fn sort_entries<S: AsRef<str>>(entries: &mut [Entry<S>]) {
+    let compare = |left: &Entry<S>, right: &Entry<S>| {
+        left.code
+            .as_ref()
+            .cmp(right.code.as_ref())
+            .then_with(|| left.source_index.cmp(&right.source_index))
+    };
+
+    // Stable sorting can merge existing runs. Sample adjacent pairs across large
+    // tables to avoid the merge cost for small or heavily shuffled inputs.
+    if entries.len() >= 4096 {
+        let pairs = entries.windows(2).step_by(64);
+        let max_descents = pairs.len() / 16;
+        let descents = pairs
+            .filter(|pair| compare(&pair[0], &pair[1]).is_gt())
+            .take(max_descents + 1)
+            .count();
+        if descents <= max_descents {
+            entries.sort_by(compare);
+            return;
+        }
+    }
+
+    entries.sort_unstable_by(compare);
+}
+
 fn build_index<S: AsRef<str>>(mut entries: Vec<Entry<S>>) -> (HeapIndex<S>, SyllableIndex, f64) {
     // Sum in source order so changing index layout does not change sentence scores.
     let max_weight = entries.iter().map(|entry| entry.weight).fold(1.0, f64::max);
@@ -109,12 +135,7 @@ fn build_index<S: AsRef<str>>(mut entries: Vec<Entry<S>>) -> (HeapIndex<S>, Syll
         .map(|entry| entry.weight.max(0.0) / max_weight + 1.0 / max_weight)
         .sum();
     let normalizer = max_weight.ln() + scaled_total.max(1.0 / max_weight).ln();
-    entries.sort_unstable_by(|left, right| {
-        left.code
-            .as_ref()
-            .cmp(right.code.as_ref())
-            .then_with(|| left.source_index.cmp(&right.source_index))
-    });
+    sort_entries(&mut entries);
     let (syllables, phrases, edges) = build_phrases(&entries);
     (
         HeapIndex {
@@ -411,4 +432,41 @@ pub(crate) fn validate_pinyin_code(code: &str) -> Result<(), &'static str> {
         }
     }
     if in_syllable { Ok(()) } else { Err(ERROR) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, sort_entries};
+
+    #[test]
+    fn sorting_large_tables_preserves_code_and_source_order() {
+        let codes = ["an", "an guo", "ang", "ang ao", "ni"];
+        let expected: Vec<_> = codes
+            .into_iter()
+            .flat_map(|code| (0..1024).map(move |source_index| (code, source_index)))
+            .collect();
+        let mut two_runs = expected.clone();
+        two_runs.rotate_left(2049);
+        let shuffled = (0..expected.len()).map(|i| expected[i * 127 % expected.len()]);
+
+        let cases = [two_runs, shuffled.collect()];
+        for keys in cases {
+            let mut entries: Vec<_> = keys
+                .into_iter()
+                .map(|(code, source_index)| Entry {
+                    text: "词",
+                    code,
+                    weight: 0.0,
+                    source_index,
+                })
+                .collect();
+            sort_entries(&mut entries);
+            assert!(
+                entries
+                    .iter()
+                    .map(|entry| (entry.code, entry.source_index))
+                    .eq(expected.iter().copied())
+            );
+        }
+    }
 }
