@@ -417,11 +417,27 @@ static AxrimeCandidatePresenter *candidatePanel;
 static AxrimeModePanel *modePanel;
 // The input mode follows the active input source, while composition belongs to each client.
 static BOOL englishMode;
+static NSString *const germanSourceID = @"im.axrime.inputmethod.AxRime.German";
+static NSString *const pinyinSourceID = @"im.axrime.inputmethod.AxRime.Pinyin";
+static NSString *const koreanSourceID = @"im.axrime.inputmethod.AxRime.Korean";
+
+static AxrimeMode modeForSource(NSString *identifier) {
+    if ([identifier isEqualToString:pinyinSourceID]) return AxrimeModePinyin;
+    if ([identifier isEqualToString:germanSourceID]) return AxrimeModeGerman;
+    if ([identifier isEqualToString:koreanSourceID]) return AxrimeModeKorean;
+    return AxrimeModeUnknown;
+}
+
+static NSString *sourceIdentifier(TISInputSourceRef source) {
+    return source ? [(__bridge NSString *)TISGetInputSourceProperty(source, kTISPropertyInputSourceID) copy] : nil;
+}
 
 @implementation AxrimeClientSession {
     AxrimeSession *_session;
     __weak IMKInputController *_inputController;
     NSString *_markedText;
+    NSString *_previousKeyboardLayout;
+    AxrimeMode _mode;
     BOOL _sensitive;
     NSEventModifierFlags _modifierFlags;
     NSUInteger _pendingShiftKey;
@@ -432,7 +448,6 @@ static BOOL englishMode;
     self = [super init];
     if (self) {
         _inputController = controller;
-        _session = axrime_session_new();
         _pendingShiftKey = NSNotFound;
         if (!candidatePanel) {
             candidatePanel = [AxrimeCandidatePresenter new];
@@ -445,14 +460,70 @@ static BOOL englishMode;
 
 - (void)activate:(id<IMKTextInput>)client {
     if (_client && _client != client) {
-        [self cancel];
+        [self deactivate];
     }
+    BOOL newClient = _client != client;
     _client = client;
+    if (!_session && client) {
+        switch (_mode) {
+            case AxrimeModeGerman: _session = axrime_session_new_german(); break;
+            case AxrimeModeKorean: _session = axrime_session_new_korean(); break;
+            case AxrimeModePinyin:
+            case AxrimeModeUnknown: _session = axrime_session_new(); break;
+        }
+        if (_session) {
+            axrime_session_set_sensitive(_session, _sensitive);
+        }
+    }
+    if (newClient && _mode != AxrimeModePinyin) {
+        [self useModeKeyboard];
+    }
 }
 
 - (void)deactivate {
-    [self cancel];
+    [self finishComposition];
+    [self restoreKeyboard];
     _client = nil;
+}
+
+- (void)useModeKeyboard {
+    if ([(id)_client respondsToSelector:@selector(overrideKeyboardWithKeyboardNamed:)]) {
+        TISInputSourceRef layout = TISCopyCurrentASCIICapableKeyboardLayoutInputSource();
+        _previousKeyboardLayout = sourceIdentifier(layout);
+        if (layout) {
+            CFRelease(layout);
+        }
+        NSString *layoutName = _mode == AxrimeModeGerman
+            ? @"com.apple.keylayout.German" : @"com.apple.keylayout.US";
+        [_client overrideKeyboardWithKeyboardNamed:layoutName];
+    }
+}
+
+- (void)restoreKeyboard {
+    if (_previousKeyboardLayout) {
+        [_client overrideKeyboardWithKeyboardNamed:_previousKeyboardLayout];
+        _previousKeyboardLayout = nil;
+    }
+}
+
+- (void)setMode:(AxrimeMode)mode {
+    if (mode == AxrimeModeUnknown || _mode == mode) {
+        return;
+    }
+    id<IMKTextInput> client = _client;
+    [self deactivate];
+    axrime_session_free(_session);
+    _session = NULL;
+    _mode = mode;
+    [self activate:client];
+}
+
+- (void)finishComposition {
+    if (_mode != AxrimeModePinyin && _client && _session && !_sensitive && !IsSecureEventInputEnabled() &&
+        axrime_session_commit_preedit(_session)) {
+        [self updateClient];
+    }
+    [self cancel];
 }
 
 - (void)cancel {
@@ -519,7 +590,9 @@ static BOOL englishMode;
     }
     [self updateInputPrivacy];
     if (event.type == NSEventTypeFlagsChanged) {
-        [self handleModifierChange:event];
+        if (_mode == AxrimeModePinyin) {
+            [self handleModifierChange:event];
+        }
         return NO;
     }
     _modifierFlags = event.modifierFlags;
@@ -527,12 +600,13 @@ static BOOL englishMode;
     if (event.type != NSEventTypeKeyUp || !(_modifierFlags & NSEventModifierFlagShift)) {
         _pendingShiftKey = NSNotFound;
     }
-    if (englishMode || event.type != NSEventTypeKeyDown) {
+    if ((_mode == AxrimeModePinyin ? englishMode : _sensitive) || event.type != NSEventTypeKeyDown) {
         return NO;
     }
     NSEventModifierFlags shortcuts = NSEventModifierFlagCommand | NSEventModifierFlagControl |
                                      NSEventModifierFlagOption;
-    if ((event.modifierFlags & (shortcuts | NSEventModifierFlagShift)) == NSEventModifierFlagControl &&
+    if (_mode == AxrimeModePinyin &&
+        (event.modifierFlags & (shortcuts | NSEventModifierFlagShift)) == NSEventModifierFlagControl &&
         (event.keyCode == kVK_Delete || event.keyCode == kVK_ForwardDelete) &&
         !_sensitive && axrime_session_has_candidates(_session)) {
         if (!event.isARepeat) {
@@ -546,10 +620,20 @@ static BOOL englishMode;
         return NO;
     }
     NSString *characters = event.characters;
+    if (_mode == AxrimeModeGerman && characters.length > 1) {
+        characters = characters.precomposedStringWithCanonicalMapping;
+    }
     if (characters.length != 1) {
         return NO;
     }
     unichar character = [characters characterAtIndex:0];
+    if (_mode == AxrimeModeKorean && (character == '\t' ||
+        (character >= NSUpArrowFunctionKey && character <= NSRightArrowFunctionKey) ||
+        character == NSHomeFunctionKey || character == NSEndFunctionKey ||
+        character == NSPageUpFunctionKey || character == NSPageDownFunctionKey)) {
+        [self finishComposition];
+        return NO;
+    }
     BOOL keypadDigit = (event.modifierFlags & NSEventModifierFlagNumericPad) &&
                        character >= '0' && character <= '9';
     BOOL handled = keypadDigit ? axrime_session_keypad_digit(_session, (uint8_t)(character - '0'))
@@ -567,7 +651,7 @@ static BOOL englishMode;
     if (_markedText.length && index != NSNotFound) {
         const NSRange marked = [_client markedRange];
         if (marked.location != NSNotFound && !NSLocationInRange(index, marked)) {
-            [self cancel];
+            [self finishComposition];
         }
     }
 }
@@ -592,7 +676,6 @@ static BOOL englishMode;
         [candidatePanel hideFor:self];
         [client insertText:commit replacementRange:replace];
         axrime_session_finish_selection(_session, IsSecureEventInputEnabled());
-        return;
     }
 
     NSString *preedit = stringFromText(axrime_session_preedit(_session));
@@ -631,8 +714,26 @@ static BOOL englishMode;
     [super deactivateServer:sender];
 }
 
+- (void)activateServer:(id)sender {
+    [super activateServer:sender];
+    TISInputSourceRef source = TISCopyCurrentKeyboardInputSource();
+    NSString *identifier = sourceIdentifier(source);
+    if (source) {
+        CFRelease(source);
+    }
+    [_composition setMode:modeForSource(identifier)];
+    [_composition activate:sender];
+}
+
+- (void)setValue:(id)value forTag:(long)tag client:(id)sender {
+    if (tag == kTextServiceInputModePropertyTag && [value isKindOfClass:NSString.class]) {
+        [_composition setMode:modeForSource(value)];
+    }
+    [super setValue:value forTag:tag client:sender];
+}
+
 - (void)commitComposition:(id)sender {
-    [_composition cancel];
+    [_composition finishComposition];
 }
 
 - (NSUInteger)recognizedEvents:(__unused id)sender {

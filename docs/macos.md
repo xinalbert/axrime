@@ -29,6 +29,10 @@ sh scripts/check-macos.sh
 
 全拼模式可以同时查中文词库和[独立英文词库](settings.md#英文词库)。加载词库后直接输入 `macmini` 或 `macmin` 选择「Mac mini」。输入 `woyong'macmini'` 可以整句上屏「我用 Mac mini」。两个撇号也可包住没有完整拼音读法的自定义英文片段，例如 `woyong'foobar'fenxishuju`。
 
+从「系统设置 → 键盘 → 文字输入 → 编辑 → ＋」添加 **AxRime 德语**（**AxRime - German**）。切换后使用 macOS 德语键位。输入 `straße` 或 `strasse`，按候选数字键或点击词条上屏。空格提交原有拼写并插入一个空格。使用 Page Up 和 Page Down 翻页。在配置文件旁放置 `german.dict.yaml` 可以替换默认词库，格式为 `词形<Tab>编码<Tab>权重`，编码可含 `ä ö ü ß`，也可以为同一词形添加 ASCII 编码。词库更新在下一段输入时生效。
+
+在同一位置的「韩语」中可添加 **AxRime 韩语（两套式）**（**AxRime - Korean (2-Set)**）。使用标准两套式键位输入 `gksrmf`，依次组字为 `한글`。后续按键可以提交前一音节并在行内继续组后一音节。退格按键位撤回当前字母，空格提交并插入空格，回车提交当前音节。
+
 单按左 Shift 或右 Shift，松开时切换中英文。光标附近会短暂显示「中」或「A」。切到英文会按原样上屏当前预编辑，之后由应用直接接收英文字母和标点。再单按一次 Shift 回到拼音。Shift+A 等组合键保留原有行为。
 
 AxRime 激活时，从菜单栏的输入菜单选 **打开 AxRime 设置…**，在默认浏览器修改设置。点击网页的 **完成** 或 **保存并完成** 后，设置服务退出。
@@ -37,7 +41,7 @@ AxRime 激活时，从菜单栏的输入菜单选 **打开 AxRime 设置…**，
 
 在候选窗外观中可以调整编号与候选文字的垂直对齐，默认居中。候选换行时，编号与第一行对齐。保存后的设置在下一次开始输入时生效。
 
-打包时可将 `AXRIME_BUNDLED_DICTIONARIES` 指向包含 `pinyin.dict.yaml`、`english.dict.yaml` 及 `Dictionary-NOTICES.txt` 的目录。打包会将全拼词库编译为 `.axdict`，两种词库会作为安装包默认词库。通过设置导入的全拼词库或配置目录中的英文词库优先加载。构建未提供词库目录时，全拼使用 [mini_pinyin.dict.yaml](../crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml)。
+打包时可将 `AXRIME_BUNDLED_DICTIONARIES` 指向包含 `pinyin.dict.yaml`、`english.dict.yaml` 及 `Dictionary-NOTICES.txt` 的目录。打包会编译全拼词库并将两种词库作为默认词库。目录中也可提供 `german.dict.yaml`，并在 `Dictionary-NOTICES.txt` 记录其来源和许可。通过设置导入的全拼词库或配置目录中的英文、德语词库优先加载。构建未提供词库目录时使用随源码提供的小词库进行开发回放。[全拼小词库](../crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml) · [德语基础词库](../crates/axrime-macos/data/german.dict.yaml)
 
 ## 开发调试时手动注册输入源
 

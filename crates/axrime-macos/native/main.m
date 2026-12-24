@@ -42,24 +42,28 @@ static int registerInputSource(NSBundle *bundle, bool enable) {
         return 1;
     }
     NSString *bundleID = bundle.bundleIdentifier;
-    NSString *sourceID = [bundleID stringByAppendingString:@".Pinyin"];
-    if (!hasSource(bundleID, true) || !hasSource(sourceID, true)) {
-        fprintf(stderr, "AxRime input source was not discovered: %s\n", sourceID.UTF8String);
+    NSDictionary *modes = [bundle objectForInfoDictionaryKey:@"ComponentInputModeDict"];
+    NSArray<NSString *> *sourceIDs = modes[@"tsVisibleInputModeOrderedArrayKey"];
+    if (!sourceIDs.count || !hasSource(bundleID, true)) {
+        fprintf(stderr, "AxRime bundle input source or mode list is unavailable\n");
         return 1;
     }
-    if (!enable) {
-        printf("Registered %s\n", sourceID.UTF8String);
-        return 0;
+    for (NSString *sourceID in sourceIDs) {
+        if (!hasSource(sourceID, true)) {
+            fprintf(stderr, "AxRime input source was not discovered: %s\n", sourceID.UTF8String);
+            return 1;
+        }
     }
-    if (!enableSource(bundleID) || !enableSource(sourceID)) {
+    if (enable && (!enableSource(bundleID) || !hasSource(bundleID, false))) {
         return 1;
     }
-    if (!hasSource(bundleID, false) || !hasSource(sourceID, false)) {
-        fprintf(stderr, "AxRime input source was registered but is still disabled: %s\n",
-            sourceID.UTF8String);
-        return 1;
+    for (NSString *sourceID in sourceIDs) {
+        if (enable && (!enableSource(sourceID) || !hasSource(sourceID, false))) {
+            fprintf(stderr, "AxRime input source remains disabled: %s\n", sourceID.UTF8String);
+            return 1;
+        }
+        printf("%s %s\n", enable ? "Enabled" : "Registered", sourceID.UTF8String);
     }
-    printf("Enabled %s\n", sourceID.UTF8String);
     return 0;
 }
 

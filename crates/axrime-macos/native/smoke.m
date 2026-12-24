@@ -18,9 +18,13 @@ Boolean AxrimeSmokeSecureEventInputEnabled(void) {
 @property(nonatomic, copy) NSAttributedString *attributedMarked;
 @property(nonatomic) NSUInteger markedUpdates;
 @property(nonatomic, copy) NSString *committed;
+@property(nonatomic, copy) NSString *keyboardLayout;
 @end
 
 @implementation TestClient
+- (void)overrideKeyboardWithKeyboardNamed:(NSString *)name {
+    self.keyboardLayout = name;
+}
 - (void)setMarkedText:(id)text selectionRange:(NSRange)selection replacementRange:(NSRange)replacement {
     (void)replacement;
     self.attributedMarked = [text isKindOfClass:NSAttributedString.class] ? text : nil;
@@ -76,6 +80,49 @@ static void checkChineseMode(AxrimeClientSession *session, TestClient *client) {
     type(session, @"nihao");
     NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"你好"],
               @"compose and commit a Chinese candidate");
+}
+
+static void checkGermanMode(AxrimeClientSession *session, TestClient *client) {
+    [session activate:(id<IMKTextInput>)client];
+    [session setMode:AxrimeModeGerman];
+    NSCAssert([client.keyboardLayout isEqualToString:@"com.apple.keylayout.German"],
+              @"select the German system keyboard layout");
+    type(session, @"Stra");
+    NSCAssert(key(session, @"ß", 0) && key(session, @"1", 0) &&
+              [client.committed isEqualToString:@"Straße"], @"complete and select a German word");
+    type(session, @"Gr");
+    NSCAssert(key(session, @"u\u0308", 0) && [client.marked isEqualToString:@"Grü"],
+              @"normalize the composed umlaut from AppKit");
+    NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"Grü "],
+              @"ordinary space commits the typed spelling");
+    type(session, @"Hallo");
+    [session setMode:AxrimeModePinyin];
+    NSCAssert([client.committed isEqualToString:@"Hallo"] && client.marked.length == 0,
+              @"changing modes flushes the German word and clears marked text");
+    checkChineseMode(session, client);
+}
+
+static void checkKoreanMode(AxrimeClientSession *session, TestClient *client) {
+    [session activate:(id<IMKTextInput>)client];
+    [session setMode:AxrimeModeKorean];
+    NSCAssert([client.keyboardLayout isEqualToString:@"com.apple.keylayout.US"],
+              @"use the two-set physical keyboard positions");
+    type(session, @"gksr");
+    NSCAssert([client.committed isEqualToString:@"한"] && [client.marked isEqualToString:@"ㄱ"],
+              @"commit the previous syllable and mark the following syllable in one key event");
+    type(session, @"mf");
+    NSCAssert([client.marked isEqualToString:@"글"], @"show composed Hangul in preedit");
+    NSCAssert(key(session, @" ", 0) && [client.committed isEqualToString:@"글 "],
+              @"commit a syllable and the typed space");
+    type(session, @"rksk");
+    NSCAssert([client.committed isEqualToString:@"가"] && [client.marked isEqualToString:@"나"],
+              @"move a final consonant into the next syllable when a vowel follows");
+    NSCAssert(key(session, @"\x7f", 0) && [client.marked isEqualToString:@"ㄴ"],
+              @"backspace removes the last jamo");
+    [session setMode:AxrimeModePinyin];
+    NSCAssert([client.committed isEqualToString:@"ㄴ"] && !client.marked.length,
+              @"switching modes flushes the remaining Hangul composition");
+    checkChineseMode(session, client);
 }
 
 static void checkPinyinLayout(AxrimeClientSession *session, TestClient *client, NSString *config) {
@@ -619,6 +666,9 @@ int main(int argc, const char *argv[]) {
             checkDictionaryReload(two, second, @(argv[2]), controller, redeployItem);
         }
         [two deactivate];
-        puts("macOS session, candidate panel, shortcuts, focus, click, Shift, spelling, learning and dictionary reload passed");
+        checkGermanMode(one, first);
+        checkKoreanMode(one, first);
+        [one deactivate];
+        puts("macOS session, candidate panel, shortcuts, focus, click, Shift, spelling, learning, dictionary reload, German and Korean passed");
     }
 }

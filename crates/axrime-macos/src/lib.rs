@@ -7,11 +7,13 @@ mod panel;
 
 use std::sync::{Mutex, OnceLock};
 
-use axrime_config::{Appearance, SettingsStore, UserDictionaries};
-use axrime_core::{KeyEvent, KeyOutcome, Session};
-use dictionary::DictionaryEngine;
+use axrime_config::{Appearance, DEFAULT_CANDIDATE_COUNT, SettingsStore, UserDictionaries};
+use axrime_core::{Engine, KeyEvent, KeyOutcome, Session};
+use dictionary::{DictionaryEngine, InputMode};
 
 static ENGINE: OnceLock<Result<DictionaryEngine, String>> = OnceLock::new();
+static GERMAN_ENGINE: OnceLock<Result<DictionaryEngine, String>> = OnceLock::new();
+static KOREAN_ENGINE: OnceLock<Engine> = OnceLock::new();
 static USER_DICTIONARIES: Mutex<Option<UserDictionaries>> = Mutex::new(None);
 
 fn with_user_dictionaries<T>(
@@ -34,7 +36,8 @@ fn with_user_dictionaries<T>(
 
 struct InputSession {
     session: Session,
-    engine: &'static DictionaryEngine,
+    engine: Option<&'static DictionaryEngine>,
+    mode: Option<InputMode>,
     settings: Option<SettingsStore>,
     appearance: Appearance,
     commit: String,
@@ -57,12 +60,40 @@ impl Text {
 
 #[unsafe(no_mangle)]
 extern "C" fn axrime_session_new() -> *mut InputSession {
+    new_session(&ENGINE, InputMode::Pinyin)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_session_new_german() -> *mut InputSession {
+    new_session(&GERMAN_ENGINE, InputMode::German)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn axrime_session_new_korean() -> *mut InputSession {
+    let engine = KOREAN_ENGINE.get_or_init(|| {
+        Engine::new_korean(DEFAULT_CANDIDATE_COUNT).expect("valid default page size")
+    });
+    Box::into_raw(Box::new(InputSession {
+        session: engine.new_session(),
+        engine: None,
+        mode: None,
+        settings: None,
+        appearance: Appearance::default(),
+        commit: String::new(),
+    }))
+}
+
+fn new_session(
+    engine: &'static OnceLock<Result<DictionaryEngine, String>>,
+    mode: InputMode,
+) -> *mut InputSession {
     let settings = SettingsStore::for_user().ok();
-    let engine = ENGINE.get_or_init(|| DictionaryEngine::new(settings.as_ref()));
+    let engine = engine.get_or_init(|| DictionaryEngine::new(settings.as_ref(), mode));
     match engine {
         Ok(engine) => Box::into_raw(Box::new(InputSession {
             session: engine.current().new_session(),
-            engine,
+            engine: Some(engine),
+            mode: Some(mode),
             settings,
             appearance: Appearance::default(),
             commit: String::new(),
@@ -76,7 +107,10 @@ extern "C" fn axrime_session_new() -> *mut InputSession {
 
 #[unsafe(no_mangle)]
 extern "C" fn axrime_redeploy() {
-    if let Some(Ok(engine)) = ENGINE.get() {
+    for engine in [&ENGINE, &GERMAN_ENGINE]
+        .into_iter()
+        .filter_map(|engine| engine.get()?.as_ref().ok())
+    {
         engine.redeploy();
     }
 }
@@ -123,11 +157,11 @@ fn process_key(session: &mut InputSession, key: KeyEvent) -> bool {
     let settings = session.settings.as_ref();
     let first_key = session.session.may_start_composition(key);
     let current = first_key.then(|| settings?.read().ok()).flatten();
-    if first_key {
-        session
-            .session
-            .set_dictionary_from(&session.engine.current());
-        if let Some(store) = settings {
+    if first_key && let Some(engine) = session.engine {
+        session.session.set_dictionary_from(&engine.current());
+        if session.mode == Some(InputMode::Pinyin)
+            && let Some(store) = settings
+        {
             with_user_dictionaries(store, |dictionaries| {
                 dictionaries.prepare(
                     &mut session.session,
@@ -188,7 +222,8 @@ extern "C" fn axrime_session_set_sensitive(session: &mut InputSession, sensitive
 
 #[unsafe(no_mangle)]
 extern "C" fn axrime_session_finish_selection(session: &mut InputSession, sensitive: bool) {
-    if let Some(store) = &session.settings
+    if session.mode == Some(InputMode::Pinyin)
+        && let Some(store) = &session.settings
         && let Err(error) = with_user_dictionaries(store, |dictionaries| {
             dictionaries.finish_selection(&mut session.session, sensitive)
         })

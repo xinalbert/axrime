@@ -38,6 +38,9 @@ if [ -n "${AXRIME_BUNDLED_DICTIONARIES:-}" ]; then
         "$AXRIME_BUNDLED_DICTIONARIES/pinyin.dict.yaml" "$dictionaries/pinyin.axdict"
     cp "$AXRIME_BUNDLED_DICTIONARIES/english.dict.yaml" \
         "$AXRIME_BUNDLED_DICTIONARIES/Dictionary-NOTICES.txt" "$dictionaries/"
+    if [ -f "$AXRIME_BUNDLED_DICTIONARIES/german.dict.yaml" ]; then
+        cp "$AXRIME_BUNDLED_DICTIONARIES/german.dict.yaml" "$dictionaries/"
+    fi
 fi
 plutil -lint "$app/Contents/Info.plist"
 xcrun clang -fobjc-arc -Wall -Wextra -Werror \

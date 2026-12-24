@@ -8,7 +8,13 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use axrime_config::{DEFAULT_CANDIDATE_COUNT, SettingsStore};
-use axrime_core::{Engine, EnglishDictionary, PinyinDictionary};
+use axrime_core::{Engine, EnglishDictionary, GermanDictionary, PinyinDictionary};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InputMode {
+    Pinyin,
+    German,
+}
 
 #[derive(PartialEq, Eq)]
 struct FileRevision {
@@ -39,18 +45,24 @@ pub(crate) struct DictionaryEngine {
 }
 
 impl DictionaryEngine {
-    pub(crate) fn new(store: Option<&SettingsStore>) -> Result<Self, String> {
-        let paths = store.map(|store| {
-            if let Err(error) = store.migrate_pinyin_dictionary() {
-                eprintln!("AxRime: could not migrate pinyin dictionary: {error}");
+    pub(crate) fn new(store: Option<&SettingsStore>, mode: InputMode) -> Result<Self, String> {
+        let paths = match (store, mode) {
+            (Some(store), InputMode::Pinyin) => {
+                if let Err(error) = store.migrate_pinyin_dictionary() {
+                    eprintln!("AxRime: could not migrate pinyin dictionary: {error}");
+                }
+                vec![
+                    store.compiled_pinyin_dictionary_path(),
+                    store.pinyin_dictionary_path(),
+                ]
             }
-            [
-                store.compiled_pinyin_dictionary_path(),
-                store.pinyin_dictionary_path(),
-            ]
-        });
-        let selected = read_revision(paths.as_slice().as_flattened()).unwrap_or_else(|error| {
-            eprintln!("AxRime: could not locate pinyin dictionary: {error}");
+            (Some(store), InputMode::German) => {
+                vec![store.path().with_file_name("german.dict.yaml")]
+            }
+            (None, _) => Vec::new(),
+        };
+        let selected = read_revision(&paths).unwrap_or_else(|error| {
+            eprintln!("AxRime: could not locate dictionary: {error}");
             None
         });
         let store = store.map(|store| SettingsStore::new(store.path().to_path_buf()));
@@ -59,6 +71,7 @@ impl DictionaryEngine {
             selected_path(&selected),
             store.as_ref(),
             bundled.as_deref(),
+            mode,
         )?));
         let (redeploy, requests) = mpsc::sync_channel(1);
         let engine = Arc::clone(&current);
@@ -66,12 +79,13 @@ impl DictionaryEngine {
             .name("axrime-dictionary".into())
             .spawn(move || {
                 watch_dictionary(
-                    paths.as_slice().as_flattened(),
+                    &paths,
                     store.as_ref(),
                     bundled.as_deref(),
                     engine,
                     selected,
                     requests,
+                    mode,
                 )
             })
         {
@@ -99,6 +113,7 @@ fn watch_dictionary(
     current: Arc<RwLock<Engine>>,
     mut revision: Option<(PathBuf, FileRevision)>,
     requests: Receiver<()>,
+    mode: InputMode,
 ) {
     loop {
         let forced = match requests.recv_timeout(Duration::from_millis(250)) {
@@ -113,7 +128,7 @@ fn watch_dictionary(
             continue;
         }
         // A large dictionary builds its index on this thread while input continues.
-        match load_engine(selected_path(&observed), store, bundled) {
+        match load_engine(selected_path(&observed), store, bundled, mode) {
             Ok(engine) if read_revision(paths).is_ok_and(|latest| latest == observed) => {
                 let previous = std::mem::replace(
                     &mut *current.write().unwrap_or_else(|error| error.into_inner()),
@@ -155,7 +170,28 @@ fn load_engine(
     path: Option<&Path>,
     store: Option<&SettingsStore>,
     bundled: Option<&Path>,
+    mode: InputMode,
 ) -> Result<Engine, String> {
+    if mode == InputMode::German {
+        let bundled = bundled.map(|dir| dir.join("german.dict.yaml"));
+        for path in path.into_iter().chain(bundled.as_deref()) {
+            match fs::read_to_string(path) {
+                Ok(yaml) => match GermanDictionary::parse(&yaml) {
+                    Ok(dictionary) => {
+                        return Engine::new_german(dictionary, DEFAULT_CANDIDATE_COUNT)
+                            .map_err(|error| error.to_string());
+                    }
+                    Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
+                },
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
+            }
+        }
+        let dictionary = GermanDictionary::parse(include_str!("../data/german.dict.yaml"))
+            .map_err(|error| error.to_string())?;
+        return Engine::new_german(dictionary, DEFAULT_CANDIDATE_COUNT)
+            .map_err(|error| error.to_string());
+    }
     let bundled_pinyin = bundled.map(|directory| directory.join("pinyin.axdict"));
     let dictionary = load_dictionary(path, bundled_pinyin.as_deref())?;
     let mut engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT)
