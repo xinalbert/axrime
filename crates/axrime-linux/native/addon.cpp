@@ -248,7 +248,7 @@ private:
 
     fcitx::Instance *instance_;
     std::unique_ptr<InputEngine, decltype(&axrime_linux_engine_free)> engine_{
-        axrime_linux_engine_new(), axrime_linux_engine_free};
+        axrime_linux_engine_new(AXRIME_DICTIONARY_DIRECTORY), axrime_linux_engine_free};
     AxRimeConfig config_;
     fcitx::FactoryFor<State> factory_{[](fcitx::InputContext &) { return new State; }};
     using Watcher = std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>;

@@ -21,11 +21,13 @@ build="$target/linux-$ibus-$fcitx"
 npm --prefix apps/settings ci
 npm --prefix apps/settings run build
 cargo build --release --locked -p axrime-linux -p axrime-settings --target-dir "$target/linux-rust"
+sh scripts/build-dictionaries.sh "$build/dictionaries" "$target/linux-rust"
 cmake -S crates/axrime-linux/native -B "$build" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
     -DAXRIME_RUST_LIBRARY="$target/linux-rust/release/libaxrime_linux.a" \
     -DAXRIME_SETTINGS_BINARY="$target/linux-rust/release/axrime-settings" \
     -DAXRIME_SETTINGS_ASSETS="$root/apps/settings/dist" \
+    -DAXRIME_DICTIONARY_ASSETS="$build/dictionaries" \
     -DAXRIME_BUILD_IBUS="$ibus" -DAXRIME_BUILD_FCITX5="$fcitx" "$@"
 cmake --build "$build" --parallel
 printf '\n%s\n' "$build"

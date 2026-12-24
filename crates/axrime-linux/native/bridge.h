@@ -18,7 +18,7 @@ constexpr bool acceptsShiftedKey(uint32_t keysym) {
 }
 
 extern "C" {
-InputEngine *axrime_linux_engine_new();
+InputEngine *axrime_linux_engine_new(const char *dictionary_directory);
 void axrime_linux_engine_free(InputEngine *);
 Input *axrime_linux_session_new(const InputEngine *);
 void axrime_linux_session_free(Input *);

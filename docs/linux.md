@@ -38,6 +38,8 @@ sudo cmake --install target/linux-OFF-ON
 
 同时构建两种适配器可以运行 `sh scripts/build-linux.sh all`，对应安装目录为 `target/linux-ON-ON`。脚本默认安装前缀是 `/usr`。发行版使用特定 Fcitx 5 插件目录时，可以用 `-DCMAKE_INSTALL_LIBDIR=...` 指定，配置文件安装到前缀内的 `share`。打包时可以设置 `DESTDIR` 暂存，组件会按配置时的最终安装前缀查找可执行文件。
 
+两种适配器使用 [`assets/dictionaries/`](../assets/dictionaries/README.md) 中的默认中英文词表。构建会生成全拼索引，安装时将索引、英文子表及许可说明放入前缀内的 `share/axrime/dictionaries/`。
+
 ## 回放
 
 1. 输入 `nihao`，预编辑显示原编码，候选首项显示「你好」。

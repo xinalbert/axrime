@@ -31,17 +31,7 @@ for localization in "$native"/*.lproj; do
 done
 cp "$target_dir/release/axrime-settings" "$app/Contents/MacOS/axrime-settings"
 ditto "$repo_root/apps/settings/dist" "$app/Contents/Resources/settings"
-if [ -n "${AXRIME_BUNDLED_DICTIONARIES:-}" ]; then
-    dictionaries="$app/Contents/Resources/dictionaries"
-    mkdir "$dictionaries"
-    cargo run --release --locked -p axrime-cli --target-dir "$target_dir" -- dictionary compile \
-        "$AXRIME_BUNDLED_DICTIONARIES/pinyin.dict.yaml" "$dictionaries/pinyin.axdict"
-    cp "$AXRIME_BUNDLED_DICTIONARIES/english.dict.yaml" \
-        "$AXRIME_BUNDLED_DICTIONARIES/Dictionary-NOTICES.txt" "$dictionaries/"
-    if [ -f "$AXRIME_BUNDLED_DICTIONARIES/german.dict.yaml" ]; then
-        cp "$AXRIME_BUNDLED_DICTIONARIES/german.dict.yaml" "$dictionaries/"
-    fi
-fi
+sh scripts/build-dictionaries.sh "$app/Contents/Resources/dictionaries" "$target_dir"
 plutil -lint "$app/Contents/Info.plist"
 xcrun clang -fobjc-arc -Wall -Wextra -Werror \
     "$native/main.m" "$native/controller.m" "$target_dir/release/libaxrime_macos.a" \

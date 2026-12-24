@@ -39,6 +39,8 @@ printf 'nihao 1\n' | axrime pinyin.axdict
 axrime dictionary export pinyin.axdict > pinyin-export.dict.yaml
 ```
 
+桌面输入法随安装文件提供默认中英文词库。可编辑词表、上游版本和许可见 [`assets/dictionaries/`](assets/dictionaries/README.md)。全拼模式可直接输入 `nihao`、`playwright` 或 `macmin`。
+
 ### 中文标点
 
 全拼模式下直接输入 `nihao,` 可以上屏「你好，」。按键对应关系、引号行为和参考规范见[中文标点键位表](docs/punctuation.md)。
@@ -160,4 +162,4 @@ AxRime 绘制的候选窗使用独立的 `axrime-egui` crate、Fluent 分页文�
 
 ## 许可证
 
-AxRime 采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。第三方依赖和材料适用各自的许可证。
+AxRime 采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。第三方依赖和材料适用各自的许可证。随项目分发的[中英文词库](assets/dictionaries/README.md)遵循该目录中的上游许可。

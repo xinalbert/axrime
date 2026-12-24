@@ -14,6 +14,16 @@ cargo build --release --locked -p axrime-windows -p axrime-settings
 
 把 `target\release\axrime_windows.dll`、`target\release\axrime-settings.exe` 和 `assets\icons\axrime.ico` 复制到同一个固定目录。把 `apps\settings\dist` 复制为这个目录下的 `settings`，确保其中有 `settings\index.html` 和 `settings\assets`。发布 DLL 时附上 [Twemoji 署名](../crates/axrime-egui/twemoji/NOTICE.txt)和[图像授权](../crates/axrime-egui/twemoji/LICENSE-GRAPHICS)。用管理员 PowerShell 注册该位置的 DLL。
 
+`dictionaries` 与 DLL 同目录时，TSF 从中加载默认中英文词库。下列命令以 `C:\AxRime` 为安装目录。词表来源见 [`assets/dictionaries/README.md`](../assets/dictionaries/README.md)。
+
+```powershell
+$dictionaries = 'C:\AxRime\dictionaries'
+New-Item -ItemType Directory -Force $dictionaries
+cargo run --release --locked -p axrime-cli -- dictionary compile assets/dictionaries/pinyin.dict.yaml "$dictionaries\pinyin.axdict"
+Copy-Item assets/dictionaries/english.dict.yaml, assets/dictionaries/README.md, assets/dictionaries/sources.tsv, assets/dictionaries/Rime-Ice-Credits.md, assets/dictionaries/LICENSE-*.txt $dictionaries
+Copy-Item -Recurse -Force assets/dictionaries/en_dicts $dictionaries
+```
+
 ```powershell
 regsvr32.exe 'C:\AxRime\axrime_windows.dll'
 ```
@@ -36,7 +46,7 @@ Windows 上可运行 `cargo test -p axrime-windows --locked`，验证候选窗�
 
 在 Apple M4 上用 Wine x86-64 和 Xvfb 回放 `nihao PageDown PageUp Space`，使用内置小词典、两候选每页和 30 ms 键间隔。前后交替各测三轮，每轮 12 次组字。首次出现候选的 `i` 耗时中位数由 27.962 ms 降到 0.599 ms，后续候选按键每轮 P95 的中位数由 9.082 ms 降到 0.270 ms。计时覆盖 Rust 会话处理和候选窗提交入口。原生 Windows 的 TSF 写锁耗时与候选首帧仍待测量。
 
-目前随 DLL 提供小型全拼词典，支持标准桌面 TSF 场景。需要应用托管候选 UI 的 TSF 模式和安全桌面留待后续接入。
+缺少安装数据时，DLL 仍可使用内置的小型全拼词典。需要应用托管候选 UI 的 TSF 模式和安全桌面留待后续接入。
 
 ## 个人词库和学习
 

@@ -7,8 +7,10 @@ use std::sync::{Arc, RwLock, RwLockReadGuard};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use axrime_config::{DEFAULT_CANDIDATE_COUNT, SettingsStore};
-use axrime_core::{Engine, EnglishDictionary, GermanDictionary, PinyinDictionary};
+use axrime_config::{
+    DEFAULT_CANDIDATE_COUNT, SettingsStore, attach_bundled_english, load_pinyin_dictionary,
+};
+use axrime_core::{Engine, GermanDictionary};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InputMode {
@@ -192,40 +194,13 @@ fn load_engine(
         return Engine::new_german(dictionary, DEFAULT_CANDIDATE_COUNT)
             .map_err(|error| error.to_string());
     }
-    let bundled_pinyin = bundled.map(|directory| directory.join("pinyin.axdict"));
-    let dictionary = load_dictionary(path, bundled_pinyin.as_deref())?;
-    let mut engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT)
+    let dictionary = load_pinyin_dictionary(path, bundled).map_err(|error| error.to_string())?;
+    let engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT)
         .map(Engine::with_mixed_input)
         .map_err(|error| error.to_string())?;
-    if let Some(path) = bundled.map(|directory| directory.join("english.dict.yaml")) {
-        match EnglishDictionary::load(&path) {
-            Ok(dictionary) => engine = engine.with_english_dictionary(dictionary),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
-        }
-    }
+    let engine = attach_bundled_english(engine, bundled);
     Ok(match store {
         Some(store) => store.attach_input_dictionaries(engine),
         None => engine,
     })
-}
-
-fn load_dictionary(
-    selected: Option<&Path>,
-    bundled: Option<&Path>,
-) -> Result<PinyinDictionary, String> {
-    for path in selected.into_iter().chain(bundled) {
-        let loaded = if path.extension().is_some_and(|ext| ext == "axdict") {
-            PinyinDictionary::load_managed_compiled(path)
-        } else {
-            PinyinDictionary::load_cached(path)
-        };
-        match loaded {
-            Ok(dictionary) if !dictionary.is_empty() => return Ok(dictionary),
-            Ok(_) => eprintln!("AxRime: {}: dictionary has no entries", path.display()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
-        }
-    }
-    PinyinDictionary::bundled().map_err(|error| error.to_string())
 }

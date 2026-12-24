@@ -41,7 +41,7 @@ AxRime 激活时，从菜单栏的输入菜单选 **打开 AxRime 设置…**，
 
 在候选窗外观中可以调整编号与候选文字的垂直对齐，默认居中。候选换行时，编号与第一行对齐。保存后的设置在下一次开始输入时生效。
 
-打包时可将 `AXRIME_BUNDLED_DICTIONARIES` 指向包含 `pinyin.dict.yaml`、`english.dict.yaml` 及 `Dictionary-NOTICES.txt` 的目录。打包会编译全拼词库并将两种词库作为默认词库。目录中也可提供 `german.dict.yaml`，并在 `Dictionary-NOTICES.txt` 记录其来源和许可。通过设置导入的全拼词库或配置目录中的英文、德语词库优先加载。构建未提供词库目录时使用随源码提供的小词库进行开发回放。[全拼小词库](../crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml) · [德语基础词库](../crates/axrime-macos/data/german.dict.yaml)
+构建会编译 [`assets/dictionaries/`](../assets/dictionaries/README.md) 中的全拼词库，并将英文主表和子表一起放入安装包。通过设置导入的全拼词库或配置目录中的英文、德语词库优先加载。打包时可将 `AXRIME_BUNDLED_DICTIONARIES` 指向另一套词库，目录须包含 `pinyin.dict.yaml`、`english.dict.yaml`、其引用的 `en_dicts/` 和 `Dictionary-NOTICES.txt`。也可在该目录提供 `german.dict.yaml` 并记录来源和许可。[德语基础词库](../crates/axrime-macos/data/german.dict.yaml)
 
 ## 开发调试时手动注册输入源
 

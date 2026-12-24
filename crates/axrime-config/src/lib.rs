@@ -21,6 +21,7 @@ use serde_yaml_ng::Value;
 use thiserror::Error;
 use yaml_edit::{Mapping, YamlFile};
 
+pub use input_dictionaries::{attach_bundled_english, load_pinyin_dictionary};
 pub use learning::LearningCache;
 pub use learning_sync::{LearningSyncPreview, LearningSyncRevision};
 pub use personal_sync::{PersonalSyncPreview, PersonalSyncRevision};

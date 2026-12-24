@@ -3,15 +3,18 @@
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char};
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixDatagram;
+use std::path::Path;
 use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use axrime_config::{
     Appearance, DEFAULT_CANDIDATE_COUNT, SettingsSnapshot, SettingsStore, UserDictionaries,
+    attach_bundled_english, load_pinyin_dictionary,
 };
-use axrime_core::{Engine, KeyEvent, KeyOutcome, PinyinDictionary, Session};
+use axrime_core::{Engine, KeyEvent, KeyOutcome, Session};
 use axrime_egui::{PanelFrame, PanelRenderer};
 
 struct InputEngine {
@@ -57,10 +60,16 @@ struct Renderer {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn axrime_linux_engine_new() -> *mut InputEngine {
+unsafe extern "C" fn axrime_linux_engine_new(
+    dictionary_directory: *const c_char,
+) -> *mut InputEngine {
+    // Both native callers pass a null-terminated installation path.
+    let directory = unsafe { CStr::from_ptr(dictionary_directory) };
+    let bundled = Some(Path::new(std::ffi::OsStr::from_bytes(directory.to_bytes())));
     let settings = SettingsSnapshot::for_user();
-    let dictionary = PinyinDictionary::bundled().expect("bundled pinyin dictionary");
+    let dictionary = load_pinyin_dictionary(None, bundled).expect("bundled pinyin dictionary");
     let engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).expect("valid page size");
+    let engine = attach_bundled_english(engine, bundled);
     let (engine, dictionaries) = match SettingsStore::for_user() {
         Ok(store) => (
             store.attach_input_dictionaries(engine),

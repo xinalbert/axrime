@@ -175,7 +175,7 @@ int main() {
     }
     g_signal_connect(bus, "disconnected", G_CALLBACK(+[](IBusBus *, gpointer) { ibus_quit(); }), nullptr);
     const std::unique_ptr<InputEngine, decltype(&axrime_linux_engine_free)> engine{
-        axrime_linux_engine_new(), axrime_linux_engine_free};
+        axrime_linux_engine_new(AXRIME_DICTIONARY_DIRECTORY), axrime_linux_engine_free};
     inputEngine = engine.get();
     auto *factory = ibus_factory_new(ibus_bus_get_connection(bus));
     ibus_factory_add_engine(factory, engineName, axrime_ibus_get_type());
