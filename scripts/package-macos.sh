@@ -45,10 +45,7 @@ cat > "$stage/Distribution.xml" <<EOF
 </installer-gui-script>
 EOF
 
-package="AxRime-$version-test-$build-macos-$arch-bilingual.pkg"
-if [ -f "$app/Contents/Resources/dictionaries/german.dict.yaml" ]; then
-    package="AxRime-$version-test-$build-macos-$arch-multilingual.pkg"
-fi
+package="AxRime-$version-test-$build-macos-$arch-multilingual.pkg"
 productbuild --distribution "$stage/Distribution.xml" --package-path "$stage" \
     --resources scripts/macos-package-resources "$stage/$package"
 mv "$stage/$package" "target/$package"

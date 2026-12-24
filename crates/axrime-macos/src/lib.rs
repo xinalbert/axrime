@@ -13,6 +13,7 @@ use dictionary::{DictionaryEngine, InputMode};
 
 static ENGINE: OnceLock<Result<DictionaryEngine, String>> = OnceLock::new();
 static GERMAN_ENGINE: OnceLock<Result<DictionaryEngine, String>> = OnceLock::new();
+static JAPANESE_ENGINE: OnceLock<Result<DictionaryEngine, String>> = OnceLock::new();
 static KOREAN_ENGINE: OnceLock<Engine> = OnceLock::new();
 static USER_DICTIONARIES: Mutex<Option<UserDictionaries>> = Mutex::new(None);
 
@@ -69,6 +70,11 @@ extern "C" fn axrime_session_new_german() -> *mut InputSession {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn axrime_session_new_japanese() -> *mut InputSession {
+    new_session(&JAPANESE_ENGINE, InputMode::Japanese)
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn axrime_session_new_korean() -> *mut InputSession {
     let engine = KOREAN_ENGINE.get_or_init(|| {
         Engine::new_korean(DEFAULT_CANDIDATE_COUNT).expect("valid default page size")
@@ -107,7 +113,7 @@ fn new_session(
 
 #[unsafe(no_mangle)]
 extern "C" fn axrime_redeploy() {
-    for engine in [&ENGINE, &GERMAN_ENGINE]
+    for engine in [&ENGINE, &GERMAN_ENGINE, &JAPANESE_ENGINE]
         .into_iter()
         .filter_map(|engine| engine.get()?.as_ref().ok())
     {

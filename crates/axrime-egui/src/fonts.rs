@@ -31,6 +31,16 @@ const HONG_KONG: &[&str] = &[
     "Noto Sans HK",
     "PingFang HK",
 ];
+const JAPANESE: &[&str] = &[
+    "Hiragino Sans",
+    "Hiragino Kaku Gothic ProN",
+    "Yu Gothic",
+    "Meiryo",
+    "Noto Sans CJK JP",
+    "Source Han Sans JP",
+    "Noto Sans JP",
+    "Arial Unicode MS",
+];
 
 #[cfg(target_os = "macos")]
 const SYSTEM_TEXT: &[&str] = &["Helvetica Neue", "Helvetica"];
@@ -54,6 +64,7 @@ pub(crate) enum HanVariant {
     Simplified,
     Taiwan,
     HongKong,
+    Japanese,
 }
 
 impl HanVariant {
@@ -83,11 +94,13 @@ impl HanVariant {
                 Self::Simplified => &["Hiragino Sans GB", "PingFang SC", "Heiti SC"],
                 Self::Taiwan => &["PingFang TC", "Heiti TC"],
                 Self::HongKong => &["PingFang HK"],
+                Self::Japanese => &["Hiragino Sans", "Hiragino Kaku Gothic ProN"],
             }
         } else if cfg!(target_os = "windows") {
             match self {
                 Self::Simplified => &["Microsoft YaHei", "DengXian", "SimSun"],
                 Self::Taiwan | Self::HongKong => &["Microsoft JhengHei", "MingLiU"],
+                Self::Japanese => &["Yu Gothic", "Meiryo"],
             }
         } else {
             &[]
@@ -98,10 +111,12 @@ impl HanVariant {
         static SC: OnceLock<Option<SystemFace>> = OnceLock::new();
         static TC: OnceLock<Option<SystemFace>> = OnceLock::new();
         static HK: OnceLock<Option<SystemFace>> = OnceLock::new();
+        static JP: OnceLock<Option<SystemFace>> = OnceLock::new();
         let (cache, choices) = match self {
             Self::Simplified => (&SC, [SIMPLIFIED, TAIWAN, HONG_KONG]),
             Self::Taiwan => (&TC, [TAIWAN, HONG_KONG, SIMPLIFIED]),
             Self::HongKong => (&HK, [HONG_KONG, TAIWAN, SIMPLIFIED]),
+            Self::Japanese => (&JP, [JAPANESE, SIMPLIFIED, TAIWAN]),
         };
         cache
             .get_or_init(|| {

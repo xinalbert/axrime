@@ -9,6 +9,7 @@ use crate::{Locale, PanelAction, PanelStyle};
 pub struct SoftwarePanel {
     context: Context,
     locale: Locale,
+    preferred_han: HanVariant,
     han_variant: HanVariant,
     font_family: Option<String>,
     renderer: EguiSoftwareRender,
@@ -26,6 +27,7 @@ impl SoftwarePanel {
         Self {
             context,
             locale: Locale::new(languages.iter().copied()),
+            preferred_han: han_variant,
             han_variant,
             font_family: None,
             renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra),
@@ -33,6 +35,20 @@ impl SoftwarePanel {
             regions: Vec::new(),
             scale: 1.0,
             size: [0; 2],
+        }
+    }
+
+    /// Use Japanese glyphs for a Japanese candidate page, restoring the preferred Chinese
+    /// glyphs when switching back to Pinyin.
+    pub fn set_japanese_candidates(&mut self, japanese: bool) {
+        let variant = if japanese {
+            HanVariant::Japanese
+        } else {
+            self.preferred_han
+        };
+        if variant != self.han_variant {
+            self.han_variant = variant;
+            set_candidate_fonts(&self.context, variant, self.font_family.as_deref());
         }
     }
 

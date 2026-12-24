@@ -9,7 +9,7 @@
     <key>CFBundleIdentifier</key><string>im.axrime.inputmethod.AxRime</string>
     <key>CFBundleName</key><string>AxRime</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>31</string>
+    <key>CFBundleVersion</key><string>32</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>InputMethodConnectionName</key><string>AxRime_Connection</string>
     <key>InputMethodServerControllerClass</key><string>AxrimeInputController</string>
@@ -58,12 +58,24 @@
                 <key>tsInputModePaletteIconFileKey</key><string>AxRimeInputSource.pdf</string>
                 <key>tsInputModeScriptKey</key><string>smKorean</string>
             </dict>
+            <key>im.axrime.inputmethod.AxRime.Japanese</key>
+            <dict>
+                <key>TISInputSourceID</key><string>im.axrime.inputmethod.AxRime.Japanese</string>
+                <key>TISIntendedLanguage</key><string>ja</string>
+                <key>tsInputModeCharacterRepertoireKey</key><array><string>Jpan</string></array>
+                <key>tsInputModeDefaultStateKey</key><integer>0</integer>
+                <key>tsInputModeIsVisibleKey</key><integer>1</integer>
+                <key>tsInputModeMenuIconFileKey</key><string>AxRimeInputSource.pdf</string>
+                <key>tsInputModePaletteIconFileKey</key><string>AxRimeInputSource.pdf</string>
+                <key>tsInputModeScriptKey</key><string>smJapanese</string>
+            </dict>
         </dict>
         <key>tsVisibleInputModeOrderedArrayKey</key>
         <array>
             <string>im.axrime.inputmethod.AxRime.Pinyin</string>
             <string>im.axrime.inputmethod.AxRime.German</string>
             <string>im.axrime.inputmethod.AxRime.Korean</string>
+            <string>im.axrime.inputmethod.AxRime.Japanese</string>
         </array>
     </dict>
 </dict>

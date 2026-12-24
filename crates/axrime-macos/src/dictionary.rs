@@ -10,13 +10,17 @@ use std::time::{Duration, SystemTime};
 use axrime_config::{
     DEFAULT_CANDIDATE_COUNT, SettingsStore, attach_bundled_dictionaries, load_pinyin_dictionary,
 };
-use axrime_core::{Engine, GermanDictionary};
+use axrime_core::{DictionaryError, Engine, GermanDictionary, JapaneseDictionary};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InputMode {
     Pinyin,
     German,
+    Japanese,
 }
+
+const GERMAN_DICTIONARY: &str = "german.dict.yaml";
+const JAPANESE_DICTIONARY: &str = "japanese.dict.yaml";
 
 #[derive(PartialEq, Eq)]
 struct FileRevision {
@@ -59,7 +63,10 @@ impl DictionaryEngine {
                 ]
             }
             (Some(store), InputMode::German) => {
-                vec![store.path().with_file_name("german.dict.yaml")]
+                vec![store.path().with_file_name(GERMAN_DICTIONARY)]
+            }
+            (Some(store), InputMode::Japanese) => {
+                vec![store.path().with_file_name(JAPANESE_DICTIONARY)]
             }
             (None, _) => Vec::new(),
         };
@@ -174,25 +181,26 @@ fn load_engine(
     bundled: Option<&Path>,
     mode: InputMode,
 ) -> Result<Engine, String> {
-    if mode == InputMode::German {
-        let bundled = bundled.map(|dir| dir.join("german.dict.yaml"));
-        for path in path.into_iter().chain(bundled.as_deref()) {
-            match fs::read_to_string(path) {
-                Ok(yaml) => match GermanDictionary::parse(&yaml) {
-                    Ok(dictionary) => {
-                        return Engine::new_german(dictionary, DEFAULT_CANDIDATE_COUNT)
-                            .map_err(|error| error.to_string());
-                    }
-                    Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
-                },
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
-            }
+    match mode {
+        InputMode::German => {
+            let bundled = bundled.map(|dir| dir.join(GERMAN_DICTIONARY));
+            let dictionary =
+                match read_word_dictionary(path, bundled.as_deref(), GermanDictionary::parse) {
+                    Some(dictionary) => dictionary,
+                    None => GermanDictionary::parse(include_str!("../data/german.dict.yaml"))
+                        .map_err(|error| error.to_string())?,
+                };
+            return Engine::new_german(dictionary, DEFAULT_CANDIDATE_COUNT)
+                .map_err(|error| error.to_string());
         }
-        let dictionary = GermanDictionary::parse(include_str!("../data/german.dict.yaml"))
-            .map_err(|error| error.to_string())?;
-        return Engine::new_german(dictionary, DEFAULT_CANDIDATE_COUNT)
-            .map_err(|error| error.to_string());
+        InputMode::Japanese => {
+            let bundled = bundled.map(|dir| dir.join("japanese").join(JAPANESE_DICTIONARY));
+            let dictionary =
+                read_word_dictionary(path, bundled.as_deref(), JapaneseDictionary::parse);
+            return Engine::new_japanese(dictionary, DEFAULT_CANDIDATE_COUNT)
+                .map_err(|error| error.to_string());
+        }
+        InputMode::Pinyin => {}
     }
     let dictionary = load_pinyin_dictionary(path, bundled).map_err(|error| error.to_string())?;
     let engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT)
@@ -203,4 +211,22 @@ fn load_engine(
         Some(store) => store.attach_input_dictionaries(engine),
         None => engine,
     })
+}
+
+fn read_word_dictionary<D>(
+    path: Option<&Path>,
+    bundled: Option<&Path>,
+    parse: impl Fn(&str) -> Result<D, DictionaryError>,
+) -> Option<D> {
+    for path in path.into_iter().chain(bundled) {
+        match fs::read_to_string(path) {
+            Ok(yaml) => match parse(&yaml) {
+                Ok(dictionary) => return Some(dictionary),
+                Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
+        }
+    }
+    None
 }

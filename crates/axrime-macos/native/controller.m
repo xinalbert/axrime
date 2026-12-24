@@ -420,11 +420,13 @@ static BOOL englishMode;
 static NSString *const germanSourceID = @"im.axrime.inputmethod.AxRime.German";
 static NSString *const pinyinSourceID = @"im.axrime.inputmethod.AxRime.Pinyin";
 static NSString *const koreanSourceID = @"im.axrime.inputmethod.AxRime.Korean";
+static NSString *const japaneseSourceID = @"im.axrime.inputmethod.AxRime.Japanese";
 
 static AxrimeMode modeForSource(NSString *identifier) {
     if ([identifier isEqualToString:pinyinSourceID]) return AxrimeModePinyin;
     if ([identifier isEqualToString:germanSourceID]) return AxrimeModeGerman;
     if ([identifier isEqualToString:koreanSourceID]) return AxrimeModeKorean;
+    if ([identifier isEqualToString:japaneseSourceID]) return AxrimeModeJapanese;
     return AxrimeModeUnknown;
 }
 
@@ -468,6 +470,7 @@ static NSString *sourceIdentifier(TISInputSourceRef source) {
         switch (_mode) {
             case AxrimeModeGerman: _session = axrime_session_new_german(); break;
             case AxrimeModeKorean: _session = axrime_session_new_korean(); break;
+            case AxrimeModeJapanese: _session = axrime_session_new_japanese(); break;
             case AxrimeModePinyin:
             case AxrimeModeUnknown: _session = axrime_session_new(); break;
         }
@@ -631,6 +634,12 @@ static NSString *sourceIdentifier(TISInputSourceRef source) {
         (character >= NSUpArrowFunctionKey && character <= NSRightArrowFunctionKey) ||
         character == NSHomeFunctionKey || character == NSEndFunctionKey ||
         character == NSPageUpFunctionKey || character == NSPageDownFunctionKey)) {
+        [self finishComposition];
+        return NO;
+    }
+    if (_mode == AxrimeModeJapanese && (character == '\t' ||
+        character == NSLeftArrowFunctionKey || character == NSRightArrowFunctionKey ||
+        character == NSHomeFunctionKey || character == NSEndFunctionKey)) {
         [self finishComposition];
         return NO;
     }

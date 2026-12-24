@@ -24,6 +24,7 @@ typedef struct {
 AxrimeSession *axrime_session_new(void);
 AxrimeSession *axrime_session_new_german(void);
 AxrimeSession *axrime_session_new_korean(void);
+AxrimeSession *axrime_session_new_japanese(void);
 void axrime_redeploy(void);
 void axrime_session_free(AxrimeSession *session);
 bool axrime_session_key(AxrimeSession *session, uint32_t scalar);

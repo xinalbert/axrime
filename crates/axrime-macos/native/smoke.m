@@ -125,6 +125,39 @@ static void checkKoreanMode(AxrimeClientSession *session, TestClient *client) {
     checkChineseMode(session, client);
 }
 
+static NSWindow *waitForCandidateFrameAfter(id previousImage);
+
+static void checkJapaneseMode(AxrimeClientSession *session, TestClient *client, BOOL dictionary) {
+    [session activate:(id<IMKTextInput>)client];
+    [session setMode:AxrimeModeJapanese];
+    NSCAssert([client.keyboardLayout isEqualToString:@"com.apple.keylayout.US"],
+              @"use US keys for Japanese romaji");
+    type(session, @"konnichiha");
+    NSCAssert([client.marked isEqualToString:@"こんにちは"] && key(session, @"\r", 0) &&
+              [client.committed isEqualToString:@"こんにちは"], @"compose and commit hiragana");
+    if (dictionary) {
+        type(session, @"nihon");
+        NSCAssert(key(session, @" ", 0) && [client.marked isEqualToString:@"にほん"] &&
+                  waitForCandidateFrameAfter(nil), @"render the Japanese conversion candidates");
+        NSCAssert(key(session, @"\uF72D", 0) && key(session, @"\uF72C", 0) &&
+                  key(session, @"2", 0) && [client.committed isEqualToString:@"二本"],
+                  @"convert a Japanese word and select it from the restored candidate page");
+    }
+    type(session, @"ko-hi-");
+    NSCAssert(key(session, @" ", 0) && key(session, @" ", 0) && key(session, @"\r", 0) &&
+              [client.committed isEqualToString:@"コーヒー"], @"select katakana");
+    type(session, @"kan");
+    secureEventInput = true;
+    NSCAssert(!key(session, @"j", 0) && !client.marked.length,
+              @"clear Japanese preedit in sensitive fields");
+    secureEventInput = false;
+    type(session, @"nihon");
+    [session setMode:AxrimeModePinyin];
+    NSCAssert([client.committed isEqualToString:@"にほん"] && !client.marked.length,
+              @"finish kana when switching Japanese to Pinyin");
+    checkChineseMode(session, client);
+}
+
 static void checkPinyinLayout(AxrimeClientSession *session, TestClient *client, NSString *config) {
     NSString *original = [NSString stringWithContentsOfFile:config encoding:NSUTF8StringEncoding error:NULL];
     type(session, @"nih");
@@ -668,7 +701,8 @@ int main(int argc, const char *argv[]) {
         [two deactivate];
         checkGermanMode(one, first);
         checkKoreanMode(one, first);
+        checkJapaneseMode(one, first, argc == 3);
         [one deactivate];
-        puts("macOS session, candidate panel, shortcuts, focus, click, Shift, spelling, learning, dictionary reload, German and Korean passed");
+        puts("macOS session, candidate panel, shortcuts, focus, click, Shift, spelling, learning, dictionary reload, German, Korean and Japanese passed");
     }
 }

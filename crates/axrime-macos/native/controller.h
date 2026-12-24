@@ -5,6 +5,7 @@ typedef NS_ENUM(NSInteger, AxrimeMode) {
     AxrimeModePinyin,
     AxrimeModeGerman,
     AxrimeModeKorean,
+    AxrimeModeJapanese,
 };
 
 @interface AxrimeInputController : IMKInputController

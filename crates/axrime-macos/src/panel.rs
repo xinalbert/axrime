@@ -5,7 +5,7 @@ use axrime_core::{Candidate, CandidatePage};
 use axrime_egui::{PanelAction, SoftwarePanel};
 use egui::{ColorImage, Pos2, Rect};
 
-use crate::{InputSession, Text, process_key};
+use crate::{InputMode, InputSession, Text, process_key};
 
 struct PanelPage {
     number: usize,
@@ -14,6 +14,7 @@ struct PanelPage {
     selected_index: usize,
     candidates: Vec<Candidate>,
     appearance: Appearance,
+    japanese: bool,
 }
 
 struct PanelHits(Vec<(Rect, PanelAction)>);
@@ -50,6 +51,7 @@ extern "C" fn axrime_panel_page_new(session: &InputSession) -> *mut PanelPage {
         selected_index: page.selected_index,
         candidates: page.candidates.to_vec(),
         appearance: session.appearance.clone(),
+        japanese: session.mode == Some(InputMode::Japanese),
     }))
 }
 
@@ -62,6 +64,7 @@ extern "C" fn axrime_panel_page_matches(page: &PanelPage, session: &InputSession
             && page.selected_index == current.selected_index
             && page.candidates == current.candidates
             && page.appearance == session.appearance
+            && page.japanese == (session.mode == Some(InputMode::Japanese))
     })
 }
 
@@ -108,6 +111,7 @@ extern "C" fn axrime_panel_draw(
     dark: bool,
     max_width: f32,
 ) -> PanelPixels {
+    panel.set_japanese_candidates(page.japanese);
     panel.draw_compact(page.view(), scale, &page.appearance, dark, max_width);
     let ([width, height], pixels) = panel.frame();
     PanelPixels {

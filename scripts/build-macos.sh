@@ -32,6 +32,8 @@ done
 cp "$target_dir/release/axrime-settings" "$app/Contents/MacOS/axrime-settings"
 ditto "$repo_root/apps/settings/dist" "$app/Contents/Resources/settings"
 sh scripts/build-dictionaries.sh "$app/Contents/Resources/dictionaries" "$target_dir"
+ditto "$repo_root/assets/dictionaries/japanese" "$app/Contents/Resources/dictionaries/japanese"
+cp "$repo_root/crates/axrime-core/data/japanese/LICENSE-MOZC.txt" "$app/Contents/Resources/dictionaries/japanese/"
 plutil -lint "$app/Contents/Info.plist"
 xcrun clang -fobjc-arc -Wall -Wextra -Werror \
     "$native/main.m" "$native/controller.m" "$target_dir/release/libaxrime_macos.a" \
