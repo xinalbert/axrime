@@ -1,32 +1,87 @@
+use std::collections::HashMap;
+use std::{fs, io, path::Path};
+
 use crate::{Candidate, MatchKind};
 
-pub(crate) fn insert(candidates: &mut Vec<Candidate>, input_len: usize, page_size: usize) {
-    let whole_input = 0..input_len;
+/// Read-only mapping from candidate text to ordered emoji alternatives.
+pub struct EmojiDictionary(HashMap<Box<str>, Vec<Box<str>>>);
+
+impl EmojiDictionary {
+    /// Load a UTF-8 TSV with a keyword and space-separated alternatives per row.
+    pub fn load(path: &Path) -> io::Result<Self> {
+        let source = fs::read_to_string(path)?;
+        let mut keywords = HashMap::new();
+        for (index, line) in source.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (keyword, alternatives) = line
+                .split_once('\t')
+                .filter(|(keyword, alternatives)| {
+                    !keyword.is_empty() && !alternatives.contains('\t')
+                })
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("expected keyword and alternatives on line {}", index + 1),
+                    )
+                })?;
+            keywords.insert(
+                keyword.into(),
+                alternatives
+                    .split_ascii_whitespace()
+                    .map(Into::into)
+                    .collect(),
+            );
+        }
+        Ok(Self(keywords))
+    }
+}
+
+pub(crate) fn insert(
+    candidates: &mut Vec<Candidate>,
+    input: &str,
+    page_size: usize,
+    dictionary: Option<&EmojiDictionary>,
+    full_pinyin: bool,
+) {
+    let whole_input = 0..input.len();
     let Some((index, keyword, emoji)) =
         candidates
             .iter()
             .take(page_size)
             .enumerate()
             .find_map(|(index, candidate)| {
-                if candidate.input_range != whole_input
-                    || !matches!(candidate.match_kind, MatchKind::Exact | MatchKind::Sentence)
+                if candidate.input_range != whole_input || !eligible(candidate, input, full_pinyin)
                 {
                     return None;
                 }
-                Some((index, candidate, for_keyword(&candidate.text)?))
+                let keyword = candidate.text.as_ref();
+                let builtin = for_keyword(keyword);
+                let installed = match builtin {
+                    Some(_) => None,
+                    None => Some(dictionary?.0.get(keyword)?),
+                };
+                let suggestions = builtin
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .chain(installed.into_iter().flatten().map(Box::as_ref));
+                Some((index, candidate, suggestions))
             })
     else {
         return;
     };
 
     let suggestions: Vec<_> = emoji
-        .iter()
-        .filter(|&&emoji| {
+        .filter(|&emoji| {
             !candidates.iter().any(|candidate| {
                 candidate.input_range == whole_input && candidate.text.as_ref() == emoji
             })
         })
-        .map(|&emoji| Candidate {
+        .take(2)
+        .map(|emoji| Candidate {
             text: emoji.into(),
             code: keyword.code.clone(),
             input_range: whole_input.clone(),
@@ -34,6 +89,24 @@ pub(crate) fn insert(candidates: &mut Vec<Candidate>, input_len: usize, page_siz
         })
         .collect();
     candidates.splice(index + 1..index + 1, suggestions);
+}
+
+fn eligible(candidate: &Candidate, input: &str, full_pinyin: bool) -> bool {
+    match candidate.match_kind {
+        MatchKind::Exact
+        | MatchKind::Sentence
+        | MatchKind::EnglishExact
+        | MatchKind::Abbreviation => true,
+        MatchKind::Fuzzy if full_pinyin => {
+            let initials = input.bytes().filter(|&byte| byte != b'\'');
+            initials.clone().take(2).count() == 2
+                && initials.eq(candidate
+                    .code
+                    .split_whitespace()
+                    .filter_map(|syllable| syllable.as_bytes().first().copied()))
+        }
+        _ => false,
+    }
 }
 
 fn for_keyword(text: &str) -> Option<&'static [&'static str]> {

@@ -91,7 +91,7 @@ axrime dictionary export pinyin.axdict > pinyin-export.dict.yaml
 
 ### Emoji 关键词
 
-全拼首屏的完整候选命中常用关键词时，Emoji 跟在该词后面。比如 `kaixin` 的首选为「开心」时，第 2、3 位显示 😄、😊。`daxiao` 的前两项为「大小、大笑」时，第 3、4 位显示 🤣、😂。也可试试 `dianzan`（👍）、`aixin`（❤️）和 `shengrikuaile`（🎂、🎉）。按候选数字或点击上屏。
+全拼首屏的完整候选命中关键词时，Emoji 跟在该词后面。输入 `kaixin` 或首字母简拼 `kx`，😄、😊 跟在「开心」后；`huli` 的「狐狸」后是 🦊，`huoguo` 的「火锅」后是 🥘、🍲。每次最多插入两项，按候选数字或点击上屏。来源和整理方式见 [Emoji 词表](assets/dictionaries/README.md#emoji-词表)。
 
 ## 运行小鹤双拼示例
 

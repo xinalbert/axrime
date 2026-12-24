@@ -8,13 +8,13 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use axrime_core::{
-    BigramModel, Candidate, Engine, EnglishDictionary, KeyEvent, PersonalDictionary,
-    PinyinDictionary, PinyinLayout, Session, SpellingAlgebra,
+    BigramModel, Candidate, EmojiDictionary, Engine, EnglishDictionary, KeyEvent,
+    PersonalDictionary, PinyinDictionary, PinyinLayout, Session, SpellingAlgebra,
 };
 
 const PAGE_SIZE: usize = 5;
 const DEFAULT_REPEATS: usize = 1_000;
-const USAGE: &str = "Usage: axrime-bench [--bigram MODEL.tsv] [--personal FILE.yaml] [--pages N] [--mixed | --english DICT | --flypy | --layout LAYOUT | --speller-algebra SCHEMA.yaml] DICTIONARY CASES.tsv [REPEATS]";
+const USAGE: &str = "Usage: axrime-bench [--bigram MODEL.tsv] [--personal FILE.yaml] [--emoji EMOJI.tsv] [--pages N] [--mixed | --english DICT | --flypy | --layout LAYOUT | --speller-algebra SCHEMA.yaml] DICTIONARY CASES.tsv [REPEATS]";
 
 struct Case<'a> {
     id: &'a str,
@@ -233,6 +233,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut bigram_path = None;
     let mut mixed = false;
     let mut english = None;
+    let mut emoji = None;
     let mut layout = None;
     let mut algebra_path = None;
     let mut personal_path = None;
@@ -245,6 +246,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             mixed = true;
         } else if arg == "--english" && english.is_none() {
             english = Some(args.next().ok_or(USAGE)?);
+        } else if arg == "--emoji" && emoji.is_none() {
+            emoji = Some(args.next().ok_or(USAGE)?);
         } else if arg == "--flypy" && layout.is_none() {
             layout = Some(PinyinLayout::Flypy);
         } else if arg == "--layout" && layout.is_none() {
@@ -335,6 +338,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         engine
     };
     let personal_path = personal_path.as_deref().map(Path::new);
+    let engine = if let Some(path) = emoji.as_deref().map(Path::new) {
+        let dictionary =
+            EmojiDictionary::load(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        engine.with_emoji_dictionary(dictionary)
+    } else {
+        engine
+    };
     let engine = if let Some(path) = personal_path {
         let personal = PersonalDictionary::parse(&read_source(path)?)
             .map_err(|error| format!("{}: {error}", path.display()))?;

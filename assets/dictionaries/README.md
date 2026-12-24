@@ -25,3 +25,9 @@ axrime dictionary export pinyin.axdict > pinyin.dict.yaml
 ```
 
 本目录的词表沿用白霜和雾凇上游的 [GPL-3.0](LICENSE-GPL-3.0.txt)。保留上游所列部分词汇来源的许可，包括 [Unicode](LICENSE-UNICODE.txt)、[简化字八股文](LICENSE-LGPL-3.0.txt)、[THUOCL](LICENSE-THUOCL-MIT.txt) 和 [rime-melt](LICENSE-RIME-MELT-APACHE-2.0.txt)。
+
+## Emoji 词表
+
+`emoji.tsv` 取自雾凇拼音 `1b6b7d8` 的 [opencc/emoji.txt](https://github.com/iDvel/rime-ice/blob/1b6b7d8f02889df9a7fb17e6597bcb4b3835c8f9/opencc/emoji.txt)，随桌面版分发，采用 [GPL-3.0](LICENSE-GPL-3.0.txt)。转换时从每行的备选值中去掉原词，按照 [Unicode Emoji 17.0 的测试数据](https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt)保留完整、最小或未限定的 Emoji 序列，保持上游顺序并去重。整理后有 4,829 个关键词和 1,778 种不同的 Emoji 序列。Unicode 测试数据的版权和许可见 [Unicode 许可](LICENSE-UNICODE.txt)。
+
+引擎在加载词库时读取映射，候选生成后按文本匹配，每次最多插入两项。内置常用词优先使用原来的映射，例如「开心 → 😄、😊」。全拼输入也可以通过首字母简拼命中关键词。macOS 优先使用系统彩色字体渲染。[旧版回放](../../docs/lessons/candidate-order.md#默认词库的-emoji-与简拼)记录了扩充前的候选行为。

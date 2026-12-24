@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use axrime_config::{
     Appearance, DEFAULT_CANDIDATE_COUNT, SettingsSnapshot, SettingsStore, UserDictionaries,
-    attach_bundled_english, load_pinyin_dictionary,
+    attach_bundled_dictionaries, load_pinyin_dictionary,
 };
 use axrime_core::{Engine, KeyEvent, KeyOutcome, Session};
 use windows::Win32::Foundation::{
@@ -105,7 +105,7 @@ pub(crate) fn text_service() -> ITfTextInputProcessorEx {
             load_pinyin_dictionary(None, bundled.as_deref()).expect("bundled pinyin dictionary");
         let engine =
             Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).expect("valid page size");
-        let engine = attach_bundled_english(engine, bundled.as_deref());
+        let engine = attach_bundled_dictionaries(engine, bundled.as_deref());
         match SettingsStore::for_user() {
             Ok(store) => store.attach_input_dictionaries(engine),
             Err(_) => engine,

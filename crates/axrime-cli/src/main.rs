@@ -8,11 +8,11 @@ use std::process::ExitCode;
 
 use axrime_config::{DEFAULT_CANDIDATE_COUNT, Settings, SettingsStore};
 use axrime_core::{
-    AuxiliaryCodes, BigramModel, Engine, KeyEvent, KeyOutcome, PinyinDictionary, PinyinLayout,
-    Session, SpellingAlgebra, TableDictionary, ZhuyinTones,
+    AuxiliaryCodes, BigramModel, EmojiDictionary, Engine, KeyEvent, KeyOutcome, PinyinDictionary,
+    PinyinLayout, Session, SpellingAlgebra, TableDictionary, ZhuyinTones,
 };
 
-const USAGE: &str = "Usage: axrime [--pinyin | --flypy | --layout LAYOUT | --speller-algebra SCHEMA.yaml] [--bigram MODEL.tsv [--previous-word WORD]] [--wubi TABLE.dict.yaml] [--aux TABLE.dict.yaml | --direct-aux TABLE.dict.yaml] [--tones READINGS.tsv] [--page-size 1-9] DICTIONARY
+const USAGE: &str = "Usage: axrime [--pinyin | --flypy | --layout LAYOUT | --speller-algebra SCHEMA.yaml] [--emoji EMOJI.tsv] [--bigram MODEL.tsv [--previous-word WORD]] [--wubi TABLE.dict.yaml] [--aux TABLE.dict.yaml | --direct-aux TABLE.dict.yaml] [--tones READINGS.tsv] [--page-size 1-9] DICTIONARY
        axrime dictionary compile SOURCE.dict.yaml OUTPUT.axdict
        axrime dictionary export DICTIONARY.axdict
        axrime config <get|path|schema|validate|set input.candidate_count COUNT>
@@ -28,6 +28,7 @@ struct Arguments {
     page_size: Option<usize>,
     pinyin: Option<PinyinLayout>,
     algebra: Option<PathBuf>,
+    emoji: Option<PathBuf>,
     wubi: Option<PathBuf>,
     auxiliary: Option<PathBuf>,
     direct_auxiliary: bool,
@@ -43,6 +44,7 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
     let mut pinyin = false;
     let mut layout = None;
     let mut algebra = None;
+    let mut emoji = None;
     let mut wubi = None;
     let mut auxiliary = None;
     let mut direct_auxiliary = false;
@@ -67,6 +69,9 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
             }
             Some("--wubi") if wubi.is_none() => {
                 wubi = Some(args.next().ok_or("--wubi requires a table path")?.into());
+            }
+            Some("--emoji") if emoji.is_none() => {
+                emoji = Some(args.next().ok_or("--emoji requires a TSV path")?.into());
             }
             Some("--aux" | "--direct-aux") if auxiliary.is_none() => {
                 direct_auxiliary = arg == "--direct-aux";
@@ -115,6 +120,9 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
     if bigram.is_some() && pinyin.is_none() {
         return Err("--bigram requires a phonetic layout".into());
     }
+    if emoji.is_some() && pinyin.is_none() {
+        return Err("--emoji requires a phonetic layout".into());
+    }
     if wubi.is_some() && pinyin.is_none() {
         return Err("--wubi requires a phonetic layout for mixed input".into());
     }
@@ -135,6 +143,7 @@ fn arguments(args: impl IntoIterator<Item = OsString>) -> Result<Option<Argument
         page_size,
         pinyin,
         algebra,
+        emoji,
         wubi,
         auxiliary,
         direct_auxiliary,
@@ -316,6 +325,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         page_size,
         pinyin,
         algebra,
+        emoji,
         wubi,
         auxiliary,
         direct_auxiliary,
@@ -368,6 +378,11 @@ fn run() -> Result<(), Box<dyn Error>> {
         TableDictionary::parse(&source).map_err(|error| format!("{}: {error}", path.display()))
     };
     let mut engine = engine;
+    if let Some(path) = emoji {
+        let dictionary =
+            EmojiDictionary::load(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        engine = engine.with_emoji_dictionary(dictionary);
+    }
     if let Some(path) = wubi {
         engine = engine.with_wubi(load_table(&path)?);
     }

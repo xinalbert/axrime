@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use axrime_config::{
-    DEFAULT_CANDIDATE_COUNT, SettingsStore, attach_bundled_english, load_pinyin_dictionary,
+    DEFAULT_CANDIDATE_COUNT, SettingsStore, attach_bundled_dictionaries, load_pinyin_dictionary,
 };
 use axrime_core::{Engine, GermanDictionary};
 
@@ -198,7 +198,7 @@ fn load_engine(
     let engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT)
         .map(Engine::with_mixed_input)
         .map_err(|error| error.to_string())?;
-    let engine = attach_bundled_english(engine, bundled);
+    let engine = attach_bundled_dictionaries(engine, bundled);
     Ok(match store {
         Some(store) => store.attach_input_dictionaries(engine),
         None => engine,

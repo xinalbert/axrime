@@ -23,7 +23,7 @@ fi
 if [ -n "${AXRIME_BUNDLED_DICTIONARIES:-}" ]; then
     cp "$source_dir/Dictionary-NOTICES.txt" "$prepared/"
 else
-    cp "$source_dir/README.md" "$source_dir/sources.tsv" "$source_dir/Rime-Ice-Credits.md" \
+    cp "$source_dir/emoji.tsv" "$source_dir/README.md" "$source_dir/sources.tsv" "$source_dir/Rime-Ice-Credits.md" \
         "$source_dir"/LICENSE-*.txt "$prepared/"
 fi
 

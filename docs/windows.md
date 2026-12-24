@@ -20,7 +20,7 @@ cargo build --release --locked -p axrime-windows -p axrime-settings
 $dictionaries = 'C:\AxRime\dictionaries'
 New-Item -ItemType Directory -Force $dictionaries
 cargo run --release --locked -p axrime-cli -- dictionary compile assets/dictionaries/pinyin.dict.yaml "$dictionaries\pinyin.axdict"
-Copy-Item assets/dictionaries/english.dict.yaml, assets/dictionaries/README.md, assets/dictionaries/sources.tsv, assets/dictionaries/Rime-Ice-Credits.md, assets/dictionaries/LICENSE-*.txt $dictionaries
+Copy-Item assets/dictionaries/english.dict.yaml, assets/dictionaries/emoji.tsv, assets/dictionaries/README.md, assets/dictionaries/sources.tsv, assets/dictionaries/Rime-Ice-Credits.md, assets/dictionaries/LICENSE-*.txt $dictionaries
 Copy-Item -Recurse -Force assets/dictionaries/en_dicts $dictionaries
 ```
 

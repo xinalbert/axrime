@@ -3,8 +3,8 @@ use std::io;
 use std::path::Path;
 
 use axrime_core::{
-    AuxiliaryCodes, DictionaryError, Engine, EnglishDictionary, PinyinDictionary, TableDictionary,
-    ZhuyinTones,
+    AuxiliaryCodes, DictionaryError, EmojiDictionary, Engine, EnglishDictionary, PinyinDictionary,
+    TableDictionary, ZhuyinTones,
 };
 
 use crate::SettingsStore;
@@ -31,14 +31,20 @@ pub fn load_pinyin_dictionary(
     PinyinDictionary::bundled()
 }
 
-/// Attach the installed English data before applying any profile overrides.
-pub fn attach_bundled_english(engine: Engine, directory: Option<&Path>) -> Engine {
+/// Attach installed English and emoji data before applying profile overrides.
+pub fn attach_bundled_dictionaries(mut engine: Engine, directory: Option<&Path>) -> Engine {
     let Some(directory) = directory else {
         return engine;
     };
     let path = directory.join("english.dict.yaml");
     match EnglishDictionary::load(&path) {
-        Ok(dictionary) => engine.with_english_dictionary(dictionary),
+        Ok(dictionary) => engine = engine.with_english_dictionary(dictionary),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => eprintln!("AxRime: {}: {error}", path.display()),
+    }
+    let path = directory.join("emoji.tsv");
+    match EmojiDictionary::load(&path) {
+        Ok(dictionary) => engine.with_emoji_dictionary(dictionary),
         Err(error) => {
             if error.kind() != io::ErrorKind::NotFound {
                 eprintln!("AxRime: {}: {error}", path.display());
@@ -106,7 +112,79 @@ fn load_optional<T, E: std::fmt::Display>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axrime_core::{KeyEvent, KeyOutcome};
+    use axrime_core::{KeyEvent, KeyOutcome, MatchKind};
+
+    #[test]
+    fn installed_emoji_follow_the_matching_full_pinyin_or_initials_candidate() {
+        let bundled = tempfile::tempdir().unwrap();
+        fs::write(bundled.path().join("emoji.tsv"), "狐狸\t🦊\n开心\t🎈\n").unwrap();
+        let dictionary = PinyinDictionary::parse(concat!(
+            "name: test\nversion: 1\n...\n",
+            "护理\thu li\t100\n狐狸\thu li\t70\n科学\tke xue\t100\n开心\tkai xin\t70\n"
+        ))
+        .unwrap();
+        let engine = attach_bundled_dictionaries(
+            Engine::new_pinyin(dictionary, 2).unwrap(),
+            Some(bundled.path()),
+        );
+        let mut session = engine.new_session();
+        for key in "huli".chars() {
+            session.process_key(KeyEvent::Char(key));
+        }
+        assert_eq!(
+            session.view().page.unwrap().candidates[0].text.as_ref(),
+            "护理"
+        );
+        assert_eq!(
+            session.view().page.unwrap().candidates[1].text.as_ref(),
+            "狐狸"
+        );
+        session.process_key(KeyEvent::PageDown);
+        let fox = &session.view().page.unwrap().candidates[0];
+        assert_eq!(fox.text.as_ref(), "🦊");
+        assert_eq!(fox.match_kind, MatchKind::Emoji);
+        assert_eq!(fox.input_range, 0..4);
+        assert_eq!(
+            session.process_key(KeyEvent::Char('1')),
+            KeyOutcome::Commit("🦊".into())
+        );
+
+        for key in "kx".chars() {
+            session.process_key(KeyEvent::Char(key));
+        }
+        assert_eq!(
+            session.view().page.unwrap().candidates[0].text.as_ref(),
+            "科学"
+        );
+        assert_eq!(
+            session.view().page.unwrap().candidates[1].text.as_ref(),
+            "开心"
+        );
+        session.process_key(KeyEvent::PageDown);
+        let page = session.view().page.unwrap();
+        assert_eq!(page.candidates[0].text.as_ref(), "😄");
+        assert_eq!(page.candidates[1].text.as_ref(), "😊");
+        assert_eq!(page.candidates[0].input_range, 0..2);
+        assert_eq!(
+            session.process_key(KeyEvent::Char('2')),
+            KeyOutcome::Commit("😊".into())
+        );
+
+        session.set_sensitive(true);
+        for key in "huli".chars() {
+            session.process_key(KeyEvent::Char(key));
+        }
+        session.process_key(KeyEvent::PageDown);
+        assert!(
+            session
+                .view()
+                .page
+                .unwrap()
+                .candidates
+                .iter()
+                .all(|candidate| candidate.match_kind != MatchKind::Emoji)
+        );
+    }
 
     #[test]
     fn desktop_dictionary_loads_installed_tables_and_prefers_profile_overrides() {
@@ -131,7 +209,7 @@ mod tests {
         let profile = directory.path().join("profile.dict.yaml");
         let installed = load_pinyin_dictionary(Some(&profile), Some(&bundled)).unwrap();
         let engine =
-            attach_bundled_english(Engine::new_pinyin(installed, 5).unwrap(), Some(&bundled));
+            attach_bundled_dictionaries(Engine::new_pinyin(installed, 5).unwrap(), Some(&bundled));
         assert_commit(&engine, "jia", "甲");
         assert_commit(&engine, "playwright", "Playwright");
 
@@ -143,7 +221,7 @@ mod tests {
         .unwrap();
         let installed = load_pinyin_dictionary(Some(&profile), Some(&bundled)).unwrap();
         let engine =
-            attach_bundled_english(Engine::new_pinyin(installed, 5).unwrap(), Some(&bundled));
+            attach_bundled_dictionaries(Engine::new_pinyin(installed, 5).unwrap(), Some(&bundled));
         let engine = SettingsStore::new(directory.path().join("config.yaml"))
             .attach_input_dictionaries(engine);
         assert_commit(&engine, "jia", "加");

@@ -19,6 +19,8 @@ sh scripts/check-macos.sh
 
 系统识别输入源后，在「系统设置 → 键盘 → 输入源 → 编辑 → ＋ → 简体中文」添加 **AxRime - Pinyin**（**AxRime 拼音**），点击 **完成** 保存，然后从输入菜单选择 AxRime。在 TextEdit 的新文档键入 `nihao`，确认输入位置显示预编辑、候选窗显示「你好」，按空格提交。再键入 `hao`，用鼠标点选「好」。切换到浏览器的空白输入框，确认预编辑从空状态开始，Command-A 等快捷键仍由当前应用处理。对未完成的拼音，本原型在离开输入焦点或收到系统结束组字请求时取消。
 
+AxRime 候选窗用系统的 Apple Color Emoji 绘制字形，词语联想来自[随包的 Emoji 词表](../assets/dictionaries/README.md#emoji-词表)。需要浏览系统支持的表情和符号时，可在应用的「编辑 → 表情与符号」打开[字符检视器](https://support.apple.com/guide/mac-help/use-emoji-and-symbols-on-mac-mchlp1560/mac)。
+
 覆盖安装系统目录里的版本后，如果菜单可以选中 AxRime，但键入拼音没有预编辑或候选，注销 macOS 账号并重新登录后再试。在 macOS 15.7.7 上已验证，重新登录后系统启动了 AxRime，键入 `nihao` 显示首选「你好」。
 
 候选超过一页时，用 `-` 或 Page Up 翻上一页，用 `=` 或 Page Down 翻下一页。候选文字超出可用宽度时会换行。

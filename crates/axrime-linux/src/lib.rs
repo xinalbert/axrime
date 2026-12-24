@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use axrime_config::{
     Appearance, DEFAULT_CANDIDATE_COUNT, SettingsSnapshot, SettingsStore, UserDictionaries,
-    attach_bundled_english, load_pinyin_dictionary,
+    attach_bundled_dictionaries, load_pinyin_dictionary,
 };
 use axrime_core::{Engine, KeyEvent, KeyOutcome, Session};
 use axrime_egui::{PanelFrame, PanelRenderer};
@@ -69,7 +69,7 @@ unsafe extern "C" fn axrime_linux_engine_new(
     let settings = SettingsSnapshot::for_user();
     let dictionary = load_pinyin_dictionary(None, bundled).expect("bundled pinyin dictionary");
     let engine = Engine::new_pinyin(dictionary, DEFAULT_CANDIDATE_COUNT).expect("valid page size");
-    let engine = attach_bundled_english(engine, bundled);
+    let engine = attach_bundled_dictionaries(engine, bundled);
     let (engine, dictionaries) = match SettingsStore::for_user() {
         Ok(store) => (
             store.attach_input_dictionaries(engine),

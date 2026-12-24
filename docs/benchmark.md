@@ -90,6 +90,19 @@ cargo run --release --locked -p axrime-bench -- --mixed \
 
 65 条纯拼音用例的目标位次相同，Top-1 为 47/65，Top-5 为 57/65。4 条混输用例的 Top-1 从 0/4 变为 4/4。Apple M4、macOS 15.7.7、Rust 1.99.0 上每次采样 271,200 个按键，关闭时 P95 为 33.542～34.375 µs，开启时为 34.000～35.208 µs。4 条混输用例验证当前术语词表的输入行为。
 
+## 对照 Emoji 关键词和简拼
+
+`pinyin-emoji-v1` 使用自编的 5 条 Emoji 目标和 5 条中文目标。用 build 30 随包的 `pinyin.axdict`、同一份默认英文词库、每页 5 项和空白用户数据回放，比较 build 30 与加载独立词表的 build 31。
+
+```sh
+cargo run --release --locked -p axrime-bench -- \
+  --english assets/dictionaries/english.dict.yaml --pages 2 \
+  --emoji assets/dictionaries/emoji.tsv \
+  /path/to/pinyin.axdict benchmarks/fixtures/pinyin-emoji-v1.tsv 600
+```
+
+Emoji 目标在首屏的命中从 1/5 增至 5/5，5 条中文目标保持首选。用同一词库和 GSDSimp R2.18 的 6,190 条用例复测，中文首选命中均为 4,458，首屏命中从 5,280 变为 5,272。8 条中文目标因新增 Emoji 移出首屏。
+
 ## 对照单音节拼写纠错
 
 用上面的命令将轮数设为 10000，比较 `e1b48a6` 与 `378edd2`。当前未确认编码缺少完整词条或整句候选时，尝试修正单个音节的一次相邻字母换位，或删除一个多打的字母。

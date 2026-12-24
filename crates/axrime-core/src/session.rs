@@ -8,9 +8,9 @@ use crate::punctuation::{Punctuation, Quotes};
 use crate::spelling::zhuyin;
 use crate::translator::{emoji, mixed, script, shortcut, table, utility::Mode};
 use crate::{
-    AuxiliaryCodes, Candidate, CandidatePage, Engine, EnglishDictionary, GermanDictionary,
-    KeyEvent, KeyOutcome, LearnedFrequencies, MatchKind, PinyinDictionary, PinyinLayout,
-    TableDictionary, ZhuyinTones,
+    AuxiliaryCodes, Candidate, CandidatePage, EmojiDictionary, Engine, EnglishDictionary,
+    GermanDictionary, KeyEvent, KeyOutcome, LearnedFrequencies, MatchKind, PinyinDictionary,
+    PinyinLayout, TableDictionary, ZhuyinTones,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -28,6 +28,7 @@ pub struct Session {
     personal_syllables: Option<PersonalSyllables>,
     mixed_input: bool,
     english: Option<Arc<EnglishDictionary>>,
+    emoji: Option<Arc<EmojiDictionary>>,
     wubi: Option<Arc<TableDictionary>>,
     zhuyin_tones: Option<Arc<ZhuyinTones>>,
     direct_auxiliary: bool,
@@ -56,6 +57,7 @@ impl Session {
             personal_syllables: None,
             mixed_input: engine.mixed_input,
             english: engine.english.clone(),
+            emoji: engine.emoji.clone(),
             wubi: engine.wubi.clone(),
             auxiliary: engine.auxiliary.clone(),
             direct_auxiliary: engine.direct_auxiliary,
@@ -139,6 +141,7 @@ impl Session {
             }
             self.mixed_input = engine.mixed_input;
             self.english.clone_from(&engine.english);
+            self.emoji.clone_from(&engine.emoji);
             self.wubi.clone_from(&engine.wubi);
             self.auxiliary.clone_from(&engine.auxiliary);
             self.direct_auxiliary = engine.direct_auxiliary;
@@ -786,9 +789,6 @@ impl Session {
             if start == 0 && dictionary.uses_full_pinyin(self.pinyin_layout) {
                 shortcut::insert(suffix, &mut candidates);
             }
-            if !self.sensitive {
-                emoji::insert(&mut candidates, suffix.len(), self.menu.page_size());
-            }
             if !locked_auxiliary {
                 script::add_fallback(
                     lexicon,
@@ -827,6 +827,17 @@ impl Session {
             && !code.is_empty()
         {
             auxiliary.filter(&mut candidates, code, suffix.len());
+        }
+        if !self.sensitive
+            && let EngineDictionary::Pinyin { dictionary, .. } = self.dictionary.as_ref()
+        {
+            emoji::insert(
+                &mut candidates,
+                suffix,
+                self.menu.page_size(),
+                self.emoji.as_deref(),
+                dictionary.uses_full_pinyin(self.pinyin_layout),
+            );
         }
         let uses_zhuyin = self.uses_zhuyin();
         self.preedit.clear();

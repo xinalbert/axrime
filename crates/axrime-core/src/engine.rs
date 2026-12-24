@@ -2,8 +2,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::{
-    AuxiliaryCodes, BigramModel, EnglishDictionary, GermanDictionary, PersonalDictionary,
-    PersonalDictionaryError, PinyinDictionary, PinyinLayout, Session, TableDictionary, ZhuyinTones,
+    AuxiliaryCodes, BigramModel, EmojiDictionary, EnglishDictionary, GermanDictionary,
+    PersonalDictionary, PersonalDictionaryError, PinyinDictionary, PinyinLayout, Session,
+    TableDictionary, ZhuyinTones,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +27,7 @@ pub struct Engine {
     pub(crate) personal: Option<Arc<PinyinDictionary>>,
     pub(crate) mixed_input: bool,
     pub(crate) english: Option<Arc<EnglishDictionary>>,
+    pub(crate) emoji: Option<Arc<EmojiDictionary>>,
     pub(crate) wubi: Option<Arc<TableDictionary>>,
     pub(crate) pinyin_layout: PinyinLayout,
     pub(crate) page_size: usize,
@@ -102,6 +104,7 @@ impl Engine {
             personal: None,
             mixed_input: false,
             english: None,
+            emoji: None,
             wubi: None,
             auxiliary: None,
             direct_auxiliary: false,
@@ -132,6 +135,12 @@ impl Engine {
     pub fn with_english_dictionary(mut self, dictionary: EnglishDictionary) -> Self {
         self.english = Some(Arc::new(dictionary));
         self.with_mixed_input()
+    }
+
+    /// Add keyword suggestions to phonetic candidate menus.
+    pub fn with_emoji_dictionary(mut self, dictionary: EmojiDictionary) -> Self {
+        self.emoji = Some(Arc::new(dictionary));
+        self
     }
 
     /// Look up up to four-letter Wubi codes alongside phonetic candidates.
