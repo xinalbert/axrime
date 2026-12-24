@@ -1462,6 +1462,32 @@ fn pages_composed_sentences_after_full_words_and_partial_choices() {
 }
 
 #[test]
+fn sentence_replacement_preserves_ties_and_complete_codes() {
+    let mut session = new_session(concat!(
+        "name: sentence_replacement\nversion: 1\n...\n",
+        "你\tni\t100\n妮\tni\t80\n尼\tni\t60\n泥\tni\t10\n拟\tni\t1\n",
+        "好\thao\t100\n号\thao\t80\n",
+    ));
+    type_code(&mut session, "nihao");
+    let mut sentences = Vec::new();
+    loop {
+        let page = session.view().page.unwrap();
+        for item in page.candidates {
+            if item.match_kind == MatchKind::Sentence {
+                assert_eq!(item.code.as_ref(), "ni hao");
+                assert_eq!(item.input_range, 0..5);
+                sentences.push(item.text.to_string());
+            }
+        }
+        if page.is_last {
+            break;
+        }
+        assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+    }
+    assert_eq!(sentences, ["你好", "妮好", "你号", "妮号", "尼好"]);
+}
+
+#[test]
 fn exact_text_duplicates_do_not_fill_the_sentence_search_limit() {
     let source = concat!(
         "name: sentence_dedup\nversion: 1\n...\n",

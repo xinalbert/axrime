@@ -141,6 +141,12 @@ pub(super) fn compose_with_lookup<'a>(
                 };
                 let transition = transition_score(row, entry.text());
                 for prefix in prefixes {
+                    let score = prefix.score + weight + transition;
+                    // Prefixes are ranked and share this increment. Equal scores
+                    // still need the word-count and match-order tie breakers.
+                    if paths.len() == MAX_SENTENCES && score < paths[MAX_SENTENCES - 1].score {
+                        break;
+                    }
                     // Exclude full dictionary matches before pruning the composed paths.
                     if end == input_end && !exact.is_empty() {
                         completed_text.clear();
@@ -151,7 +157,7 @@ pub(super) fn compose_with_lookup<'a>(
                         }
                     }
                     let candidate = Path {
-                        score: prefix.score + weight + transition,
+                        score,
                         words: prefix.words + 1,
                         last_match: (start, match_index),
                         corrected: prefix.corrected || quality.corrections != 0,
@@ -192,14 +198,24 @@ fn record(paths: &mut Vec<Path>, mut candidate: Path, prefix: &Path, entry: Entr
         return;
     }
     // Deduplicate before pruning so alternate segmentations do not take a slot.
-    if let Some(index) = paths
+    let displaced = if let Some(index) = paths
         .iter()
         .position(|path| path.text.strip_prefix(prefix.text.as_str()) == Some(entry.text()))
     {
         if !candidate.compare(&paths[index]).is_gt() {
             return;
         }
-        paths.remove(index);
+        Some(paths.remove(index))
+    } else if paths.len() == MAX_SENTENCES {
+        paths.pop()
+    } else {
+        None
+    };
+    if let Some(old) = displaced {
+        candidate.text = old.text;
+        candidate.code = old.code;
+        candidate.text.clear();
+        candidate.code.clear();
     }
     candidate
         .text
@@ -216,7 +232,7 @@ fn record(paths: &mut Vec<Path>, mut candidate: Path, prefix: &Path, entry: Entr
     candidate.code.push_str(entry.code());
     let index = paths.partition_point(|path| !path.compare(&candidate).is_lt());
     paths.insert(index, candidate);
-    paths.truncate(MAX_SENTENCES);
+    debug_assert!(paths.len() <= MAX_SENTENCES);
 }
 
 fn transition_score(row: Option<&Continuations>, next_word: &str) -> f64 {
