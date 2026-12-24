@@ -1,99 +1,120 @@
 # AxRime
 
-<img src="assets/icons/axrime.png" alt="AxRime 图标" width="112" height="112">
+English · [简体中文](README.zh-CN.md)
 
-AxRime 是用 Rust 实现的 Rime 风格输入法引擎。当前 CLI 支持码表输入、全拼和小鹤双拼的分段选词与整句组合，设计以 `librime` 提交 `6ad1df9b` 为参考。
+<img src="assets/icons/axrime.png" alt="AxRime icon" width="112" height="112">
 
-## 运行码表示例
+AxRime is a Rime-style input method engine written in Rust. It supports table-based input, full Pinyin, double Pinyin, and Zhuyin. Pinyin supports selecting phrases in segments and composing full sentences, using `librime` commit `6ad1df9b` as a design reference.
+
+## Installation and help
+
+- **macOS** uses a `.pkg` installer for Pinyin, German, Korean, and Japanese input sources. See [installation and upgrades](docs/macos.en.md#installation-and-upgrades) and [uninstalling and keeping your data](docs/macos.en.md#uninstalling-and-keeping-your-data).
+- [Linux guide (Chinese)](docs/linux.md) covers IBus on GNOME and Fcitx 5 Wayland and Qt integration on KDE Plasma.
+- [Windows guide (Chinese)](docs/windows.md) covers TSF integration for keystrokes, composition, and committed text in desktop apps.
+- Open Settings from the input method menu to switch layouts, import dictionaries, or manage personal entries and learned frequencies. See the [Settings guide (Chinese)](docs/settings.md).
+
+## Command-line tool
+
+The macOS `.pkg` provides the input method and its settings page. The `axrime` terminal command is a separate CLI. You can run the examples below with `cargo run` from the repository root. To use `axrime` directly, install the CLI into Cargo's `bin` directory (`~/.cargo/bin` by default) and make sure that directory is on your `PATH`.
+
+```sh
+cargo install --path crates/axrime-cli --locked
+axrime --help
+```
+
+Use `cargo uninstall axrime-cli` to remove the Cargo-installed CLI.
+
+## Try table-based input
 
 ```sh
 printf 'a <PageDown> 1\n' | cargo run -q -p axrime-cli -- --page-size 2 \
   crates/axrime-core/tests/fixtures/mini_table.dict.yaml
 ```
 
-输入 `a` 后，第一页显示 `甲` 和 `乙`。`<PageDown>` 显示补全候选 `丙`，按 `1` 输出 `commit=丙` 并清空预编辑。直接运行 `cargo run -p axrime-cli -- DICTIONARY` 可交互输入，按回车发送一行。`<Up>` 和 `<Down>` 移动高亮，`<Space>` 提交高亮候选，无候选时提交原编码。`<Enter>` 提交当前预编辑中的已确认文字和剩余原编码。`<Backspace>` 删除末尾字母，`<Esc>` 清空编码。默认每页 5 项，可设为 1～9 项。
+Typing `a` shows `甲` and `乙` on the first page. `<PageDown>` reveals the completion `丙`. Press `1` to print `commit=丙` and clear the composition. For interactive input, use `cargo run -p axrime-cli -- DICTIONARY` and press Return to send each line. Use `<Up>` and `<Down>` to move the highlight and `<Space>` to commit the highlighted candidate or the raw code if the list is empty. `<Enter>` commits the confirmed text and remaining raw code. `<Backspace>` removes the last letter and `<Esc>` clears the code. The default page size is 5 and can be set to any value from 1 to 9.
 
-词典采用 UTF-8，YAML 头包含 `name` 和 `version`，由独占一行的 `...` 结尾。后续每行按 Tab 分隔，默认列为 `text`、`code`、`weight`，也可通过 `columns` 调整顺序。编码为 `a–z`，缺省权重为零。数字权重按降序排列，同权按词条顺序排列。设置 `sort: original` 可改为按词条顺序排列。两种模式都把精确匹配排在补全之前。导入表、预置词汇和自动编词属于后续兼容范围，遇到这些配置时加载会报错。
+Dictionaries use UTF-8. The YAML header includes `name` and `version` and ends with `...` on its own line. Each entry is tab-separated. The default column order is `text`, `code`, `weight`, and `columns` can override it. Codes use `a–z` and missing weights default to zero. Entries are sorted by descending weight, with ties resolved in file order. `sort: original` uses file order directly. Both modes put exact matches before completions. Table dictionaries with imported tables, preset vocabulary, or automatic code generation are rejected at load time.
 
-## 运行全拼示例
+## Try full Pinyin
 
 ```sh
 printf '%s\n' 'xian 2' "xi'an 1" 'nihao 2 1' | cargo run -q -p axrime-cli -- --pinyin \
   crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml
 ```
 
-- `xian` 的完整候选包括 `先 [xian]` 和 `西安 [xi an]`。`xi'an` 的完整候选是 `西安 [xi an]`。两种输入都可以单独选中前半段的 `西`。
-- `nihao` 的首选是由词典中的 `你` 和 `好` 组合出来的 `你好`。按 `2` 先确认 `你`，预编辑变成 `你hao`。再按 `1` 选择 `好`，输出 `commit=你好` 并清空预编辑。
+- Full matches for `xian` include `先 [xian]` and `西安 [xi an]`. For `xi'an`, the full match is `西安 [xi an]`. Both inputs allow selecting the first segment `西` on its own.
+- The top candidate for `nihao` combines `你` and `好` from the dictionary. Press `2` to confirm `你`, leaving `你hao` in the composition. Press `1` to select `好`, print `commit=你好`, and clear the composition.
 
-拼音词典的 `code` 列以单个空格分隔小写音节。完整词条排在部分候选前。缺少完整词条时，引擎根据词条权重尝试生成一条覆盖全部编码的整句候选。部分候选按覆盖长度和词典的排序设置排列。选中部分候选后，`<Backspace>` 先编辑剩余编码，删完后再按一次可以重新选择最后确认的词。
+The `code` column in a Pinyin dictionary contains lowercase syllables separated by a single space. Full matches appear before partial matches. When there is no full entry, the engine uses dictionary weights to find a sentence candidate spanning the input. Partial candidates are ordered by their coverage and the dictionary's sort settings. After selecting a partial match, `<Backspace>` edits the remaining code. Once the remaining code is empty, one more `<Backspace>` reopens the last confirmed segment.
 
-常规全拼和纠错找不到完整候选时，会尝试简拼、全拼与简拼混用和末尾音节补全。已有的首选前缀仍可用空格选中。词库给不出完整或常规前缀候选时，候选窗会提供原始输入，后面也可选择能匹配的简拼前缀。回车可直接上屏原码。
+If regular and corrected Pinyin produce no full match, AxRime tries initials, mixed full syllables and initials, and completion of the final syllable. Space can still select the top prefix. If there is no full or regular prefix match, the candidate window offers the raw input, followed by matching prefixes from initials when available. Return commits the raw code.
 
-### 编译全拼词库
+### Compile a Pinyin dictionary
 
-macOS 设置页导入 `.dict.yaml` 时会自动生成 `.axdict`。CLI 也可以编译、直接加载以及导回原始 YAML。
+When you import a Pinyin `.dict.yaml` in macOS Settings, AxRime compiles it to `.axdict`. From the repository root, you can use the CLI to compile the sample dictionary, load it, and export the original YAML.
 
 ```sh
-axrime dictionary compile pinyin.dict.yaml pinyin.axdict
-printf 'nihao 1\n' | axrime pinyin.axdict
-axrime dictionary export pinyin.axdict > pinyin-export.dict.yaml
+cargo run --locked -q -p axrime-cli -- dictionary compile \
+  crates/axrime-core/tests/fixtures/mini_pinyin.dict.yaml pinyin.axdict
+printf 'nihao 1\n' | cargo run --locked -q -p axrime-cli -- pinyin.axdict
+cargo run --locked -q -p axrime-cli -- dictionary export pinyin.axdict > pinyin-export.dict.yaml
 ```
 
-桌面输入法随安装文件提供默认中英文词库。可编辑词表、上游版本和许可见 [`assets/dictionaries/`](assets/dictionaries/README.md)。全拼模式可直接输入 `nihao`、`playwright` 或 `macmin`。
+Desktop installations include built-in Chinese and English dictionaries. With full Pinyin, try `nihao`, `playwright`, or `macmin`. Editable tables, upstream versions, and licenses are listed in the [dictionary README (Chinese)](assets/dictionaries/README.md).
 
-### 中文标点
+### Chinese punctuation
 
-全拼模式下直接输入 `nihao,` 可以上屏「你好，」。按键对应关系、引号行为和参考规范见[中文标点键位表](docs/punctuation.md)。
+In full Pinyin, typing `nihao,` commits `你好，`. Key mappings, quotation marks, and references are in the [Chinese punctuation guide](docs/punctuation.md).
 
-### 日期、时间和符号
+### Dates, times, and symbols
 
-| 编码 | 候选示例 |
+| Code | Example candidates |
 | --- | --- |
-| `rq` | 2026-12-22、2026/12/22、2026.12.22、20261222、2026年12月22日、2026年12月22日 星期二 |
-| `sj` | 09:05:08、09:05、9时5分8秒 |
-| `rqsj`、`dt` | 2026-12-22 09:05:08、2026年12月22日 9时5分8秒 |
-| `xq` | 星期二、周二 |
-| `nl` | 按本机日期显示农历，例如农历丙午年正月初一 |
-| `ts` | Unix 时间戳，单位为秒 |
-| `alpha`、`beta`、`gamma`、`pi`、`omega` | α/Α、β/Β、γ/Γ、π/Π、ω/Ω，支持 24 个希腊字母的大小写 |
-| `sheshidu`、`celsius` | ℃、°C |
-| `huashidu`、`fahrenheit` | ℉、°F |
+| `rq` | 2026-12-22, 2026/12/22, 2026.12.22, 20261222, 2026年12月22日, 2026年12月22日 星期二 |
+| `sj` | 09:05:08, 09:05, 9时5分8秒 |
+| `rqsj`, `dt` | 2026-12-22 09:05:08, 2026年12月22日 9时5分8秒 |
+| `xq` | 星期二, 周二 |
+| `nl` | Lunar date for today, for example 农历丙午年正月初一 |
+| `ts` | Unix timestamp in seconds |
+| `alpha`, `beta`, `gamma`, `pi`, `omega` | α/Α, β/Β, γ/Γ, π/Π, ω/Ω. All 24 Greek letters are available in both cases. |
+| `sheshidu`, `celsius` | ℃, °C |
+| `huashidu`, `fahrenheit` | ℉, °F |
 | `degree` | ° |
-| `chenghao`、`chuhao`、`zhengfu`、`budengyu`、`xiaoyudengyu`、`dayudengyu` | ×、÷、±、≠、≤、≥ |
-| `pingfanggen`、`wuxian`、`baifenbi`、`qianfenbi` | √、∞、%、‰ |
+| `chenghao`, `chuhao`, `zhengfu`, `budengyu`, `xiaoyudengyu`, `dayudengyu` | ×, ÷, ±, ≠, ≤, ≥ |
+| `pingfanggen`, `wuxian`, `baifenbi`, `qianfenbi` | √, ∞, %, ‰ |
 
-快捷码匹配一段全新的完整预编辑。日期时间使用本机时区，生成后可用数字键选取，空格提交高亮项，回车提交原码。符号与完整词条同码时，保留原首选，符号紧随其后。
+Enter a shortcut code as a fresh composition. Dates and times use the local time zone. Press a number key to select a candidate, Space to commit the highlighted item, or Return to commit the raw code. When a symbol shares its code with a full dictionary match, the symbol follows the top dictionary candidate.
 
-输入 `vhelp` 并选中一个分类即可打开它的候选页，也可以直接输入分类编码。多页候选用 `-`、`=` 或翻页键切换。
+Type `vhelp` and select a category to open its candidate page, or type the category code directly. Use `-`, `=`, Page Up, or Page Down to switch pages.
 
-| 编码 | 分类和示例 |
+| Code | Category and examples |
 | --- | --- |
-| `vsx` | 数学符号 ±、≈、∑、∫ |
-| `vdw` | 单位 ℃、°C、㎡、μm |
-| `vjt` | 箭头 ←、→、↔、⇒ |
-| `vhb` | 货币 ￥、$、€、£ |
-| `vxl`、`vxld` | 希腊小写 α、β、γ 和大写 Α、Β、Γ |
-| `vszq` | 带圈数字 ①、②、③ |
-| `vfh` | 常用符号 ✓、★、©、™ |
+| `vsx` | Math symbols ±, ≈, ∑, ∫ |
+| `vdw` | Units ℃, °C, ㎡, μm |
+| `vjt` | Arrows ←, →, ↔, ⇒ |
+| `vhb` | Currencies ￥, $, €, £ |
+| `vxl`, `vxld` | Lowercase Greek α, β, γ and uppercase Greek Α, Β, Γ |
+| `vszq` | Circled digits ①, ②, ③ |
+| `vfh` | Common symbols ✓, ★, ©, ™ |
 
-### 金额、计算和 Unicode
+### Currency amounts, calculations, and Unicode
 
-| 输入 | 候选 |
+| Input | Candidate |
 | --- | --- |
 | `v123.45` | 壹佰贰拾叁元肆角伍分 |
 | `v=0.1+0.2` | 0.3 |
 | `v=(2+3)*4` | 20 |
-| `u+03B2`、`u+1F600` | β、😀 |
+| `u+03B2`, `u+1F600` | β, 😀 |
 
-从一段空白的全拼预编辑开始输入。金额支持负数和两位小数，计算器支持 `+`、`-`、`*`、`/`、`%`（余数）和括号。Unicode 编码接受 1 到 6 位十六进制数字，`A–F` 大小写均可。
+Start from an empty composition in full Pinyin. Currency amounts support negatives and two decimal places. The calculator supports `+`, `-`, `*`, `/`, `%` (remainder), and parentheses. Unicode codes accept one to six hexadecimal digits, with letters in either case.
 
-数字键继续编辑原码。按空格或点击候选上屏，按回车提交原码，按 Esc 取消。若表达式无效而没有候选，空格提交原码。
+Number keys extend the code. Press Space or click the candidate to commit it. Return commits the raw code and Esc cancels. If an invalid expression produces no candidate, Space commits the raw code.
 
-### Emoji 关键词
+### Emoji keywords
 
-全拼首屏的完整候选命中关键词时，Emoji 跟在该词后面。输入 `kaixin` 或首字母简拼 `kx`，😄、😊 跟在「开心」后；`huli` 的「狐狸」后是 🦊，`huoguo` 的「火锅」后是 🥘、🍲。每次最多插入两项，按候选数字或点击上屏。来源和整理方式见 [Emoji 词表](assets/dictionaries/README.md#emoji-词表)。
+In full Pinyin, emoji follow matching words among full candidates on the first page. Try `kaixin` or `kx` for `开心` followed by 😄 and 😊, `huli` for `狐狸` followed by 🦊, and `huoguo` for `火锅` followed by 🥘 and 🍲. AxRime inserts up to two emoji at a time. Press the candidate number or click to commit. See the [emoji table and its sources (Chinese)](assets/dictionaries/README.md#emoji-词表).
 
-## 运行小鹤双拼示例
+## Try Xiaohe Double Pinyin
 
 ```sh
 printf '%s\n' 'nihc 2 1' "xi'an 1" 'uiji <PageDown> 1' 'nihc <Enter>' |
@@ -101,11 +122,11 @@ printf '%s\n' 'nihc 2 1' "xi'an 1" 'uiji <PageDown> 1' 'nihc <Enter>' |
     benchmarks/fixtures/pinyin-smoke-v1.dict.yaml
 ```
 
-这四组按键依次上屏「你好」「西安」「时机」和原码 `nihc`。用 `--flypy` 选择小鹤双拼，继续使用现有的全拼 `.dict.yaml`。预编辑显示实按键序列，候选显示规范拼音。支持末尾单键补全、撇号分隔和退格重选。日期时间、符号快捷码及中英混输目前在全拼模式下使用。桌面端在[设置页](docs/settings.md#拼写方案)选择全拼或小鹤双拼。
+These four sequences commit `你好`, `西安`, `时机`, and the raw code `nihc`. Use `--flypy` with your existing full Pinyin `.dict.yaml`. The composition shows actual keystrokes and candidates display canonical Pinyin. Xiaohe supports final-key completion, apostrophe separators, and reopening a segment with Backspace. Date and symbol shortcuts and mixed Chinese and English input are available in full Pinyin. On desktop, pick the spelling layout from [Settings (Chinese)](docs/settings.md#拼写方案).
 
-## 从 Rime 方案读取拼写规则
+## Load spelling rules from a Rime schema
 
-给 CLI 传入已有的 `double_pinyin_flypy.schema.yaml` 和一份带全拼编码的词典。以下示例将 `nihc` 上屏为「你好」。
+Pass a `double_pinyin_flypy.schema.yaml` file and a dictionary with full Pinyin codes. This example commits `你好` for `nihc`.
 
 ```sh
 printf 'nihc <Space>\n' | cargo run -q --locked -p axrime-cli -- \
@@ -113,9 +134,9 @@ printf 'nihc <Space>\n' | cargo run -q --locked -p axrime-cli -- \
   benchmarks/fixtures/pinyin-smoke-v1.dict.yaml
 ```
 
-当前读取 `.schema.yaml` 里的 `speller.algebra` 列表，按顺序执行 `erase`、`derive`、`xform`、`xlit`、`abbrev` 和 `fuzz`。`derive` 支持 `abbrev`、`fuzz` 和 `correction` 标签。候选显示词典中的规范拼音，预编辑显示原始按键。规则使用 Rust 正则语法，替换文本支持数字捕获，例如 `$1`。方案引用与补丁、桌面导入留到后续阶段。该入口与 `--pinyin`、`--flypy` 互斥。
+The CLI reads `speller.algebra` from the `.schema.yaml` file and applies `erase`, `derive`, `xform`, `xlit`, `abbrev`, and `fuzz` in order. `derive` supports the `abbrev`, `fuzz`, and `correction` tags. Candidates display the dictionary's canonical Pinyin and the composition shows actual keystrokes. Patterns use Rust regular expression syntax, and replacements can reference numbered captures such as `$1`. Schema references, patches, and desktop schema import are planned. Choose one of `--speller-algebra`, `--pinyin`, and `--flypy`.
 
-## 运行上下文选词示例
+## Try context-aware ranking
 
 ```sh
 printf 'shiji 1\n' | cargo run -q -p axrime-cli -- --pinyin \
@@ -123,7 +144,7 @@ printf 'shiji 1\n' | cargo run -q -p axrime-cli -- --pinyin \
   --previous-word 实验 benchmarks/fixtures/pinyin-smoke-v1.dict.yaml
 ```
 
-前词为 `实验` 时输出 `commit=试剂`，改为 `历史` 时输出 `commit=世纪`。省略 `--previous-word` 后，直接输入 `shiji` 的首选是 `实际`。`--previous-word` 接受已经切分的一个前词，由调用方提供。[评测文档](docs/benchmark.md)记录了对照命令和结果。
+With `实验` as the previous word, the CLI prints `commit=试剂`. With `历史`, it prints `commit=世纪`. If you omit `--previous-word`, the top candidate for `shiji` is `实际`. The flag takes one already segmented word from the caller. See the [benchmark guide (Chinese)](docs/benchmark.md) for commands and results.
 
 ```sh
 printf 'shijibianhua 1\n' | cargo run -q -p axrime-cli -- --pinyin \
@@ -131,35 +152,31 @@ printf 'shijibianhua 1\n' | cargo run -q -p axrime-cli -- --pinyin \
   --previous-word 历史 benchmarks/fixtures/pinyin-sentence-v1.dict.yaml
 ```
 
-整句回放输出 `commit=世纪变花`。省略 `--previous-word` 时，词间转移仍会参与整句搜索，首选变为 `试剂变化`。
+This prints `commit=世纪变花`. When you omit `--previous-word`, transitions between words still affect sentence search and the top candidate becomes `试剂变化`.
 
-## 开发
+## Development
 
-项目支持 Rust 1.88 及以上。安装工具链的 `rustfmt` 和 `clippy` 组件后，在仓库根目录运行：
+AxRime supports Rust 1.88 and later. Install the `rustfmt` and `clippy` toolchain components, then run this command from the repository root.
 
 ```sh
 sh scripts/check.sh
 ```
 
-## 系统输入法原型
+See the [native macOS smoke test](docs/macos.en.md#build-and-run-the-native-smoke-test). AxRime renders its own candidate windows with `axrime-egui`, Fluent pagination labels, and [local font fallback (Chinese)](docs/fonts.md).
 
-- [macOS](docs/macos.md#安装与验收) 使用 `.pkg` 安装或升级，提供拼音、德语、韩语和[日语](docs/macos.md#日语输入)输入源。开发时运行 `sh scripts/check-macos.sh` 验证 InputMethodKit 接入。
-- [Linux](docs/linux.md) 支持 GNOME 的 IBus 和 KDE Plasma 的 Fcitx 5 Wayland / Qt 接入。
-- [Windows](docs/windows.md) 使用 TSF，在桌面应用中接收按键、预编辑和上屏。
+## Settings
 
-AxRime 绘制的候选窗使用独立的 `axrime-egui` crate、Fluent 分页文案和[本机字体回退](docs/fonts.md)。
+The settings page uses Vue, TypeScript, and Fluent. Open it in your default browser from the input method menu. **Done** stops the settings server, which also exits after roughly 10 minutes of inactivity. You can change the candidate page size with the CLI or YAML as well. The native input method reads the saved value at the next composition. See the [Settings guide (Chinese)](docs/settings.md) for platform menus, build instructions, and examples.
 
-## 设置中心
+The following contributor references are in Chinese.
 
-网页设置使用 Vue、TypeScript 和 Fluent。从输入法的配置菜单打开默认浏览器，点 **完成** 后关闭服务，闲置约 10 分钟也会自动退出。候选页大小也可通过 CLI 或 YAML 修改，原生输入法在下一次开始输入时读取已保存的值。各平台菜单入口、构建和回放命令见[设置中心](docs/settings.md)。
+- [Architecture and workspace layout](docs/architecture.md)
+- [Roadmap and acceptance criteria](docs/roadmap.md)
+- [Benchmarks and replay commands](docs/benchmark.md)
+- [librime source and sample index](docs/librime-reference.md)
+- [Project constraints and skills](AGENTS.md)
+- [Implementation notes](docs/lessons/README.md)
 
-- [架构和 workspace 布局](docs/architecture.md)
-- [后续阶段与验收](docs/roadmap.md)
-- [输入法评测与运行命令](docs/benchmark.md)
-- [librime 源码与样例索引](docs/librime-reference.md)
-- [项目约束与 skills 入口](AGENTS.md)
-- [实现经验索引](docs/lessons/README.md)
+## License
 
-## 许可证
-
-AxRime 采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。第三方依赖和材料适用各自的许可证。随项目分发的[中英文词库](assets/dictionaries/README.md)遵循该目录中的上游许可。
+AxRime uses the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Third-party dependencies and materials retain their own licenses. The bundled [Chinese and English dictionaries](assets/dictionaries/README.md) follow the upstream licenses recorded there.
