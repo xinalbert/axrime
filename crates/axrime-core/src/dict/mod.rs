@@ -128,6 +128,33 @@ impl TableDictionary {
     }
 }
 
+/// A word table for direct typing and completion with the German alphabet.
+#[derive(Debug)]
+pub struct GermanDictionary(pub(crate) TableDictionary);
+
+impl GermanDictionary {
+    pub fn parse(yaml: &str) -> Result<Self, DictionaryError> {
+        let mut source = source::parse(yaml, |code| {
+            if code.chars().all(Self::accepts_letter) {
+                Ok(())
+            } else {
+                Err("German codes must contain only letters of the German alphabet")
+            }
+        })?;
+        if source.entries.is_empty() {
+            return Err(DictionaryError::header("German dictionary has no entries"));
+        }
+        for entry in &mut source.entries {
+            entry.code = entry.code.to_lowercase().into();
+        }
+        Ok(Self(TableDictionary::from_source(source)))
+    }
+
+    pub(crate) fn accepts_letter(ch: char) -> bool {
+        ch.is_ascii_alphabetic() || matches!(ch, 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü' | 'ß' | 'ẞ')
+    }
+}
+
 /// An independently imported Rime table for Latin spelling in a phonetic session.
 #[derive(Debug)]
 pub struct EnglishDictionary(pub(crate) TableDictionary);

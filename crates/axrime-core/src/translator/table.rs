@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::dict::{EntryRef, PhraseMatch};
-use crate::{Candidate, MatchKind, TableDictionary};
+use crate::{Candidate, GermanDictionary, MatchKind, TableDictionary};
 
 use super::ordered_candidates;
 
@@ -18,6 +18,24 @@ pub(super) fn translate_matches<'a>(
     input: &str,
     entries: impl Iterator<Item = &'a crate::dict::Entry>,
 ) -> Vec<Candidate> {
+    rank_matches(dictionary, input, input.len(), entries)
+}
+
+pub(crate) fn translate_german(dictionary: &GermanDictionary, input: &str) -> Vec<Candidate> {
+    if input.is_empty() {
+        return Vec::new();
+    }
+    let code = input.to_lowercase();
+    let table = &dictionary.0;
+    rank_matches(table, &code, input.len(), table.prefix_matches(&code))
+}
+
+fn rank_matches<'a>(
+    dictionary: &TableDictionary,
+    input: &str,
+    raw_len: usize,
+    entries: impl Iterator<Item = &'a crate::dict::Entry>,
+) -> Vec<Candidate> {
     let matches = entries.map(|entry| {
         let kind = if entry.code.as_ref() == input {
             MatchKind::Exact
@@ -27,7 +45,7 @@ pub(super) fn translate_matches<'a>(
         (
             kind,
             PhraseMatch {
-                end: input.len(),
+                end: raw_len,
                 entry: EntryRef::Heap(entry),
                 quality: Default::default(),
                 personal: false,

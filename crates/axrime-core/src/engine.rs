@@ -2,8 +2,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::{
-    AuxiliaryCodes, BigramModel, EnglishDictionary, PersonalDictionary, PersonalDictionaryError,
-    PinyinDictionary, PinyinLayout, Session, TableDictionary, ZhuyinTones,
+    AuxiliaryCodes, BigramModel, EnglishDictionary, GermanDictionary, PersonalDictionary,
+    PersonalDictionaryError, PinyinDictionary, PinyinLayout, Session, TableDictionary, ZhuyinTones,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +36,8 @@ pub struct Engine {
 
 pub(crate) enum EngineDictionary {
     Table(TableDictionary),
+    German(GermanDictionary),
+    Korean,
     Pinyin {
         dictionary: Box<PinyinDictionary>,
         bigram: Option<Box<BigramModel>>,
@@ -46,6 +48,19 @@ impl Engine {
     /// Use a page size of 1 through 9 so each candidate has a number key.
     pub fn new(dictionary: TableDictionary, page_size: usize) -> Result<Self, InvalidPageSize> {
         Self::from_dictionary(EngineDictionary::Table(dictionary), page_size)
+    }
+
+    /// Type Latin text directly, with optional German word completions.
+    pub fn new_german(
+        dictionary: GermanDictionary,
+        page_size: usize,
+    ) -> Result<Self, InvalidPageSize> {
+        Self::from_dictionary(EngineDictionary::German(dictionary), page_size)
+    }
+
+    /// Compose modern Hangul with the standard two-set keyboard.
+    pub fn new_korean(page_size: usize) -> Result<Self, InvalidPageSize> {
+        Self::from_dictionary(EngineDictionary::Korean, page_size)
     }
 
     /// Create a full-pinyin engine with the same candidate paging as a table engine.

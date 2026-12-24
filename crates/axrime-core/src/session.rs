@@ -2,13 +2,15 @@ use std::sync::Arc;
 
 use crate::dict::{PersonalSyllables, PinyinLexicon};
 use crate::engine::{EngineDictionary, validate_page_size};
+use crate::hangul::HangulComposition;
 use crate::menu::Menu;
 use crate::punctuation::{Punctuation, Quotes};
 use crate::spelling::zhuyin;
 use crate::translator::{emoji, mixed, script, shortcut, table, utility::Mode};
 use crate::{
-    AuxiliaryCodes, Candidate, CandidatePage, Engine, EnglishDictionary, KeyEvent, KeyOutcome,
-    LearnedFrequencies, MatchKind, PinyinDictionary, PinyinLayout, TableDictionary, ZhuyinTones,
+    AuxiliaryCodes, Candidate, CandidatePage, Engine, EnglishDictionary, GermanDictionary,
+    KeyEvent, KeyOutcome, LearnedFrequencies, MatchKind, PinyinDictionary, PinyinLayout,
+    TableDictionary, ZhuyinTones,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -21,6 +23,7 @@ pub struct SessionView<'a> {
 
 pub struct Session {
     dictionary: Arc<EngineDictionary>,
+    hangul: Option<HangulComposition>,
     personal: Option<Arc<PinyinDictionary>>,
     personal_syllables: Option<PersonalSyllables>,
     mixed_input: bool,
@@ -47,6 +50,8 @@ impl Session {
     pub(crate) fn new(engine: &Engine) -> Self {
         let mut session = Self {
             dictionary: engine.dictionary.clone(),
+            hangul: matches!(engine.dictionary.as_ref(), EngineDictionary::Korean)
+                .then(HangulComposition::default),
             personal: None,
             personal_syllables: None,
             mixed_input: engine.mixed_input,
@@ -73,6 +78,13 @@ impl Session {
     }
 
     pub fn view(&self) -> SessionView<'_> {
+        if let Some(hangul) = &self.hangul {
+            return SessionView {
+                preedit: hangul.preedit(),
+                caret_byte: hangul.preedit().len(),
+                page: None,
+            };
+        }
         let preedit =
             if self.confirmed.is_empty() && self.auxiliary_input.is_none() && !self.uses_zhuyin() {
                 &self.input
@@ -113,9 +125,16 @@ impl Session {
 
     /// Switch the system dictionary between compositions, preserving session settings and state.
     pub fn set_dictionary_from(&mut self, engine: &Engine) {
-        if self.input.is_empty() {
+        if self.input.is_empty()
+            && self
+                .hangul
+                .as_ref()
+                .is_none_or(|hangul| hangul.preedit().is_empty())
+        {
             if !Arc::ptr_eq(&self.dictionary, &engine.dictionary) {
                 self.dictionary = Arc::clone(&engine.dictionary);
+                self.hangul = matches!(engine.dictionary.as_ref(), EngineDictionary::Korean)
+                    .then(HangulComposition::default);
                 self.update_personal_syllables();
             }
             self.mixed_input = engine.mixed_input;
@@ -214,6 +233,14 @@ impl Session {
 
     /// Whether a printable key would be handled, without modifying the session.
     pub fn accepts_char(&self, ch: char) -> bool {
+        if let Some(hangul) = &self.hangul {
+            return !self.sensitive
+                && (HangulComposition::accepts_letter(ch)
+                    || (!hangul.preedit().is_empty() && (ch.is_ascii_graphic() || ch == ' ')));
+        }
+        if self.uses_german() {
+            return self.extends_spelling(ch) || (!self.input.is_empty() && german_delimiter(ch));
+        }
         if let Some(code) = &self.auxiliary_input {
             return ch.is_ascii_lowercase()
                 || ch == ' '
@@ -319,6 +346,13 @@ impl Session {
 
     pub fn process_key(&mut self, key: KeyEvent) -> KeyOutcome {
         self.clear_selection_feedback();
+        if let Some(hangul) = &mut self.hangul {
+            return if self.sensitive {
+                KeyOutcome::Unhandled
+            } else {
+                hangul.process_key(key)
+            };
+        }
         let key = if let KeyEvent::KeypadDigit(digit) = key {
             match (self.uses_zhuyin(), digit) {
                 (true, 1..=9) => KeyEvent::SelectCandidate(usize::from(digit - 1)),
@@ -363,6 +397,9 @@ impl Session {
                 self.refresh();
             }
             KeyEvent::Space | KeyEvent::Char(' ') if !self.input.is_empty() => {
+                if self.uses_german() {
+                    return self.finish_preedit(Some(" "));
+                }
                 return match self.menu.selected().cloned() {
                     Some(candidate) => self.confirm(candidate),
                     None if self.uses_direct_auxiliary() && self.input.contains('/') => {
@@ -372,7 +409,14 @@ impl Session {
                 };
             }
             KeyEvent::SelectCandidate(index) => return self.select(index),
-            KeyEvent::Char(digit @ '1'..='9') if utility_mode.is_none() && !self.uses_zhuyin() => {
+            KeyEvent::Char(digit @ '1'..='9')
+                if utility_mode.is_none()
+                    && !self.uses_zhuyin()
+                    && (!self.uses_german()
+                        || self.menu.page().is_some_and(|page| {
+                            usize::from(digit as u8 - b'1') < page.candidates.len()
+                        })) =>
+            {
                 return self.select(digit as usize - '1' as usize);
             }
             KeyEvent::Up | KeyEvent::Down if self.menu.selected().is_some() => {
@@ -382,11 +426,15 @@ impl Session {
                 self.menu.move_page(key == KeyEvent::PageDown);
             }
             KeyEvent::Char(ch @ ('-' | '='))
-                if self.menu.page().is_some_and(|page| page.is_paginated()) =>
+                if !self.uses_german()
+                    && self.menu.page().is_some_and(|page| page.is_paginated()) =>
             {
                 self.menu.move_page(ch == '=');
             }
             KeyEvent::Char(ch) if utility_mode.is_none() => {
+                if self.uses_german() && !self.input.is_empty() && german_delimiter(ch) {
+                    return self.finish_preedit(Some(ch.encode_utf8(&mut [0; 4])));
+                }
                 let Some(punctuation) = self.punctuation(ch) else {
                     return KeyOutcome::Unhandled;
                 };
@@ -450,6 +498,9 @@ impl Session {
     /// Commit confirmed segments followed by the remaining input, without selecting a candidate.
     pub fn commit_preedit(&mut self) -> KeyOutcome {
         self.clear_selection_feedback();
+        if let Some(hangul) = &mut self.hangul {
+            return hangul.commit(None);
+        }
         self.finish_preedit(None)
     }
 
@@ -464,6 +515,7 @@ impl Session {
         let remaining = &self.input[self.confirmed_end()..];
         let candidate = self.menu.selected().filter(|candidate| {
             punctuation.is_some()
+                && !self.uses_german()
                 && candidate.input_range.end == self.input.len()
                 && candidate.match_kind != MatchKind::ShortcutCategory
         });
@@ -511,6 +563,9 @@ impl Session {
     }
 
     fn clear(&mut self) {
+        if let Some(hangul) = &mut self.hangul {
+            hangul.clear();
+        }
         self.input.clear();
         self.auxiliary_input = None;
         self.confirmed.clear();
@@ -556,8 +611,15 @@ impl Session {
 
     /// Whether a key in an idle session could start a composition after changing the layout.
     pub fn may_start_composition(&self, key: KeyEvent) -> bool {
+        if let Some(hangul) = &self.hangul {
+            return !self.sensitive
+                && hangul.preedit().is_empty()
+                && matches!(key, KeyEvent::Char(ch) if HangulComposition::accepts_letter(ch));
+        }
         self.input.is_empty()
-            && matches!(key, KeyEvent::Char(ch) if ch.is_ascii_lowercase() || zhuyin::is_symbol(ch))
+            && matches!(key, KeyEvent::Char(ch) if if self.uses_german() {
+                !self.sensitive && GermanDictionary::accepts_letter(ch)
+            } else { ch.is_ascii_lowercase() || zhuyin::is_symbol(ch) })
     }
 
     pub fn accepts_keypad_digit(&self, digit: u8) -> bool {
@@ -610,6 +672,9 @@ impl Session {
     }
 
     fn extends_spelling(&self, key: char) -> bool {
+        if self.uses_german() {
+            return !self.sensitive && GermanDictionary::accepts_letter(key);
+        }
         if self.uses_zhuyin() {
             return zhuyin::is_symbol(key)
                 || (key != ' ' && key.is_ascii() && self.accepts_zhuyin_tone(key as u8));
@@ -618,6 +683,10 @@ impl Session {
             || (key == '\'' && self.accepts_separator())
             || (key == ';' && self.accepts_double_pinyin_semicolon())
             || (key == '/' && self.accepts_auxiliary_gather())
+    }
+
+    fn uses_german(&self) -> bool {
+        matches!(self.dictionary.as_ref(), EngineDictionary::German(_))
     }
 
     fn accepts_double_pinyin_semicolon(&self) -> bool {
@@ -675,6 +744,8 @@ impl Session {
         let locked_auxiliary = self.uses_direct_auxiliary() && suffix.contains('/');
         let mut candidates = match self.dictionary.as_ref() {
             EngineDictionary::Table(dictionary) => table::translate(dictionary, suffix),
+            EngineDictionary::German(dictionary) => table::translate_german(dictionary, suffix),
+            EngineDictionary::Korean => Vec::new(),
             EngineDictionary::Pinyin { .. } if locked_auxiliary => Vec::new(),
             EngineDictionary::Pinyin { dictionary, bigram } => {
                 let lexicon = self.lexicon(dictionary);
@@ -798,7 +869,9 @@ impl Session {
                 EngineDictionary::Pinyin { dictionary, .. } => {
                     self.lexicon(dictionary).personal_exact_count(candidates)
                 }
-                EngineDictionary::Table(_) => 0,
+                EngineDictionary::Table(_)
+                | EngineDictionary::German(_)
+                | EngineDictionary::Korean => 0,
             };
             let (personal, system) = candidates.split_at_mut(personal_count);
             learning.rank_exact(personal);
@@ -807,6 +880,16 @@ impl Session {
             }
         }
     }
+}
+
+fn german_delimiter(ch: char) -> bool {
+    ch.is_ascii_punctuation()
+        || ch.is_ascii_digit()
+        || ch == ' '
+        || matches!(
+            ch,
+            '„' | '“' | '”' | '‚' | '‘' | '’' | '«' | '»' | '…' | '–' | '—' | '€'
+        )
 }
 
 fn new_personal_phrase(

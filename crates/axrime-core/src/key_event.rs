@@ -19,5 +19,6 @@ pub enum KeyOutcome {
     Unhandled,
     Handled,
     /// The engine consumed the key and produced text for the application.
+    /// The same key may also have started a new preedit.
     Commit(String),
 }
