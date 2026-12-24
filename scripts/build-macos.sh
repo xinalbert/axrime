@@ -26,6 +26,9 @@ cp "$native/AxRimeInputSource.pdf" "$app/Contents/Resources/AxRimeInputSource.pd
 cp "$repo_root/LICENSE" "$app/Contents/Resources/AxRime-LICENSE.txt"
 cp "$repo_root/crates/axrime-egui/twemoji/NOTICE.txt" "$app/Contents/Resources/Twemoji-NOTICE.txt"
 cp "$repo_root/crates/axrime-egui/twemoji/LICENSE-GRAPHICS" "$app/Contents/Resources/Twemoji-LICENSE.txt"
+mkdir -p "$app/Contents/Resources/fonts"
+cp "$repo_root/assets/fonts/README.md" "$app/Contents/Resources/fonts/"
+ditto "$repo_root/assets/fonts/licenses" "$app/Contents/Resources/fonts/licenses"
 for localization in "$native"/*.lproj; do
     ditto "$localization" "$app/Contents/Resources/$(basename "$localization")"
 done

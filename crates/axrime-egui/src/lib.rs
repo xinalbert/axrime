@@ -201,10 +201,9 @@ fn layout_cells(
     for candidate in page.candidates {
         let content = match emoji::texture(painter.ctx(), candidate) {
             Some(texture) => CellContent::Emoji(texture),
-            None => CellContent::Text(painter.layout(
-                candidate.text.to_string(),
-                FontId::proportional(15.0),
-                Color32::PLACEHOLDER,
+            None => CellContent::Text(fonts::layout_candidate(
+                painter,
+                &candidate.text,
                 label_width,
             )),
         };

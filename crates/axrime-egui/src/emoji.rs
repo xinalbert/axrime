@@ -6,8 +6,8 @@ use egui::{ColorImage, Context, Id, TextureHandle, TextureId, TextureOptions};
 
 type Rasterizer = Arc<dyn Fn(&str) -> Option<ColorImage> + Send + Sync>;
 
-#[cfg(all(feature = "software", any(target_os = "linux", target_os = "windows")))]
-mod system;
+#[cfg(feature = "software")]
+mod color;
 
 #[cfg(feature = "software")]
 pub(crate) fn set_rasterizer(
@@ -36,8 +36,8 @@ pub(crate) fn texture(context: &Context, candidate: &Candidate) -> Option<Textur
     let system_image = context
         .data(|data| data.get_temp::<Rasterizer>(Id::NULL))
         .and_then(|rasterize| rasterize(text));
-    #[cfg(all(feature = "software", any(target_os = "linux", target_os = "windows")))]
-    let system_image = system_image.or_else(|| system::rasterize(text));
+    #[cfg(feature = "software")]
+    let system_image = system_image.or_else(|| color::rasterize(text));
     let image = system_image.or_else(|| fallback.and_then(decode))?;
     let texture = context.load_texture(text, image, TextureOptions::LINEAR);
     let texture_id = texture.id();
