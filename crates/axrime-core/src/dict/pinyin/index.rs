@@ -6,7 +6,9 @@ use std::str;
 
 use memmap2::{Mmap, MmapOptions};
 
-use super::{EntryRef, PhraseIndex, PhraseNode, PhraseStorage, PinyinDictionary};
+use super::build_index;
+use super::source::{self, DictionarySource};
+use super::{EntryRef, HeapIndex, PhraseIndex, PhraseNode, PhraseStorage, PinyinDictionary};
 use super::{SortOrder, SyllableId, SyllableIndex, validate_pinyin_code};
 
 const MAGIC: &[u8; 8] = b"AXRIME\x01\0";
@@ -144,16 +146,32 @@ impl PinyinDictionary {
 
     /// Compile a standalone full-pinyin YAML source and publish it atomically.
     pub fn compile_yaml(path: &Path, yaml: &str) -> io::Result<()> {
-        let dictionary = Self::parse(yaml).map_err(invalid)?;
-        dictionary.publish(path, yaml)
+        let source = source::parse(yaml, validate_pinyin_code).map_err(invalid)?;
+        Self::publish_source(path, source, yaml)
     }
 
-    pub(super) fn publish(&self, path: &Path, yaml: &str) -> io::Result<()> {
-        if self.is_empty() {
+    pub(super) fn publish_source(
+        path: &Path,
+        source: DictionarySource<&str>,
+        yaml: &str,
+    ) -> io::Result<()> {
+        if source.entries.is_empty() {
             return Err(invalid("dictionary has no entries"));
         }
         let stamp = blake3::hash(yaml.as_bytes());
-        let index = encode(self, stamp)?;
+        // These entries only live through serialization, so they can borrow the source tables.
+        let index = {
+            let (index, syllables, normalizer) = build_index(source.entries);
+            encode_index(
+                &source.name,
+                &source.version,
+                source.sort_order,
+                normalizer,
+                &syllables,
+                &index,
+                stamp,
+            )?
+        };
         let index_len = encode_number(index.len())?;
         let yaml_len = encode_number(yaml.len())?;
         persist(path, |file| {
@@ -341,15 +359,35 @@ fn encode(dictionary: &PinyinDictionary, stamp: blake3::Hash) -> io::Result<Vec<
     let PhraseIndex::Heap(index) = &dictionary.index else {
         return Err(invalid("expected a parsed YAML dictionary"));
     };
+    encode_index(
+        &dictionary.name,
+        &dictionary.version,
+        dictionary.sort_order,
+        dictionary.sentence_weight_normalizer,
+        &dictionary.syllables,
+        index,
+        stamp,
+    )
+}
+
+fn encode_index<S: AsRef<str>>(
+    name: &str,
+    version: &str,
+    sort_order: SortOrder,
+    normalizer: f64,
+    syllables: &SyllableIndex,
+    index: &HeapIndex<S>,
+    stamp: blake3::Hash,
+) -> io::Result<Vec<u8>> {
     let mut strings = Vec::new();
     let mut bytes = vec![0; HEADER_SIZE];
     bytes[..8].copy_from_slice(MAGIC);
     bytes[8..40].copy_from_slice(stamp.as_bytes());
-    bytes[72..80].copy_from_slice(&dictionary.sentence_weight_normalizer.to_le_bytes());
-    let sort = u32::from(dictionary.sort_order == SortOrder::Original);
+    bytes[72..80].copy_from_slice(&normalizer.to_le_bytes());
+    let sort = u32::from(sort_order == SortOrder::Original);
     bytes[80..84].copy_from_slice(&sort.to_le_bytes());
 
-    let syllables = dictionary.syllables.syllables_in_id_order();
+    let syllables = syllables.syllables_in_id_order();
     for (offset, count) in [
         syllables.len(),
         index.phrases.len(),
@@ -361,8 +399,8 @@ fn encode(dictionary: &PinyinDictionary, stamp: blake3::Hash) -> io::Result<Vec<
     {
         bytes[84 + offset * 4..88 + offset * 4].copy_from_slice(&encode_number(count)?);
     }
-    push_string(&mut strings, &mut bytes[100..108], &dictionary.name)?;
-    push_string(&mut strings, &mut bytes[108..116], &dictionary.version)?;
+    push_string(&mut strings, &mut bytes[100..108], name)?;
+    push_string(&mut strings, &mut bytes[108..116], version)?;
 
     for syllable in syllables {
         append_string(&mut strings, &mut bytes, syllable)?;
@@ -378,8 +416,8 @@ fn encode(dictionary: &PinyinDictionary, stamp: blake3::Hash) -> io::Result<Vec<
         push_number(&mut bytes, edge.target)?;
     }
     for entry in &index.entries {
-        append_string(&mut strings, &mut bytes, &entry.text)?;
-        append_string(&mut strings, &mut bytes, &entry.code)?;
+        append_string(&mut strings, &mut bytes, entry.text.as_ref())?;
+        append_string(&mut strings, &mut bytes, entry.code.as_ref())?;
         bytes.extend_from_slice(&entry.weight.to_le_bytes());
         push_number(&mut bytes, entry.source_index)?;
     }
@@ -617,6 +655,26 @@ mod tests {
         "倪好\tni hao\t60\n",
         "早上好☀️\tzao shang hao\t90\n",
     );
+
+    #[test]
+    fn standalone_compilers_match_owned_index_and_preserve_yaml_bytes() {
+        let yaml = format!("\u{feff}{}", SOURCE.replace('\n', "\r\n"));
+        let dictionary = PinyinDictionary::parse(&yaml).unwrap();
+        let expected = encode(&dictionary, blake3::hash(yaml.as_bytes())).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let standalone = dir.path().join("standalone.axdict");
+        let batch = dir.path().join("batch.axdict");
+
+        PinyinDictionary::compile_yaml(&standalone, &yaml).unwrap();
+        PinyinDictionary::compile_tables(&batch, &[("local.dict.yaml", &yaml)]).unwrap();
+
+        let compiled = fs::read(&standalone).unwrap();
+        assert_eq!(fs::read(&batch).unwrap(), compiled);
+        let (index, source) = compiled[DICTIONARY_HEADER_SIZE..].split_at(expected.len());
+        assert_eq!(index, expected);
+        assert_eq!(source, yaml.as_bytes());
+        assert_eq!(PinyinDictionary::compiled_yaml(&batch).unwrap(), yaml);
+    }
 
     #[test]
     fn mapped_index_preserves_paged_candidates_and_number_selection() {

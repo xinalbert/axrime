@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use serde::Deserialize;
 
@@ -93,17 +94,17 @@ impl Columns {
 }
 
 #[derive(Debug)]
-pub(super) struct DictionarySource {
+pub(super) struct DictionarySource<S = Arc<str>> {
     pub name: String,
     pub version: String,
     pub sort_order: SortOrder,
-    pub entries: Vec<Entry>,
+    pub entries: Vec<Entry<S>>,
 }
 
-pub(super) fn parse(
-    source: &str,
+pub(super) fn parse<'a, S: From<&'a str>>(
+    source: &'a str,
     validate_code: fn(&str) -> Result<(), &'static str>,
-) -> Result<DictionarySource, DictionaryError> {
+) -> Result<DictionarySource<S>, DictionaryError> {
     parse_source(source, validate_code, SourceMode::Standalone).map(|(source, _)| source)
 }
 
@@ -132,11 +133,11 @@ fn read_header(source: &str) -> Result<(Header, usize, usize), DictionaryError> 
     Ok((header, end, lines))
 }
 
-pub(super) fn parse_source(
-    source: &str,
+pub(super) fn parse_source<'a, S: From<&'a str>>(
+    source: &'a str,
     validate_code: fn(&str) -> Result<(), &'static str>,
     mode: SourceMode,
-) -> Result<(DictionarySource, Imports), DictionaryError> {
+) -> Result<(DictionarySource<S>, Imports), DictionaryError> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let (header, header_end, header_lines) = read_header(source)?;
     if header.name.trim().is_empty() || header.version.trim().is_empty() {
@@ -209,13 +210,13 @@ fn header_end(source: &str) -> Result<(usize, usize), DictionaryError> {
     Err(DictionaryError::header("expected a line containing '...'"))
 }
 
-fn parse_entry(
-    line: &str,
+fn parse_entry<'a, S: From<&'a str>>(
+    line: &'a str,
     line_number: usize,
     columns: &Columns,
     validate_code: fn(&str) -> Result<(), &'static str>,
     skip_unsupported_codes: bool,
-) -> Result<Option<Entry>, DictionaryError> {
+) -> Result<Option<Entry<S>>, DictionaryError> {
     let mut text = "";
     let mut code = "";
     let mut weight = "";

@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::spelling::{DirectGraph, Edge, SpellingQuality, SyllableId, SyllableIndex};
 use crate::{PinyinLayout, SpellingAlgebra};
@@ -29,7 +30,9 @@ struct PendingNode {
     prefix_len: usize,
 }
 
-fn build_phrases(entries: &[Entry]) -> (SyllableIndex, Vec<PhraseNode>, Vec<PhraseEdge>) {
+fn build_phrases<S: AsRef<str>>(
+    entries: &[Entry<S>],
+) -> (SyllableIndex, Vec<PhraseNode>, Vec<PhraseEdge>) {
     let mut syllables = SyllableIndex::default();
     let mut nodes = vec![PhraseNode::default()];
     let mut edges = Vec::<PhraseEdge>::new();
@@ -47,16 +50,16 @@ fn build_phrases(entries: &[Entry]) -> (SyllableIndex, Vec<PhraseNode>, Vec<Phra
     {
         // Sorted codes put the exact phrase first, then the groups for each next syllable.
         let matched =
-            entries[range.clone()].partition_point(|entry| entry.code.len() == prefix_len);
+            entries[range.clone()].partition_point(|entry| entry.code.as_ref().len() == prefix_len);
         let edge_start = edges.len();
         let mut group_start = range.start + matched;
         while group_start < range.end {
             let suffix_start = prefix_len + usize::from(prefix_len != 0);
-            let suffix = &entries[group_start].code[suffix_start..];
+            let suffix = &entries[group_start].code.as_ref()[suffix_start..];
             let syllable = suffix.split(' ').next().expect("valid dictionary code");
             let group_end = group_start
                 + entries[group_start..range.end].partition_point(|entry| {
-                    let suffix = &entry.code[suffix_start..];
+                    let suffix = &entry.code.as_ref()[suffix_start..];
                     // A byte prefix alone would put syllables such as an and ang together.
                     suffix
                         .strip_prefix(syllable)
@@ -91,10 +94,37 @@ trait PhraseStorage<'a> {
 }
 
 #[derive(Debug)]
-struct HeapIndex {
-    entries: Vec<Entry>,
+struct HeapIndex<S = Arc<str>> {
+    entries: Vec<Entry<S>>,
     phrases: Vec<PhraseNode>,
     edges: Vec<PhraseEdge>,
+}
+
+fn build_index<S: AsRef<str>>(mut entries: Vec<Entry<S>>) -> (HeapIndex<S>, SyllableIndex, f64) {
+    // Sum in source order so changing index layout does not change sentence scores.
+    let max_weight = entries.iter().map(|entry| entry.weight).fold(1.0, f64::max);
+    // Scale before summing so large finite weights cannot overflow the total.
+    let scaled_total: f64 = entries
+        .iter()
+        .map(|entry| entry.weight.max(0.0) / max_weight + 1.0 / max_weight)
+        .sum();
+    let normalizer = max_weight.ln() + scaled_total.max(1.0 / max_weight).ln();
+    entries.sort_unstable_by(|left, right| {
+        left.code
+            .as_ref()
+            .cmp(right.code.as_ref())
+            .then_with(|| left.source_index.cmp(&right.source_index))
+    });
+    let (syllables, phrases, edges) = build_phrases(&entries);
+    (
+        HeapIndex {
+            entries,
+            phrases,
+            edges,
+        },
+        syllables,
+        normalizer,
+    )
 }
 
 impl<'a> PhraseStorage<'a> for &'a HeapIndex {
@@ -181,37 +211,15 @@ impl PinyinDictionary {
         }))
     }
 
-    fn from_source(mut source: source::DictionarySource) -> Self {
-        // Sum in source order so changing index layout does not change sentence scores.
-        let max_weight = source
-            .entries
-            .iter()
-            .map(|entry| entry.weight)
-            .fold(1.0, f64::max);
-        // Scale before summing so large finite weights cannot overflow the total.
-        let scaled_total: f64 = source
-            .entries
-            .iter()
-            .map(|entry| entry.weight.max(0.0) / max_weight + 1.0 / max_weight)
-            .sum();
-        let sentence_weight_normalizer = max_weight.ln() + scaled_total.max(1.0 / max_weight).ln();
-        source.entries.sort_unstable_by(|left, right| {
-            left.code
-                .cmp(&right.code)
-                .then_with(|| left.source_index.cmp(&right.source_index))
-        });
-        let (syllables, phrases, edges) = build_phrases(&source.entries);
+    fn from_source(source: source::DictionarySource) -> Self {
+        let (index, syllables, sentence_weight_normalizer) = build_index(source.entries);
         Self {
             name: source.name,
             version: source.version,
             sort_order: source.sort_order,
             sentence_weight_normalizer,
             syllables,
-            index: PhraseIndex::Heap(HeapIndex {
-                entries: source.entries,
-                phrases,
-                edges,
-            }),
+            index: PhraseIndex::Heap(index),
         }
     }
 

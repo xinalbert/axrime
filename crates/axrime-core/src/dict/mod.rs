@@ -25,9 +25,9 @@ pub(crate) enum SortOrder {
 }
 
 #[derive(Debug)]
-pub(crate) struct Entry {
-    pub text: Arc<str>,
-    pub code: Arc<str>,
+pub(crate) struct Entry<S = Arc<str>> {
+    pub text: S,
+    pub code: S,
     pub weight: f64,
     pub source_index: usize,
 }
@@ -134,7 +134,7 @@ pub struct GermanDictionary(pub(crate) TableDictionary);
 
 impl GermanDictionary {
     pub fn parse(yaml: &str) -> Result<Self, DictionaryError> {
-        let mut source = source::parse(yaml, |code| {
+        let mut source = source::parse::<Arc<str>>(yaml, |code| {
             if code.chars().all(Self::accepts_letter) {
                 Ok(())
             } else {
@@ -211,7 +211,7 @@ impl EnglishDictionary {
     /// Resolve imports against the supplied tables and fold ASCII codes to lowercase.
     /// Codes that cannot be typed as letters in full pinyin are skipped.
     pub fn parse_tables(files: &[(&str, &str)]) -> Result<Self, DictionaryError> {
-        let (mut source, _) = pinyin::merge_tables(files, |code| {
+        let (mut source, _) = pinyin::merge_tables::<Arc<str>>(files, |code| {
             if code.bytes().all(|byte| byte.is_ascii_alphabetic()) {
                 Ok(())
             } else {

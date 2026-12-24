@@ -1,8 +1,9 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::hash::Hash;
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
 
 use super::{DictionaryError, PinyinDictionary, SortOrder, source, validate_pinyin_code};
 use source::{DictionarySource, SourceMode};
@@ -14,9 +15,9 @@ pub struct PinyinImportReport {
     pub generation_tables: usize,
 }
 
-struct Table<'a> {
+struct Table<'a, S> {
     file: &'a str,
-    source: DictionarySource,
+    source: DictionarySource<S>,
     imports: Vec<String>,
 }
 
@@ -29,26 +30,26 @@ impl PinyinDictionary {
         let (mut source, report) = merge_tables(files, validate_pinyin_code).map_err(invalid)?;
         let yaml = if files.len() == 1 && report.skipped_rows == 0 && report.generation_tables == 0
         {
-            files[0].1.to_owned()
+            Cow::Borrowed(files[0].1)
         } else {
-            standalone_yaml(&mut source).map_err(io::Error::other)?
+            Cow::Owned(standalone_yaml(&mut source).map_err(io::Error::other)?)
         };
-        Self::from_source(source).publish(path, &yaml)?;
+        Self::publish_source(path, source, &yaml)?;
         Ok(report)
     }
 }
 
-pub(in crate::dict) fn merge_tables(
-    files: &[(&str, &str)],
+pub(in crate::dict) fn merge_tables<'a, S: From<&'a str> + Clone + Eq + Hash>(
+    files: &[(&str, &'a str)],
     validate_code: fn(&str) -> Result<(), &'static str>,
-) -> Result<(DictionarySource, PinyinImportReport), DictionaryError> {
+) -> Result<(DictionarySource<S>, PinyinImportReport), DictionaryError> {
     if files.len() > 256 {
         return Err(DictionaryError::header(
             "select at most 256 dictionary files",
         ));
     }
     let mut report = PinyinImportReport::default();
-    let mut tables = Vec::with_capacity(files.len());
+    let mut tables: Vec<Table<'_, S>> = Vec::with_capacity(files.len());
     let mut by_path = HashMap::new();
     for &(file, yaml) in files {
         let id = file
@@ -110,7 +111,7 @@ pub(in crate::dict) fn merge_tables(
             merged.append(&mut tables[index].source.entries);
         }
         let mut seen = HashSet::with_capacity(merged.len());
-        merged.retain(|entry| seen.insert((Arc::clone(&entry.text), Arc::clone(&entry.code))));
+        merged.retain(|entry| seen.insert((entry.text.clone(), entry.code.clone())));
     }
     let primary = tables.swap_remove(first).source;
     Ok((
@@ -154,10 +155,10 @@ enum Visit {
     Done,
 }
 
-fn visit(
+fn visit<S>(
     index: usize,
     dependencies: &[Vec<usize>],
-    tables: &[Table<'_>],
+    tables: &[Table<'_, S>],
     visited: &mut [Visit],
     order: &mut Vec<usize>,
 ) -> Result<(), DictionaryError> {
@@ -178,7 +179,7 @@ fn visit(
     Ok(())
 }
 
-fn standalone_yaml(source: &mut DictionarySource) -> Result<String, serde_yaml_ng::Error> {
+fn standalone_yaml(source: &mut DictionarySource<&str>) -> Result<String, serde_yaml_ng::Error> {
     #[derive(serde::Serialize)]
     struct Header<'a> {
         name: &'a str,
