@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::dict::{EntryRef, PhraseMatch};
-use crate::{Candidate, GermanDictionary, MatchKind, TableDictionary};
+use crate::{Candidate, GermanDictionary, JapaneseDictionary, MatchKind, TableDictionary};
 
 use super::ordered_candidates;
 
@@ -28,6 +28,18 @@ pub(crate) fn translate_german(dictionary: &GermanDictionary, input: &str) -> Ve
     let code = input.to_lowercase();
     let table = &dictionary.0;
     rank_matches(table, &code, input.len(), table.prefix_matches(&code))
+}
+
+pub(crate) fn translate_japanese(
+    dictionary: &JapaneseDictionary,
+    reading: &str,
+    raw_len: usize,
+) -> Vec<Candidate> {
+    let table = &dictionary.0;
+    let entries = table
+        .prefix_matches(reading)
+        .take_while(|entry| entry.code.as_ref() == reading);
+    rank_matches(table, reading, raw_len, entries)
 }
 
 fn rank_matches<'a>(

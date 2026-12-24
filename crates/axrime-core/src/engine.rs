@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use crate::{
     AuxiliaryCodes, BigramModel, EmojiDictionary, EnglishDictionary, GermanDictionary,
-    PersonalDictionary, PersonalDictionaryError, PinyinDictionary, PinyinLayout, Session,
-    TableDictionary, ZhuyinTones,
+    JapaneseDictionary, PersonalDictionary, PersonalDictionaryError, PinyinDictionary,
+    PinyinLayout, Session, TableDictionary, ZhuyinTones,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +40,7 @@ pub(crate) enum EngineDictionary {
     Table(TableDictionary),
     German(GermanDictionary),
     Korean,
+    Japanese(Option<JapaneseDictionary>),
     Pinyin {
         dictionary: Box<PinyinDictionary>,
         bigram: Option<Box<BigramModel>>,
@@ -63,6 +64,14 @@ impl Engine {
     /// Compose modern Hangul with the standard two-set keyboard.
     pub fn new_korean(page_size: usize) -> Result<Self, InvalidPageSize> {
         Self::from_dictionary(EngineDictionary::Korean, page_size)
+    }
+
+    /// Compose kana with romaji, optionally offering word-level kanji conversion.
+    pub fn new_japanese(
+        dictionary: Option<JapaneseDictionary>,
+        page_size: usize,
+    ) -> Result<Self, InvalidPageSize> {
+        Self::from_dictionary(EngineDictionary::Japanese(dictionary), page_size)
     }
 
     /// Create a full-pinyin engine with the same candidate paging as a table engine.

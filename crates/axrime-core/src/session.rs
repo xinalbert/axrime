@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::dict::{PersonalSyllables, PinyinLexicon};
 use crate::engine::{EngineDictionary, validate_page_size};
 use crate::hangul::HangulComposition;
+use crate::japanese;
 use crate::menu::Menu;
 use crate::punctuation::{Punctuation, Quotes};
 use crate::spelling::zhuyin;
@@ -87,12 +88,15 @@ impl Session {
                 page: None,
             };
         }
-        let preedit =
-            if self.confirmed.is_empty() && self.auxiliary_input.is_none() && !self.uses_zhuyin() {
-                &self.input
-            } else {
-                &self.preedit
-            };
+        let preedit = if self.confirmed.is_empty()
+            && self.auxiliary_input.is_none()
+            && !self.uses_zhuyin()
+            && !self.uses_japanese()
+        {
+            &self.input
+        } else {
+            &self.preedit
+        };
         SessionView {
             preedit,
             caret_byte: preedit.len(),
@@ -236,6 +240,10 @@ impl Session {
 
     /// Whether a printable key would be handled, without modifying the session.
     pub fn accepts_char(&self, ch: char) -> bool {
+        if self.uses_japanese() {
+            return self.extends_spelling(ch)
+                || (!self.input.is_empty() && matches!(ch, ' '..='~'));
+        }
         if let Some(hangul) = &self.hangul {
             return !self.sensitive
                 && (HangulComposition::accepts_letter(ch)
@@ -349,6 +357,9 @@ impl Session {
 
     pub fn process_key(&mut self, key: KeyEvent) -> KeyOutcome {
         self.clear_selection_feedback();
+        if self.uses_japanese() {
+            return self.process_japanese_key(key);
+        }
         if let Some(hangul) = &mut self.hangul {
             return if self.sensitive {
                 KeyOutcome::Unhandled
@@ -449,6 +460,93 @@ impl Session {
         KeyOutcome::Handled
     }
 
+    fn process_japanese_key(&mut self, key: KeyEvent) -> KeyOutcome {
+        if self.sensitive {
+            return KeyOutcome::Unhandled;
+        }
+        let key = match key {
+            KeyEvent::KeypadDigit(digit @ 0..=9) => KeyEvent::Char(char::from(b'0' + digit)),
+            key => key,
+        };
+        match key {
+            KeyEvent::Char(ch) if japanese::accepts_key(ch) => {
+                let commit = self
+                    .menu
+                    .selected()
+                    .map(|candidate| candidate.text.to_string());
+                if commit.is_some() {
+                    self.clear();
+                }
+                self.input.push(ch);
+                self.update_japanese_preedit();
+                if let Some(text) = commit {
+                    return KeyOutcome::Commit(text);
+                }
+            }
+            KeyEvent::Backspace if !self.input.is_empty() => {
+                self.input.pop();
+                self.update_japanese_preedit();
+            }
+            KeyEvent::Escape if self.menu.selected().is_some() => self.update_japanese_preedit(),
+            KeyEvent::Escape if !self.input.is_empty() => self.clear(),
+            KeyEvent::Space | KeyEvent::Char(' ') if !self.input.is_empty() => {
+                if let Some(page) = self.menu.page() {
+                    if page.is_last && page.selected_index + 1 == page.candidates.len() {
+                        self.menu.select_nearest(0);
+                    } else {
+                        self.menu.move_selection(true);
+                    }
+                } else {
+                    let EngineDictionary::Japanese(dictionary) = self.dictionary.as_ref() else {
+                        unreachable!("Japanese keys require a Japanese engine");
+                    };
+                    let reading = japanese::reading(&self.input, true);
+                    let candidates =
+                        japanese::candidates(dictionary.as_ref(), &reading, self.input.len());
+                    if candidates.is_empty() {
+                        return self.finish_japanese(Some(' '));
+                    }
+                    self.preedit = reading;
+                    self.menu.replace(candidates);
+                }
+            }
+            KeyEvent::Enter => return self.finish_japanese(None),
+            KeyEvent::SelectCandidate(index) => return self.select(index),
+            KeyEvent::Char(ch @ '1'..='9') if self.menu.selected().is_some() => {
+                return self.select(usize::from(ch as u8 - b'1'));
+            }
+            KeyEvent::Up | KeyEvent::Down if self.menu.selected().is_some() => {
+                self.menu.move_selection(key == KeyEvent::Down);
+            }
+            KeyEvent::PageUp | KeyEvent::PageDown if self.menu.selected().is_some() => {
+                self.menu.move_page(key == KeyEvent::PageDown);
+            }
+            KeyEvent::Char(ch @ '!'..='~') if !self.input.is_empty() => {
+                return self.finish_japanese(Some(ch));
+            }
+            _ => return KeyOutcome::Unhandled,
+        }
+        KeyOutcome::Handled
+    }
+
+    fn update_japanese_preedit(&mut self) {
+        self.preedit = japanese::reading(&self.input, false);
+        self.menu.replace(Vec::new());
+    }
+
+    fn finish_japanese(&mut self, suffix: Option<char>) -> KeyOutcome {
+        if self.input.is_empty() {
+            return KeyOutcome::Unhandled;
+        }
+        let mut text = self.menu.selected().map_or_else(
+            || japanese::reading(&self.input, true),
+            |candidate| candidate.text.to_string(),
+        );
+        text.extend(suffix);
+        self.clear();
+        KeyOutcome::Commit(text)
+    }
+
     fn select(&mut self, index: usize) -> KeyOutcome {
         let Some(page) = self.menu.page() else {
             return KeyOutcome::Unhandled;
@@ -503,6 +601,11 @@ impl Session {
         self.clear_selection_feedback();
         if let Some(hangul) = &mut self.hangul {
             return hangul.commit(None);
+        }
+        if self.uses_japanese() && !self.input.is_empty() {
+            let reading = japanese::reading(&self.input, true);
+            self.clear();
+            return KeyOutcome::Commit(reading);
         }
         self.finish_preedit(None)
     }
@@ -614,6 +717,10 @@ impl Session {
 
     /// Whether a key in an idle session could start a composition after changing the layout.
     pub fn may_start_composition(&self, key: KeyEvent) -> bool {
+        if self.uses_japanese() {
+            return self.input.is_empty()
+                && matches!(key, KeyEvent::Char(ch) if self.extends_spelling(ch));
+        }
         if let Some(hangul) = &self.hangul {
             return !self.sensitive
                 && hangul.preedit().is_empty()
@@ -675,6 +782,9 @@ impl Session {
     }
 
     fn extends_spelling(&self, key: char) -> bool {
+        if self.uses_japanese() {
+            return !self.sensitive && japanese::accepts_key(key);
+        }
         if self.uses_german() {
             return !self.sensitive && GermanDictionary::accepts_letter(key);
         }
@@ -690,6 +800,10 @@ impl Session {
 
     fn uses_german(&self) -> bool {
         matches!(self.dictionary.as_ref(), EngineDictionary::German(_))
+    }
+
+    fn uses_japanese(&self) -> bool {
+        matches!(self.dictionary.as_ref(), EngineDictionary::Japanese(_))
     }
 
     fn accepts_double_pinyin_semicolon(&self) -> bool {
@@ -748,7 +862,7 @@ impl Session {
         let mut candidates = match self.dictionary.as_ref() {
             EngineDictionary::Table(dictionary) => table::translate(dictionary, suffix),
             EngineDictionary::German(dictionary) => table::translate_german(dictionary, suffix),
-            EngineDictionary::Korean => Vec::new(),
+            EngineDictionary::Korean | EngineDictionary::Japanese(_) => Vec::new(),
             EngineDictionary::Pinyin { .. } if locked_auxiliary => Vec::new(),
             EngineDictionary::Pinyin { dictionary, bigram } => {
                 let lexicon = self.lexicon(dictionary);
@@ -882,7 +996,8 @@ impl Session {
                 }
                 EngineDictionary::Table(_)
                 | EngineDictionary::German(_)
-                | EngineDictionary::Korean => 0,
+                | EngineDictionary::Korean
+                | EngineDictionary::Japanese(_) => 0,
             };
             let (personal, system) = candidates.split_at_mut(personal_count);
             learning.rank_exact(personal);

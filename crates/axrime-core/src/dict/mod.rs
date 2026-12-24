@@ -155,6 +155,31 @@ impl GermanDictionary {
     }
 }
 
+/// Word conversions indexed by a hiragana reading.
+#[derive(Debug)]
+pub struct JapaneseDictionary(pub(crate) TableDictionary);
+
+impl JapaneseDictionary {
+    pub fn parse(yaml: &str) -> Result<Self, DictionaryError> {
+        let source = source::parse(yaml, |code| {
+            if code
+                .chars()
+                .all(|ch| matches!(ch, 'ぁ'..='ゖ' | 'ゝ' | 'ゞ' | 'ー'))
+            {
+                Ok(())
+            } else {
+                Err("Japanese readings must use hiragana")
+            }
+        })?;
+        if source.entries.is_empty() {
+            return Err(DictionaryError::header(
+                "Japanese dictionary has no entries",
+            ));
+        }
+        Ok(Self(TableDictionary::from_source(source)))
+    }
+}
+
 /// An independently imported Rime table for Latin spelling in a phonetic session.
 #[derive(Debug)]
 pub struct EnglishDictionary(pub(crate) TableDictionary);

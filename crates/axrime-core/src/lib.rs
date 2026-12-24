@@ -8,6 +8,7 @@ mod candidate;
 mod dict;
 mod engine;
 mod hangul;
+mod japanese;
 mod key_event;
 mod learning;
 mod menu;
@@ -23,8 +24,8 @@ pub use auxiliary::AuxiliaryCodes;
 pub use bigram::{BigramFormatError, BigramModel};
 pub use candidate::{Candidate, MatchKind};
 pub use dict::{
-    DictionaryError, EnglishDictionary, GermanDictionary, PinyinDictionary, PinyinImportReport,
-    TableDictionary,
+    DictionaryError, EnglishDictionary, GermanDictionary, JapaneseDictionary, PinyinDictionary,
+    PinyinImportReport, TableDictionary,
 };
 pub use engine::{Engine, InvalidPageSize};
 pub use key_event::{KeyEvent, KeyOutcome};
