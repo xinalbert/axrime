@@ -1,12 +1,14 @@
 use std::{cmp::Reverse, collections::HashSet};
 
 use crate::bigram::Continuations;
-use crate::dict::{PhraseMatch, PinyinLexicon};
-use crate::spelling::SpellingKind;
+use crate::dict::{PhraseMatch, PinyinDictionary, PinyinLexicon};
+use crate::spelling::{SpellingKind, SpellingQuality};
 use crate::{AuxiliaryCodes, BigramModel, Candidate, MatchKind, PinyinLayout};
 
 use super::sentence::SentenceMode;
-use super::{ordered_candidates, sentence};
+use super::{ordered_candidates, ranked_candidates, sentence};
+
+const PHRASE_EXTENSION_LIMIT: usize = 7;
 
 fn dictionary_match_kind(word: PhraseMatch<'_>, input_len: usize) -> MatchKind {
     if word.quality.corrections != 0 {
@@ -175,6 +177,56 @@ pub(crate) fn translate_direct(
         candidates.splice(slot..slot, sentences);
     }
     candidates
+}
+
+pub(crate) fn insert_phrase_extensions(
+    dictionary: &PinyinDictionary,
+    input: &str,
+    candidates: &mut Vec<Candidate>,
+) {
+    let end = input.len();
+    let Some(first) = candidates.first().filter(|candidate| {
+        candidate.input_range == (0..end)
+            && matches!(
+                candidate.match_kind,
+                MatchKind::Exact | MatchKind::Correction
+            )
+            && candidate.code.contains(' ')
+            && !input.ends_with('\'')
+    }) else {
+        return;
+    };
+    let entries = dictionary.phrase_extensions(&first.text, &first.code);
+    if entries.is_empty() {
+        return;
+    }
+    let full_texts: HashSet<_> = candidates
+        .iter()
+        .filter(|candidate| candidate.input_range == (0..end))
+        .map(|candidate| candidate.text.as_ref())
+        .collect();
+    let matches = entries
+        .into_iter()
+        .filter(|entry| !full_texts.contains(entry.text()))
+        .map(|entry| {
+            (
+                MatchKind::Completion,
+                PhraseMatch {
+                    end,
+                    entry,
+                    quality: SpellingQuality::default(),
+                    personal: false,
+                },
+            )
+        });
+    let extensions: Vec<_> = ranked_candidates(matches, dictionary.sort_order())
+        .take(PHRASE_EXTENSION_LIMIT)
+        .collect();
+    let slot = candidates
+        .iter()
+        .take_while(|candidate| candidate.input_range.end == end)
+        .count();
+    candidates.splice(slot..slot, extensions);
 }
 
 pub(crate) fn merge_direct(

@@ -1146,6 +1146,7 @@ fn keeps_phrase_order_and_separates_prefix_syllables() {
         "name: phrase_prefix\nversion: 1\nsort: original\n...\n",
         "西岸\txi an\t5\n西巷\txi ang\t100\n西安\txi an\t20\n",
         "西\txi\t200\n西岸边\txi an bian\t50\n先\txian\t20\n",
+        "西岸高\txi ang gao\t900\n西安站\txi an zhan\t800\n",
     );
     let mut session = new_session(source);
     type_code(&mut session, "xi'an");
@@ -1154,7 +1155,7 @@ fn keeps_phrase_order_and_separates_prefix_syllables() {
         .iter()
         .map(|candidate| candidate.text.as_ref())
         .collect();
-    assert_eq!(texts, ["西岸", "西安", "西"]);
+    assert_eq!(texts, ["西岸", "西安", "西岸边", "西"]);
     assert_eq!(candidates[1].input_range, 0..5);
     assert_eq!(
         session.process_key(KeyEvent::Char('2')),
@@ -1167,6 +1168,46 @@ fn keeps_phrase_order_and_separates_prefix_syllables() {
             session.process_key(KeyEvent::Char('1')),
             KeyOutcome::Commit(text.into())
         );
+    }
+}
+
+#[test]
+fn offers_phrase_extensions_after_clean_and_corrected_pinyin() {
+    let dictionary = PinyinDictionary::parse(concat!(
+        "name: phrase_extensions\nversion: 1\n...\n",
+        "我不知道\two bu zhi dao\t100\n",
+        "我不知道为什么\two bu zhi dao wei shen me\t10\n",
+        "我不知道你\two bu zhi dao ni\t20\n",
+        "我不知道你\two bu zhi dao ni i\t5\n",
+    ))
+    .unwrap();
+    let engine = Engine::new_pinyin(dictionary, 2).unwrap();
+
+    for (keys, kind) in [
+        ("wobuzhidao", MatchKind::Exact),
+        ("wobuzhidoa", MatchKind::Correction),
+    ] {
+        let mut session = engine.new_session();
+        type_code(&mut session, keys);
+        let view = session.view();
+        assert_eq!(view.preedit, keys);
+        let candidates = view.page.unwrap().candidates;
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].text.as_ref(), "我不知道");
+        assert_eq!(candidates[0].match_kind, kind);
+        assert_eq!(candidates[1].text.as_ref(), "我不知道你");
+        assert_eq!(candidates[1].match_kind, MatchKind::Completion);
+        assert_eq!(candidates[1].input_range, 0..keys.len());
+
+        assert_eq!(session.process_key(KeyEvent::PageDown), KeyOutcome::Handled);
+        let candidate = &session.view().page.unwrap().candidates[0];
+        assert_eq!(candidate.text.as_ref(), "我不知道为什么");
+        assert_eq!(candidate.input_range, 0..keys.len());
+        assert_eq!(
+            session.process_key(KeyEvent::Char('1')),
+            KeyOutcome::Commit("我不知道为什么".into())
+        );
+        assert!(session.view().page.is_none());
     }
 }
 

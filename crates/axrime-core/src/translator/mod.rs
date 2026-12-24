@@ -15,6 +15,13 @@ fn ordered_candidates<'a>(
     matches: impl IntoIterator<Item = (MatchKind, PhraseMatch<'a>)>,
     sort_order: SortOrder,
 ) -> Vec<Candidate> {
+    ranked_candidates(matches, sort_order).collect()
+}
+
+fn ranked_candidates<'a>(
+    matches: impl IntoIterator<Item = (MatchKind, PhraseMatch<'a>)>,
+    sort_order: SortOrder,
+) -> impl Iterator<Item = Candidate> {
     let mut matches: Vec<_> = matches
         .into_iter()
         .map(|(kind, word)| {
@@ -57,7 +64,7 @@ fn ordered_candidates<'a>(
     let mut seen = HashSet::new();
     matches
         .into_iter()
-        .filter(|(_, word, _)| seen.insert((word.entry.text(), word.end)))
+        .filter(move |(_, word, _)| seen.insert((word.entry.text(), word.end)))
         .map(|(match_kind, word, _)| {
             let (text, code) = word.entry.text_and_code();
             Candidate {
@@ -67,5 +74,4 @@ fn ordered_candidates<'a>(
                 match_kind,
             }
         })
-        .collect()
 }

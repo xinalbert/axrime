@@ -91,6 +91,7 @@ trait PhraseStorage<'a> {
     fn node(&self, index: usize) -> PhraseNode;
     fn child(&self, range: Range<usize>, syllable: SyllableId) -> Option<usize>;
     fn entries(&self, range: Range<usize>) -> impl Iterator<Item = EntryRef<'a>>;
+    fn entries_from_code(&self, code: &str) -> impl Iterator<Item = EntryRef<'a>>;
 }
 
 #[derive(Debug)]
@@ -163,6 +164,13 @@ impl<'a> PhraseStorage<'a> for &'a HeapIndex {
 
     fn entries(&self, range: Range<usize>) -> impl Iterator<Item = EntryRef<'a>> {
         self.entries[range].iter().map(EntryRef::Heap)
+    }
+
+    fn entries_from_code(&self, code: &str) -> impl Iterator<Item = EntryRef<'a>> {
+        let start = self
+            .entries
+            .partition_point(|entry| entry.code.as_ref() < code);
+        self.entries(start..self.entries.len())
     }
 }
 
@@ -261,15 +269,17 @@ impl PinyinDictionary {
 
     pub(crate) fn contains_phrase(&self, text: &str, code: &str) -> bool {
         match &self.index {
-            PhraseIndex::Heap(index) => {
-                let entries = &index.entries;
-                let start = entries.partition_point(|entry| entry.code.as_ref() < code);
-                entries[start..]
-                    .iter()
-                    .take_while(|entry| entry.code.as_ref() == code)
-                    .any(|entry| entry.text.as_ref() == text)
-            }
-            PhraseIndex::Mapped(index) => index.view().contains_phrase(text, code),
+            PhraseIndex::Heap(index) => contains_phrase(index, text, code),
+            PhraseIndex::Mapped(index) => contains_phrase(index.view(), text, code),
+        }
+    }
+
+    pub(crate) fn phrase_extensions(&self, text: &str, code: &str) -> Vec<EntryRef<'_>> {
+        // Keep extensions at a syllable boundary, for example `an` must not match `ang`.
+        let prefix = format!("{code} ");
+        match &self.index {
+            PhraseIndex::Heap(index) => phrase_extensions(index, text, &prefix),
+            PhraseIndex::Mapped(index) => phrase_extensions(index.view(), text, &prefix),
         }
     }
 
@@ -304,6 +314,25 @@ impl PinyinDictionary {
             PhraseIndex::Mapped(index) => lookup(index.view(), edges, start, syllable_ids),
         }
     }
+}
+
+fn contains_phrase<'a>(index: impl PhraseStorage<'a>, text: &str, code: &str) -> bool {
+    index
+        .entries_from_code(code)
+        .take_while(|entry| entry.code() == code)
+        .any(|entry| entry.text() == text)
+}
+
+fn phrase_extensions<'a>(
+    index: impl PhraseStorage<'a>,
+    text: &str,
+    prefix: &str,
+) -> Vec<EntryRef<'a>> {
+    index
+        .entries_from_code(prefix)
+        .take_while(|entry| entry.code().starts_with(prefix))
+        .filter(|entry| entry.text().len() > text.len() && entry.text().starts_with(text))
+        .collect()
 }
 
 fn lookup<'a>(

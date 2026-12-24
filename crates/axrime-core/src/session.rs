@@ -945,13 +945,17 @@ impl Session {
         if !self.sensitive
             && let EngineDictionary::Pinyin { dictionary, .. } = self.dictionary.as_ref()
         {
+            let full_pinyin = dictionary.uses_full_pinyin(self.pinyin_layout);
             emoji::insert(
                 &mut candidates,
                 suffix,
                 self.menu.page_size(),
                 self.emoji.as_deref(),
-                dictionary.uses_full_pinyin(self.pinyin_layout),
+                full_pinyin,
             );
+            if full_pinyin && !locked_auxiliary && self.auxiliary_input.is_none() {
+                script::insert_phrase_extensions(dictionary, suffix, &mut candidates);
+            }
         }
         let uses_zhuyin = self.uses_zhuyin();
         self.preedit.clear();

@@ -86,17 +86,6 @@ impl<'a> View<'a> {
             strings: self.strings,
         }
     }
-
-    pub(super) fn contains_phrase(&self, text: &str, code: &str) -> bool {
-        let start = self
-            .entries
-            .partition_point(|record| self.entry(record).code() < code);
-        self.entries[start..]
-            .iter()
-            .map(|record| self.entry(record))
-            .take_while(|entry| entry.code() == code)
-            .any(|entry| entry.text() == text)
-    }
 }
 
 impl<'a> PhraseStorage<'a> for View<'a> {
@@ -120,6 +109,13 @@ impl<'a> PhraseStorage<'a> for View<'a> {
         self.entries[range]
             .iter()
             .map(|record| EntryRef::Packed(self.entry(record)))
+    }
+
+    fn entries_from_code(&self, code: &str) -> impl Iterator<Item = EntryRef<'a>> {
+        let start = self
+            .entries
+            .partition_point(|record| self.entry(record).code() < code);
+        self.entries(start..self.entries.len())
     }
 }
 
