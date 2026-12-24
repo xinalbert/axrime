@@ -8,6 +8,8 @@
 
 在 macOS 15.7.4 用拼音和德语两个模式回放注册。工作目录中的临时应用返回注册成功时，TIS 还查不到父输入源。将独立标识的测试副本放到用户的 `Library/Input Methods` 并刷新 LaunchServices 后，`--register-only` 枚举到两个模式，语言分别为 `zh-Hans` 和 `de`。注册时逐一核对安装包声明的模式 ID。原生冒烟测试另验证德语的组合变音字母、空格原样提交和切回拼音时结清预编辑。[注册工具](../../crates/axrime-macos/native/main.m) · [原生回放](../../crates/axrime-macos/native/smoke.m)
 
+在 macOS 15.7.7 上，从系统目录覆盖安装构建 32 后，当前用户的输入源缓存列出了拼音、德语、韩语和日语。用 `lsof` 确认「键盘」设置的 KeyboardSettings 进程读取了 `/System/Library/Caches/com.apple.IntlDataCache.le.kbdx`，该缓存中只有旧版 AxRime 的拼音模式。重开「系统设置」后仍可复现。构建 33 的安装脚本先以安装器权限注册系统输入源，再以当前桌面用户身份注册。覆盖安装后系统缓存包含四个模式，同一登录会话中的「添加输入源」列表显示了德语。验收新增模式时，在「键盘 → 文字输入 → 编辑 → ＋」检查实际列表，再添加并从输入菜单切换。[安装脚本](../../scripts/macos-package/postinstall)
+
 输入源菜单和键盘设置用 PDF 的原始尺寸布局。一次将应用图标直接导出为菜单 PDF 后，AppKit 读到 768 × 768 点，整个输入源列表被单行撑高。菜单、调色板和输入法图标键使用单独的 16 × 16 点 PDF，`scripts/check-macos.sh` 用 AppKit 检查成品中的图标尺寸。
 
 用 `ditto` 将已签名的应用复制到已有的 `target/AxRime.app` 时，旧版资源会留在目标目录，导致最终成品的签名校验失败。构建脚本在签名后整体替换应用包，`scripts/check-macos.sh` 校验最终成品。向已有包里加入额外资源后重建，可以验证该资源被清除且签名恢复有效。
